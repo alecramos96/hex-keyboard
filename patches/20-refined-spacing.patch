@@ -1,0 +1,244 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 416a2676b..e277d8a22 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -282,6 +282,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var unfoldedWidth by remember(revision) { mutableStateOf(typing.unfoldedWidth) }
+     val splitHalfDp = remember(revision) { typing.splitHalfDp }
+     val expressiveShapes = remember(revision) { typing.expressiveShapes }
++    val refinedSpacing = remember(revision) { typing.refinedSpacing }
+     val aiQuickFix = remember(revision) { typing.aiQuickFix }
+     val aiGeminiFallback = remember(revision) { typing.aiGeminiFallback }
+     var geminiKeyDraft by remember { mutableStateOf(typing.aiGeminiApiKey) }
+@@ -480,6 +481,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             // Hex+ › Expressive key shapes: 10 dp letters, 14 dp modifiers, pill Space and Enter (drawn faces only).
+                             Rule(); Toggle(stringResource(R.string.hexplus_expressive_shapes), stringResource(R.string.hexplus_expressive_shapes_detail),
+                                 expressiveShapes) { typing.expressiveShapes = it }
++                            // Hex+ › Refined key spacing: 4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal portrait keys.
++                            Rule(); Toggle(stringResource(R.string.hexplus_refined_spacing), stringResource(R.string.hexplus_refined_spacing_detail),
++                                refinedSpacing) { typing.refinedSpacing = it }
+                             // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano button in the strip.
+                             Rule(); Toggle(stringResource(R.string.hexplus_ai_button), stringResource(R.string.hexplus_ai_button_detail),
+                                 aiQuickFix) { typing.aiQuickFix = it }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 26b90607b..67e972683 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -177,6 +177,7 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.HEIGHT) resize()
+         if (key == TypingPreferences.UNFOLDED_WIDTH || key == TypingPreferences.SPLIT_HALF_DP) relayout()
+         if (key == TypingPreferences.EXPRESSIVE_SHAPES) reshape()
++        if (key == TypingPreferences.REFINED_SPACING) respace()
+         if (key == TypingPreferences.ADAPTIVE_TOUCH) engine.adaptiveTouchChanged()
+         if (key == TypingPreferences.FAST_TAPS) engine.fastTapsChanged()
+         if (key == TypingPreferences.FAST_TAPS_GAIN) engine.fastTapsGainChanged(feedback.fastTapsGain)
+@@ -544,6 +545,13 @@ class HexKeyboard : InputMethodService() {
+         rebuildView()
+     }
+ 
++    /** Hex+ › Refined key spacing changed: rebuild the keyboard at once unless a dictation is running. */
++    private fun respace() {
++        val old = view ?: return
++        if (old.spaced(feedback.refinedSpacing) || capture.phase != SpeechPhase.Idle) return
++        rebuildView()
++    }
++
+     /** Labs › Keyboard › Key colors changed (tried in Hex's own settings, the keyboard may be showing): the keys are
+      * built again in the new colours, at once unless a dictation is running; then the next showing has them. */
+     private fun recolor() {
+@@ -605,7 +613,7 @@ class HexKeyboard : InputMethodService() {
+         // Settings › Keyboard › Height or Labs › Keyboard › Key colors changed while a dictation ran: the new keys
+         // now, before they show. Labs › Keyboard › Hardware keyboard's lab may have changed too: the strip or the keys.
+         if (view?.sized(feedback.height) == false || view?.colored(feedback.drawnKeyColor) == false ||
+-            view?.shaped(feedback.expressiveShapes) == false ||
++            view?.shaped(feedback.expressiveShapes) == false || view?.spaced(feedback.refinedSpacing) == false ||
+             (view != null && (view?.unfolded != feedback.unfoldedWidth || view?.splitHalfDp != feedback.splitHalfDp)) ||
+             (view != null && view?.compact != hardwareStrip())) setInputView(inputView())
+         view?.cancelGestures()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index d5cf3e3f7..ba63d475c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -63,10 +63,12 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+     // Gboard's rows for this screen ([KeyRows]) at Settings › Keyboard › Height. Each key's touch target is its row's
+     // full height (KeyRowLayout), so the targets, and the keycap centres the typing model and swipe read
+-    // (geometry()), follow the rows.
++    // (geometry()), follow the rows. Refined spacing adjusts drawn gaps while preserving row pitch and compact layouts.
++    private val spacing = KeySpacing.of(host.refinedSpacing)
+     private val rowSize = size.rows
++    private val drawnRowSize = spacing.drawnRow(rowSize, size.height, landscape)
+     private val rowHeight = px(rowSize.pitch)
+-    private val keyHeight = px(rowSize.key)
++    private val keyHeight = px(drawnRowSize.key)
+     private val insetTop = (rowHeight - keyHeight) / 2
+     private val insetBottom = rowHeight - keyHeight - insetTop
+     /** One row above the bottom row, in px: its step and its keycaps', and where the keycaps sit in it. */
+@@ -97,8 +99,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private fun upperHeight(page: KeyboardPage?) = bands(page).sumOf { it.pitch } + if (page?.digits != null) digitBand.pitch else 0
+     private val bottomExtra = px(if (landscape) KeyboardMetrics.BOTTOM_LANDSCAPE else KeyboardMetrics.BOTTOM)
+     private val reach = if (landscape) 0 else px(KeyboardMetrics.ROW1_REACH)
+-    private val side = KeyboardMetrics.SIDE * density
+-    private val gap = KeyboardMetrics.GAP * density
++    private val side = spacing.sideDp * density
++    private val gap = spacing.gapDp * density
+     /** The menu's height is the keys' height for the page, the number row included, so opening it
+      * never resizes the keyboard. */
+     val menuHeight get() = upperHeight(current) + rowHeight + bottomExtra + reach
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardLayout.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardLayout.kt
+index 678e04a90..34c3c1dcc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardLayout.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardLayout.kt
+@@ -115,6 +115,11 @@ internal data class KeyboardPage(
+ internal object KeyboardMetrics {
+     const val SIDE = 1.9f
+     const val GAP = 5.33f
++    /** Hex+ › Refined spacing: 4 dp horizontal gap, 4 dp outer margin (side + gap/2) and 8 dp vertical gap. */
++    const val REFINED_GAP = 4f
++    const val REFINED_OUTER_MARGIN = 4f
++    const val REFINED_SIDE = REFINED_OUTER_MARGIN - REFINED_GAP / 2f
++    const val REFINED_ROW_GAP = 8f
+     const val STRIP = 44.25f
+     /** Row 1's touch targets reach this far above its cell, into the strip (Gboard's reach about 2 dp). */
+     const val ROW1_REACH = 2f
+@@ -194,3 +199,26 @@ internal enum class KeyShape {
+         Pill -> KeyboardMetrics.CORNER_PILL
+     }
+ }
++
++/** Hex+ › Refined spacing: 4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal-height portrait keys. */
++internal data class KeySpacing(val sideDp: Float, val gapDp: Float, val verticalGapDp: Float?) {
++    /** Outer visual margin from the row edge to the outermost keycap's drawn face, in dp. */
++    val outerMarginDp: Float get() = sideDp + gapDp / 2f
++
++    /** Drawn row sizes with refined vertical gap applied while preserving row pitch and compact layouts. */
++    fun drawnRow(base: RowSize, height: KeyboardHeight, landscape: Boolean): RowSize {
++        val targetGap = verticalGapDp ?: return base
++        if (landscape || height.share < 1f || base.gap <= targetGap) return base
++        return RowSize(base.pitch, base.pitch - targetGap)
++    }
++
++    companion object {
++        val Default = KeySpacing(KeyboardMetrics.SIDE, KeyboardMetrics.GAP, verticalGapDp = null)
++        val Refined = KeySpacing(
++            sideDp = KeyboardMetrics.REFINED_SIDE,
++            gapDp = KeyboardMetrics.REFINED_GAP,
++            verticalGapDp = KeyboardMetrics.REFINED_ROW_GAP,
++        )
++        fun of(refined: Boolean): KeySpacing = if (refined) Refined else Default
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index d027ec51f..a5961464a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -21,6 +21,8 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     val paints = KeyPaints(context, ime.feedback.drawnKeyColor)
+     /** Hex+ › Keyboard › Expressive key shapes as these keys were built: another choice builds a new view. */
+     val expressiveShapes = ime.feedback.expressiveShapes
++    /** Hex+ › Keyboard › Refined key spacing as these keys were built: another choice builds a new view. */
++    val refinedSpacing = ime.feedback.refinedSpacing
+     private val feedback = LetterFeedback(this, paints)
+     /** The rows' height these keys were built at (Settings › Keyboard › Height on this screen). */
+     private val size = KeySize.of(resources, ime.feedback.height)
+@@ -79,6 +81,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun sized(height: KeyboardHeight) = size.height == height
+     fun colored(color: KeyColor) = paints.matches(context, color)
+     fun shaped(expressive: Boolean) = expressiveShapes == expressive
++    fun spaced(refined: Boolean) = refinedSpacing == refined
+ 
+     override fun showPage(page: KeyboardPage) {
+         keys.showPage(page)
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index a675dacab..ef9d6dc2c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -283,6 +283,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var expressiveShapes: Boolean
+         get() = prefs.getBoolean(EXPRESSIVE_SHAPES, true)
+         set(value) { prefs.edit().putBoolean(EXPRESSIVE_SHAPES, value).apply() }
++    /** Hex+ › Keyboard › Refined key spacing: 4 dp horizontal gaps, 4 dp outer margins, 8 dp vertical gaps on normal portrait keys. On by default. */
++    var refinedSpacing: Boolean
++        get() = prefs.getBoolean(REFINED_SPACING, true)
++        set(value) { prefs.edit().putBoolean(REFINED_SPACING, value).apply() }
+     /** Hex+ › Screenshots in clipboard: the Clipboard page shows the last hour's screenshots. Off by default. */
+     var screenshotsInClipboard: Boolean
+         get() = prefs.getBoolean(SCREENSHOTS_IN_CLIPBOARD, false)
+@@ -349,6 +353,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val UNFOLDED_WIDTH = "hexPlusUnfoldedWidth"
+         const val SPLIT_HALF_DP = "hexPlusSplitHalfDp"
+         const val EXPRESSIVE_SHAPES = "hexPlusExpressiveShapes"
++        const val REFINED_SPACING = "hexPlusRefinedSpacing"
+         const val SCREENSHOTS_IN_CLIPBOARD = "hexPlusScreenshots"
+         const val AI_QUICK_FIX = "hexPlusAiQuickFix"
+         const val AI_GEMINI_FALLBACK = "hexPlusAiGeminiFallback"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 51a9a97f4..85aa8a285 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -127,6 +127,8 @@
+     <string name="hexplus_split_width_dp" translatable="false">%1$d dp</string>
+     <string name="hexplus_expressive_shapes" translatable="false">Expressive key shapes</string>
+     <string name="hexplus_expressive_shapes_detail" translatable="false">10 dp letters, 14 dp modifiers and pill Space and Enter. Visual only; touch targets stay the same</string>
++    <string name="hexplus_refined_spacing" translatable="false">Refined key spacing</string>
++    <string name="hexplus_refined_spacing_detail" translatable="false">4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal portrait rows. Preserves row pitch and compact layouts</string>
+     <string name="hexplus_screenshots" translatable="false">Screenshots in clipboard</string>
+     <string name="hexplus_screenshots_detail" translatable="false">The Clipboard page shows screenshots from the last hour. Tap one to paste it. Needs access to your photos</string>
+     <string name="hexplus_screenshot" translatable="false">Screenshot</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/KeySpacingTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/KeySpacingTest.kt
+new file mode 100644
+index 000000000..52addb461
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/KeySpacingTest.kt
+@@ -0,0 +1,51 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class KeySpacingTest {
++    @Test
++    fun refinedHorizontalGapAndOuterMarginAreFourDp() {
++        val refined = KeySpacing.of(refined = true)
++        assertEquals(4f, refined.gapDp, 0.001f)
++        assertEquals(4f, refined.outerMarginDp, 0.001f)
++        assertEquals(2f, refined.sideDp, 0.001f)
++    }
++
++    @Test
++    fun defaultSpacingMatchesGboardBaseline() {
++        val baseline = KeySpacing.of(refined = false)
++        assertEquals(KeyboardMetrics.SIDE, baseline.sideDp, 0.001f)
++        assertEquals(KeyboardMetrics.GAP, baseline.gapDp, 0.001f)
++        val portrait = KeyRows.of(411.4f, landscape = false)
++        assertEquals(portrait, baseline.drawnRow(portrait, KeyboardHeight.Normal, landscape = false))
++    }
++
++    @Test
++    fun refinedVerticalGapAppliesToNormalPortraitAndPreservesRowPitch() {
++        val refined = KeySpacing.of(refined = true)
++        for (width in listOf(344.4f, 375f, 411.4f)) {
++            val base = KeyRows.of(width, landscape = false)
++            val drawn = refined.drawnRow(base, KeyboardHeight.Normal, landscape = false)
++            assertEquals(base.pitch, drawn.pitch, 0.001f)
++            assertEquals(8f, drawn.gap, 0.001f)
++        }
++        val tallBase = KeyboardHeight.Tall.of(KeyRows.of(411.4f, landscape = false))
++        val tallDrawn = refined.drawnRow(tallBase, KeyboardHeight.Tall, landscape = false)
++        assertEquals(tallBase.pitch, tallDrawn.pitch, 0.001f)
++        assertEquals(8f, tallDrawn.gap, 0.001f)
++    }
++
++    @Test
++    fun compactLayoutsPreserveOriginalVerticalGap() {
++        val refined = KeySpacing.of(refined = true)
++        // Landscape already has a 4 dp vertical gap.
++        val landscape = KeyRows.of(411.4f, landscape = true)
++        assertEquals(landscape, refined.drawnRow(landscape, KeyboardHeight.Normal, landscape = true))
++        // Short heights stay untouched as compact layouts.
++        for (height in listOf(KeyboardHeight.ExtraShort, KeyboardHeight.Short, KeyboardHeight.MidShort)) {
++            val shortRows = height.of(KeyRows.of(411.4f, landscape = false))
++            assertEquals(shortRows, refined.drawnRow(shortRows, height, landscape = false))
++        }
++    }
++}
