@@ -1,0 +1,425 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/FieldTyping.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/FieldTyping.kt
+index de871976e..28a8d76cc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/FieldTyping.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/FieldTyping.kt
+@@ -18,6 +18,9 @@ import android.view.inputmethod.EditorInfo
+  * incognito tab), so such a field types as usual and keeps no such memory. */
+ internal data class FieldTyping(val secure: Boolean, val words: Boolean, val corrects: Boolean, val learns: Boolean,
+                                  val keyEvents: Boolean, val exact: Boolean = false) {
++    /** Hex+ › Private typing session: disables learning while keeping normal typing capabilities. */
++    fun withPrivateSession(active: Boolean): FieldTyping = if (active) copy(learns = false) else this
++
+     companion object {
+         fun of(inputType: Int, imeOptions: Int): FieldTyping {
+             val kind = inputType and InputType.TYPE_MASK_CLASS
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index e0a530a56..229b19662 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -144,6 +144,17 @@ class HexKeyboard : InputMethodService() {
+             words.execute { added.clear() }
+         }
+     }
++    /** Hex+ › Private typing session: pauses learning, clipboard capture/previews, and all AI features until turned off. */
++    @Volatile internal var privateSession = false
++        private set
++    internal fun setPrivateSession(active: Boolean) {
++        if (privateSession == active) return
++        privateSession = active
++        if (active) cancelAi()
++        engine.setPrivateSession(active)
++        view?.status(capture.phase, idleHint())
++        view?.toolsChanged()
++    }
+     /** Hex+ › Per-screen preferences: whether the current display is wide (600 dp+, e.g. inner Fold screen). */
+     internal val wideScreen: Boolean get() = KeySize.isWide(resources.configuration.smallestScreenWidthDp)
+     /** Hex+ › Per-screen keyboard height for the active display. */
+@@ -154,7 +165,7 @@ class HexKeyboard : InputMethodService() {
+             readPersonal = { PersonalWords.read(contentResolver, it, if (feedback.importedWords) ImportedWords.read(this) else emptyList()) },
+             background = words,
+             emoji = EmojiWords(assets, words),
+-            learned = { if (preferences.learnFixes) fixes.record(it) },
++            learned = { if (preferences.learnFixes && PrivateSession.allowsLearning(true, privateSession)) fixes.record(it) },
+             adaptiveTouch = { if (feedback.adaptiveTouch) AdaptiveTouchStore.get(this) else null },
+             fastTaps = { if (feedback.fastTaps) FastTaps(feedback.fastTapsGain) { feedback.fastTapsGain = it } else null },
+             swipeUnavailable = ::swipeUnavailable,
+@@ -224,7 +235,7 @@ class HexKeyboard : InputMethodService() {
+         if (!watchingClipboard) hasClip = clipboard?.hasPrimaryClip() == true
+         return hasClip
+     }
+-    internal val previewAllowed get() = !engine.secure
++    internal val previewAllowed get() = !engine.secure && PrivateSession.allowsClipboardPreview(privateSession)
+ 
+     // Labs › Keyboard › Clipboard history: while the lab is on, every copy is looked at as Android announces it,
+     // with the keyboard shown or not (Android lets the default keyboard read the clipboard and shows it no notice).
+@@ -253,8 +264,11 @@ class HexKeyboard : InputMethodService() {
+     }
+     /** A field is open: copies made in a password field, or one that asks not to be learned from, are not kept. */
+     private var inField = false
+-    private fun keepClip() = ClipboardHistory.copied(this, clipboard.primaryClipDescription, { clipboard.primaryClip },
+-        secureField = inField && engine.secure, noLearning = inField && !engine.learnsTyping)
++    private fun keepClip() {
++        if (!PrivateSession.allowsClipboardCapture(privateSession)) return
++        ClipboardHistory.copied(this, clipboard.primaryClipDescription, { clipboard.primaryClip },
++            secureField = inField && engine.secure, noLearning = inField && !engine.learnsTyping)
++    }
+     // Expired texts leave the file when they expire, not when someone next looks: a timer for the earliest expiry while
+     // this process lives (none while nothing unpinned is kept), and a purge as the keyboard starts and each time it
+     // shows. The timer counts only while the phone is awake and never sees a clock moved on, so the screen coming on and
+@@ -312,7 +326,7 @@ class HexKeyboard : InputMethodService() {
+         private set
+ 
+     internal fun aiEligible(): Boolean =
+-        !engine.secure && engine.learnsTyping && AiText.eligible(currentInputEditorInfo)
++        PrivateSession.allowsAi(privateSession) && !engine.secure && engine.learnsTyping && AiText.eligible(currentInputEditorInfo)
+ 
+     internal fun cancelAi() {
+         aiGeneration++
+@@ -324,7 +338,7 @@ class HexKeyboard : InputMethodService() {
+     }
+ 
+     internal fun runAi(action: AiAction) {
+-        if (!aiEligible()) return
++        if (!PrivateSession.allowsAi(privateSession) || !aiEligible()) return
+         val ic = currentInputConnection ?: return
+         val selected = runCatching { ic.getSelectedText(0)?.toString() }.getOrNull()
+         val before = if (selected.isNullOrEmpty()) runCatching { ic.getTextBeforeCursor(AiText.READ_BEFORE, 0)?.toString() }.getOrNull() else null
+@@ -345,9 +359,11 @@ class HexKeyboard : InputMethodService() {
+     }
+ 
+     private fun executeAi(action: AiAction, text: String, language: String?, gen: Int): AiResult {
++        if (!PrivateSession.allowsAi(privateSession)) return AiResult.Error("cancelled")
+         val nano = nanoAi.run(action, text, language) {
+             main.post { if (gen == aiGeneration) showAiProgress(getString(R.string.hexplus_ai_downloading)) }
+         }
++        if (!PrivateSession.allowsAi(privateSession)) return AiResult.Error("cancelled")
+         val key = feedback.aiGeminiApiKey
+         if (gen == aiGeneration && GeminiApiFallback.shouldFallback(nano, feedback.aiGeminiFallback, key)) {
+             main.post { if (gen == aiGeneration) showAiProgress(getString(R.string.hexplus_ai_gemini_running)) }
+@@ -357,7 +373,10 @@ class HexKeyboard : InputMethodService() {
+     }
+ 
+     private fun finishAi(gen: Int, action: AiAction, target: AiExtraction.Ready, result: AiResult) {
+-        if (gen != aiGeneration) return
++        if (gen != aiGeneration || !PrivateSession.allowsAi(privateSession)) {
++            if (gen == aiGeneration) aiBusy = false
++            return
++        }
+         aiBusy = false
+         view?.notice(null)
+         when (result) {
+@@ -744,7 +763,7 @@ class HexKeyboard : InputMethodService() {
+     /** The strip's Paste tool: pops the paste queue when active, otherwise runs the editor's own paste. */
+     internal fun pasteClipboard() {
+         if (engine.secure) return
+-        if (pasteQueue.isNotEmpty) {
++        if (PrivateSession.allowsClipboardPreview(privateSession) && pasteQueue.isNotEmpty) {
+             pasteNextQueued()
+             return
+         }
+@@ -772,6 +791,7 @@ class HexKeyboard : InputMethodService() {
+     private fun idleHint() = getString(when {
+         engine.secure -> R.string.keyboard_hint_password
+         checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> R.string.keyboard_hint_microphone
++        privateSession && !compactShown -> R.string.hexplus_private_session_hint
+         compactShown -> R.string.keyboard_hint_hardware
+         else -> R.string.keyboard_hint_hold
+     })
+@@ -780,6 +800,7 @@ class HexKeyboard : InputMethodService() {
+     /** Labs › Keyboard › Learn new words: [word] joins Android's personal dictionary off the main thread (the content
+      * observer then reads it back), and the strip says so until typing starts; a tap on the line takes it out again. */
+     private fun learnWord(word: String, language: String) {
++        if (!PrivateSession.allowsLearning(true, privateSession)) return
+         words.execute {
+             // The same word kept twice before the dictionary is read back (its chip tapped again) is added once.
+             val key = "$language:${word.lowercase()}"
+@@ -958,7 +979,7 @@ class HexKeyboard : InputMethodService() {
+         val signed = if (own) null else Signature.append(text, preferences.signatureText, preferences.signature,
+             preferences.signatureSameLine)
+         engine.insertDictation(signed ?: text, if (options.translate) "en" else options.spoken.code, signed != null,
+-            heard, options.learnFixes && preferences.learnFixes && !options.translate)
++            heard, options.learnFixes && preferences.learnFixes && !options.translate && PrivateSession.allowsLearning(true, privateSession))
+     }
+ 
+     /** A dictation whose field went away, held in memory only for [KEPT_MS], never written to disk, the clipboard or a
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 7014e3650..5110405fd 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -125,9 +125,21 @@ internal class KeyboardEngine(
+     // delete, the cursor and Enter go in as key events.
+     private var keyEventEditor = false
+     // A field that asks not to be learned from (IME_FLAG_NO_PERSONALIZED_LEARNING): suggestions stay, but
+-    // nothing typed there is remembered (an undone correction, an emoji pick).
+-    var learnsTyping = true
+-        private set
++    // nothing typed there is remembered (an undone correction, an emoji pick). Also paused during a Private session.
++    private var fieldLearns = true
++    private var privateSession = false
++    val learnsTyping: Boolean get() = PrivateSession.allowsLearning(fieldLearns, privateSession)
++    fun setPrivateSession(active: Boolean) {
++        if (privateSession == active) return
++        privateSession = active
++        if (active) {
++            tracker.finish()
++            main?.removeCallbacks(checkDictation)
++            adaptive?.forget()
++            kept.drop()
++        }
++        surface?.toolsChanged()
++    }
+     /** Hex+ › Literal next word: one-shot suppression of autocorrect and smart substitutions for the next token. */
+     private val literal = LiteralNextWord()
+     val literalNextWord: Boolean get() = literal.active
+@@ -302,12 +314,13 @@ internal class KeyboardEngine(
+         composing = false; composingStart = -1
+         editor = attribute
+         val field = FieldTyping.of(attribute.inputType, attribute.imeOptions)
+-        secure = field.secure
+-        wordField = field.words
+-        correctingField = field.corrects
+-        exactField = field.exact
+-        keyEventEditor = field.keyEvents
+-        learnsTyping = field.learns
++        val effective = field.withPrivateSession(privateSession)
++        secure = effective.secure
++        wordField = effective.words
++        correctingField = effective.corrects
++        exactField = effective.exact
++        keyEventEditor = effective.keyEvents
++        fieldLearns = field.learns
+         literal.clear()
+         resetTyping(); word = null; clearSpaces(); forgetSwipe(); toldSwipe = false
+         adaptive = adaptiveTouch(); adaptive?.beginSession()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 4896c5e9e..f8642d05f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -229,9 +229,15 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     }
+     fun openLanguageMenu() { openMenu(); menu.language() }
+     /** The strip's Clipboard tool: the menu's Clipboard page, which going back closes. */
+-    fun openClipboard() { openMenu(); if (menu.visibility == VISIBLE) menu.clipboardPage(direct = true) }
++    fun openClipboard() {
++        if (!PrivateSession.allowsClipboardPreview(ime.privateSession)) return
++        openMenu(); if (menu.visibility == VISIBLE) menu.clipboardPage(direct = true)
++    }
+     /** Hex+ › AI Quick Fix & Rewrite: the menu's AI page, which going back closes. */
+-    fun openAi() { openMenu(); if (menu.visibility == VISIBLE) menu.aiPage(direct = true) }
++    fun openAi() {
++        if (!PrivateSession.allowsAi(ime.privateSession) || !ime.aiEligible()) return
++        openMenu(); if (menu.visibility == VISIBLE) menu.aiPage(direct = true)
++    }
+     fun openAccents(accents: List<String>, from: View) {
+         openMenu(); if (menu.visibility != VISIBLE) return
+         heldAt = IntArray(2).also(from::getLocationInWindow).let { intArrayOf(it[0] + from.width / 2, it[1] + from.height / 2) }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/PrivateSession.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/PrivateSession.kt
+new file mode 100644
+index 000000000..cbff2c586
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/PrivateSession.kt
+@@ -0,0 +1,16 @@
++package ly.anoma.hex.keyboard
++
++/** Hex+ › Private typing session policy: while active, pauses all typing/dictation/emoji learning,
++ * clipboard history capture and previews, and both on-device Nano and cloud Gemini API AI features. */
++internal object PrivateSession {
++    fun allowsLearning(fieldLearns: Boolean, privateSession: Boolean): Boolean =
++        fieldLearns && !privateSession
++
++    fun allowsClipboardCapture(privateSession: Boolean): Boolean = !privateSession
++
++    fun allowsClipboardPreview(privateSession: Boolean): Boolean = !privateSession
++
++    fun allowsAi(privateSession: Boolean): Boolean = !privateSession
++
++    fun allowsRecentLanguages(privateSession: Boolean): Boolean = !privateSession
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 7969e45d4..dca467dfa 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -81,8 +81,12 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+         page = next; title(s(next.title)); body.removeAllViews(); if (!again) scrollTo(0, 0)
+         when (next) {
+             Page.Home -> {
+-                // Labs › Keyboard › Clipboard history; never in a password field.
+-                if (ime.feedback.clipboardHistory && !ime.engine.secure)
++                // Hex+ › Private typing session: pauses learning, clipboard capture/previews, and AI until turned off.
++                row(s(R.string.hexplus_private_session), onOff(ime.privateSession)) {
++                    ime.setPrivateSession(!ime.privateSession); home()
++                }
++                // Labs › Keyboard › Clipboard history; never in a password field or Private session.
++                if (ime.feedback.clipboardHistory && !ime.engine.secure && PrivateSession.allowsClipboardPreview(ime.privateSession))
+                     row(s(R.string.keyboard_menu_clipboard), s(R.string.keyboard_menu_arrow)) { clipboardPage(direct = false) }
+                 // Hex+ › Instant layout switcher: switch Unfolded width directly from the keyboard menu on wide screens.
+                 if (UnfoldedWidth.applies(resources.configuration.smallestScreenWidthDp))
+@@ -129,7 +133,8 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                 (listOf(null) + languages).forEach { value ->
+                     row(value?.label ?: automatic(choices = true), if (prefs.language == value) chosen else "") {
+                         prefs.language = value; ime.nextEnglish = null
+-                        if (recent && value != null) prefs.recentLanguages = DictationLanguage.recorded(prefs.recentLanguages, value)
++                        if (recent && value != null && PrivateSession.allowsRecentLanguages(ime.privateSession))
++                            prefs.recentLanguages = DictationLanguage.recorded(prefs.recentLanguages, value)
+                         close()
+                     }
+                 }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index d978b4471..12b943f2a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -155,6 +155,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     // Hex+ › Literal next word: active indicator pill while literal mode is armed for the next token.
+     private val literalBox = FrameLayout(context)
+     private val literalChip = TextView(context)
++    // Hex+ › Private typing session: persistent privacy indicator pill while private session is active.
++    private val privateBadge = TextView(context)
+ 
+     private val well = FrameLayout(context)
+     private val scope = DotScopeView(context)
+@@ -173,6 +175,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private var reveal: ValueAnimator? = null
+     private var lastStripState: StripState? = null
+     private val holdHint = context.getString(R.string.keyboard_hint_hold)
++    private val privateHint = context.getString(R.string.hexplus_private_session_hint)
+     var hint = holdHint
+         private set
+     /** The Hex menu replaces the keys. */
+@@ -204,6 +207,24 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         if (!splitStrip) idleRow.addView(toolsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         val suggestionsHost = if (splitStrip) dominantRow else idleRow
+         val toolsHost = if (splitStrip) otherRow else idleRow
++        privateBadge.apply {
++            useInter(HexWeights.CORRECTION); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
++            setTextColor(hexAccent.ink); gravity = Gravity.CENTER; includeFontPadding = false
++            isFocusable = true; maxLines = 1
++            background = pillPressable(hexAccent.fill, dp(14).toFloat())
++            setPadding(dp(7), 0, dp(7), 0)
++            setCompoundDrawablesRelativeWithIntrinsicBounds(context.getDrawable(R.drawable.ic_lock)?.mutate()?.apply {
++                setTint(hexAccent.ink); setBounds(0, 0, dp(14), dp(14))
++            }, null, null, null)
++            contentDescription = context.getString(R.string.hexplus_private_session_indicator)
++            setOnClickListener { host.flushRollover(); if (choosing) host.closeMenu() else host.openMenu() }
++            visibility = GONE
++        }
++        suggestionsHost.addView(privateBadge, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(28)).apply {
++            gravity = Gravity.CENTER_VERTICAL
++            marginStart = dp(4)
++            marginEnd = dp(2)
++        })
+         suggestionsHost.addView(statusText, LinearLayout.LayoutParams(0, -1, 1f))
+         noticeText.apply {
+             // Two lines when it must, shrinking from 14 dp down to 10 only as far as it must, as a dictation's note beside
+@@ -654,20 +675,23 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         val swap = !splitStrip && line && ime.feedback.toolsBetweenWords && ime.feedback.keyboardTools && !ime.engine.secure && !compact
+         val pinned = swap && toolsPinned
+         val show = line && !pinned
+-        val busy = !idle || choosing || reviewActive || literalActive || show || chips || undo || noted || hint != holdHint
+-        val queueNext = if (idle && !choosing && !reviewActive && !literalActive && !chips && !undo && !noted && !show && !pinned && !ime.engine.secure)
++        val customHint = hint != holdHint && hint != privateHint
++        val busy = !idle || choosing || reviewActive || literalActive || show || chips || undo || noted || customHint
++        val allowClipPreview = PrivateSession.allowsClipboardPreview(ime.privateSession)
++        val queueNext = if (allowClipPreview && idle && !choosing && !reviewActive && !literalActive && !chips && !undo && !noted && !show && !pinned && !ime.engine.secure)
+             ime.pasteQueue.peek() else null
+         showQueue(queueNext)
+-        val toolsBusy = reviewActive || SplitStripLayout.toolsBusy(splitStrip, idle, choosing, show || literalActive, chips, undo, noted, hint != holdHint)
++        val toolsBusy = reviewActive || SplitStripLayout.toolsBusy(splitStrip, idle, choosing, show || literalActive, chips, undo, noted, customHint)
+         // Suggestions taking the line (typing started) use up the copy it offered, as a tap or its ✕ does.
+         if (show) copy?.let { ClipboardHistory.offered(it.copiedAt) }
+-        val fresh = JustCopied.offer(enabled = ime.feedback.offerCopied, history = ime.feedback.clipboardHistory,
++        val fresh = JustCopied.offer(enabled = ime.feedback.offerCopied && allowClipPreview, history = ime.feedback.clipboardHistory,
+             tools = ime.feedback.keyboardTools, busy = busy || queueNext != null, secure = { ime.engine.secure }, fresh = { ClipboardHistory.fresh(context) })
+         showCopy(fresh)
+         val tools = if (reviewActive || (!splitStrip && (fresh != null || queueNext != null || literalActive))) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
+             busy = toolsBusy, secure = { ime.engine.secure },
+             emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection },
+-            clipboard = { ime.hasClipboard() || ime.hasPasteQueue() }, history = { ime.feedback.clipboardHistory },
++            clipboard = { ime.hasClipboard() || (allowClipPreview && ime.hasPasteQueue()) },
++            history = { ime.feedback.clipboardHistory && allowClipPreview },
+             literal = { !compact && ime.engine.literalEligible })
+             // The strip without keys has no page for the clipboard history (it opens the Hex menu's page).
+             .filter { !compact || it != StripTool.Clipboard }
+@@ -718,6 +742,17 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolLiteral.isActivated = literalActive
+         toolSettings.visibility = if (StripTool.Settings in tools) VISIBLE else GONE
+         toolUndo.visibility = if (StripTool.Undo in tools) VISIBLE else GONE
++        val showPrivate = idle && !reviewActive && ime.privateSession
++        privateBadge.visibility = if (showPrivate) VISIBLE else GONE
++        if (showPrivate) {
++            val compactBadge = show || chips || undo || noted || literalActive || (!splitStrip && tools.isNotEmpty())
++            val wantLabel = !compactBadge
++            if (privateBadge.text.isEmpty() == wantLabel) {
++                privateBadge.text = if (wantLabel) context.getString(R.string.hexplus_private_badge) else ""
++                privateBadge.compoundDrawablePadding = if (wantLabel) dp(4) else 0
++                privateBadge.setPadding(dp(if (wantLabel) 8 else 7), 0, dp(if (wantLabel) 10 else 7), 0)
++            }
++        }
+         val hideStatusForTools = !splitStrip && tools.isNotEmpty()
+         statusText.visibility = if (idle && !compactReview && !literalActive && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null && queueNext == null) VISIBLE else GONE
+         literalKey.visibility = if (idle && !choosing && !reviewActive && !literalActive && !show && !chips && !undo && !noted && !compact && ime.engine.literalEligible && StripTool.Literal !in tools) VISIBLE else GONE
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index bc2a8e0e8..f1348f1b2 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -170,6 +170,10 @@
+     <string name="hexplus_literal_next_word" translatable="false">Literal next word</string>
+     <string name="hexplus_literal_active" translatable="false">Literal · Tap to cancel</string>
+     <string name="hexplus_literal_cancel" translatable="false">Literal next word active. Tap to cancel</string>
++    <string name="hexplus_private_session" translatable="false">Private session</string>
++    <string name="hexplus_private_badge" translatable="false">Private</string>
++    <string name="hexplus_private_session_hint" translatable="false">Learning, clipboard &amp; AI paused</string>
++    <string name="hexplus_private_session_indicator" translatable="false">Private typing session active. Tap to open menu</string>
+     <string name="hexplus_ai" translatable="false">AI tools</string>
+     <string name="hexplus_ai_title" translatable="false">AI</string>
+     <string name="hexplus_ai_button" translatable="false">AI Quick Fix &amp; Rewrite</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/PrivateSessionTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/PrivateSessionTest.kt
+new file mode 100644
+index 000000000..d204f7b7a
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/PrivateSessionTest.kt
+@@ -0,0 +1,45 @@
++package ly.anoma.hex.keyboard
++
++import android.text.InputType
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class PrivateSessionTest {
++    @Test
++    fun activePrivateSessionPausesLearningClipboardAndAi() {
++        assertFalse(PrivateSession.allowsLearning(fieldLearns = true, privateSession = true))
++        assertFalse(PrivateSession.allowsLearning(fieldLearns = false, privateSession = true))
++        assertFalse(PrivateSession.allowsClipboardCapture(privateSession = true))
++        assertFalse(PrivateSession.allowsClipboardPreview(privateSession = true))
++        assertFalse(PrivateSession.allowsAi(privateSession = true))
++        assertFalse(PrivateSession.allowsRecentLanguages(privateSession = true))
++    }
++
++    @Test
++    fun inactivePrivateSessionRestoresNormalFieldPolicy() {
++        assertTrue(PrivateSession.allowsLearning(fieldLearns = true, privateSession = false))
++        assertFalse(PrivateSession.allowsLearning(fieldLearns = false, privateSession = false))
++        assertTrue(PrivateSession.allowsClipboardCapture(privateSession = false))
++        assertTrue(PrivateSession.allowsClipboardPreview(privateSession = false))
++        assertTrue(PrivateSession.allowsAi(privateSession = false))
++        assertTrue(PrivateSession.allowsRecentLanguages(privateSession = false))
++    }
++
++    @Test
++    fun fieldTypingWithPrivateSessionDisablesLearningWithoutAlteringTyping() {
++        val normal = FieldTyping.of(InputType.TYPE_CLASS_TEXT, 0)
++        assertTrue(normal.learns)
++        assertTrue(normal.words)
++        assertTrue(normal.corrects)
++
++        val priv = normal.withPrivateSession(true)
++        assertFalse(priv.learns)
++        assertTrue(priv.words)
++        assertTrue(priv.corrects)
++        assertFalse(priv.secure)
++
++        val restored = normal.withPrivateSession(false)
++        assertTrue(restored.learns)
++    }
++}
