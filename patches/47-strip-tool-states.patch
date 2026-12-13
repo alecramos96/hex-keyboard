@@ -1,0 +1,90 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 522401603..d57960a0a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -972,14 +972,22 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         }
+     }
+ 
+-    /** One of the strip's tools: its 20 dp icon on the strip's line, with a round press highlight. */
++    /** One of the strip's tools: its 20 dp icon on the strip's line, with a round press highlight. Hex+ › Strip tool
++     * states: a toggle tool that is on (the tools key while it shows the tools, Literal while armed) is drawn as the
++     * Action row draws its active buttons, an accent circle under an accent-ink icon. */
+     private fun toolButton(res: Int, label: Int, action: () -> Unit) = FrameLayout(context).apply {
+         isFocusable = true; contentDescription = context.getString(label)
+-        addView(View(context).apply { isDuplicateParentStateEnabled = true; background = pressable(android.graphics.Color.TRANSPARENT) },
++        addView(View(context).apply { isDuplicateParentStateEnabled = true; background = toolFace() },
+             LayoutParams(pill, pill, Gravity.CENTER))
+-        addView(icon(res), LayoutParams(dp(ToolbarMetrics.ICON_DP), dp(ToolbarMetrics.ICON_DP), Gravity.CENTER))
++        addView(icon(res).apply {
++            imageTintList = ColorStateList(StripToolState.TINT_STATES, StripToolState.tints(ink, hexAccent.ink))
++        }, LayoutParams(dp(ToolbarMetrics.ICON_DP), dp(ToolbarMetrics.ICON_DP), Gravity.CENTER))
+         setOnClickListener { host.flushRollover(); action() }
+     }
++    private fun toolFace() = android.graphics.drawable.StateListDrawable().apply {
++        fun oval(c: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
++        for ((state, fill) in StripToolState.faces(stripPressed, hexAccent)) addState(state, oval(fill))
++    }
+     private fun icon(res: Int) = ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(ink) }
+     private fun shape(fill: Int, radius: Float, stroke: Int? = null) = GradientDrawable().apply {
+         setColor(fill)
+@@ -1018,3 +1026,24 @@ internal object StripChipStyle {
+     /** An accent pill presses to the accent's own pressed colour; every other pill to the strip's pressed colour. */
+     fun pressed(fill: Int, accent: AccentColors, stripPressed: Int): Int = if (fill == accent.fill) accent.pressed else stripPressed
+ }
++
++/** Hex+ › Strip tool states: a strip tool's face and icon colour per state (pressed, on, on and pressed, rest). */
++internal object StripToolState {
++    private val ON_PRESSED = intArrayOf(android.R.attr.state_activated, android.R.attr.state_pressed)
++    private val ON = intArrayOf(android.R.attr.state_activated)
++    private val PRESSED = intArrayOf(android.R.attr.state_pressed)
++    private val REST = intArrayOf()
++    val TINT_STATES = arrayOf(ON, REST)
++
++    /** Face fills in state order: an on tool sits on the accent (its pressed step while pressed), an off tool is clear
++     * and shows the strip's pressed colour only while pressed. */
++    fun faces(stripPressed: Int, accent: AccentColors): List<Pair<IntArray, Int>> = listOf(
++        ON_PRESSED to accent.pressed,
++        ON to accent.fill,
++        PRESSED to stripPressed,
++        REST to android.graphics.Color.TRANSPARENT,
++    )
++
++    /** Icon tints for [TINT_STATES]: accent ink while on, the strip's ink otherwise. */
++    fun tints(ink: Int, accentInk: Int): IntArray = intArrayOf(accentInk, ink)
++}
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/StripToolStateTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/StripToolStateTest.kt
+new file mode 100644
+index 000000000..e709135b0
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/StripToolStateTest.kt
+@@ -0,0 +1,29 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertArrayEquals
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class StripToolStateTest {
++    private val accent = AccentColors(fill = 0xFF2563EB.toInt(), pressed = 0xFF1D4ED8.toInt(), ink = 0xFFFFFFFF.toInt())
++    private val stripPressed = 0xFF3C4043.toInt()
++
++    @Test
++    fun onToolsSitOnTheAccentAndOffToolsStayClear() {
++        val fills = StripToolState.faces(stripPressed, accent).map { it.second }
++        assertEquals(listOf(accent.pressed, accent.fill, stripPressed, 0), fills)
++    }
++
++    @Test
++    fun mostSpecificStatesComeFirstSoAStateListMatchesThem() {
++        val sizes = StripToolState.faces(stripPressed, accent).map { it.first.size }
++        assertEquals(sizes.sortedDescending(), sizes)
++        assertEquals(0, sizes.last())
++    }
++
++    @Test
++    fun iconTakesAccentInkOnlyWhileOn() {
++        assertArrayEquals(intArrayOf(accent.ink, 0xFF111111.toInt()), StripToolState.tints(0xFF111111.toInt(), accent.ink))
++        assertEquals(StripToolState.TINT_STATES.size, StripToolState.tints(0, 0).size)
++    }
++}
