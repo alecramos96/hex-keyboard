@@ -1,0 +1,1213 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 917a63943..1688782df 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -126,6 +126,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private val enterKey: KeyCap
+     private val enterIcon = ImageView(context)
+     private val spaceKey: KeyCap
++    private val rightSpaceKey: KeyCap
+     private var deleteKey: KeyCap? = null
+     private val comma: KeyCap
+     private val emojiKey: KeyCap
+@@ -164,12 +165,15 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private val spaceGesture = SpaceGesture(KeyboardMetrics.CURSOR_START * density, KeyboardMetrics.CURSOR_STEP * density, slop.toFloat())
+     private var cursorSlide: CursorSlide? = null
+     private var spacePoint: KeyPoint? = null
++    /** The space bar currently owning [spaceGesture], [cursorSlide] and [holdSpace] (left or right in Split mode). */
++    private var activeSpaceKey: KeyCap? = null
+     /** Hex+ › Two-thumb text selection: Shift pressed while sliding Space extends the selection. */
+     private var shiftDown = false
+     private var shiftSelecting = false
+-    private val spaceSliding get() = spaceKey.isPressed && !talkingSpace && !searching && (spaceGesture.sliding || cursorSlide != null)
++    private val spaceSliding get() = (activeSpaceKey?.isPressed == true) && !talkingSpace && !searching && (spaceGesture.sliding || cursorSlide != null)
+     /** Labs › Keyboard › Hold space to dictate: the space bar's hold started a dictation, which it finishes on lifting. */
+     private var talkingSpace = false
++    private var talkingSpaceKey: KeyCap? = null
+     // The page the keys show; a change of shift alone relabels them in place, so a held shift key
+     // stays mounted and its own finger-up ends a chord.
+     private var current: KeyboardPage? = null
+@@ -183,12 +187,13 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+      * the trackpad (with a click to say so), or a dictation that goes on while the key is held. */
+     private val holdSpace = Runnable {
+         // Not while the emoji search is open: its keys type into the search, and a hold there is a space.
+-        if (!spaceKey.isPressed || !spaceGesture.still || searching) return@Runnable
++        val key = activeSpaceKey ?: return@Runnable
++        if (!key.isPressed || !spaceGesture.still || searching) return@Runnable
+         when (ime.feedback.holdSpace.hold) {
+-            HoldSpace.Hold.LanguageList -> { spaceKey.isPressed = false; spaceKey.performLongClick() }
++            HoldSpace.Hold.LanguageList -> { key.isPressed = false; key.performLongClick() }
+             HoldSpace.Hold.Trackpad -> { spaceGesture.hold(); tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics) }
+             // As the Hex key held: the key leaves the rollover, so other keys type around it, and it types no space.
+-            HoldSpace.Hold.Dictation -> if (ime.beginSpeech()) { talkingSpace = true; roll.up(spaceKey); clearCallout() }
++            HoldSpace.Hold.Dictation -> if (ime.beginSpeech()) { talkingSpace = true; talkingSpaceKey = key; roll.up(key); clearCallout() }
+         }
+     }
+     private val deleteGesture = DeleteGesture(KeyboardMetrics.DELETE_START * density, KeyboardMetrics.DELETE_STEP * density,
+@@ -269,33 +274,99 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         emojiKey.textEntry = false
+         emojiKey.hapticRole = HapticRole.Layout
+         typesOnLift(emojiKey, preview = { null }, holds = { emptyList() }, type = { emojiKey.performClick() })
+-        spaceKey = caps.cap("", context.getString(R.string.keyboard_space), caps.key, 14f, KeyShape.Pill) {
++        spaceKey = newSpaceKey()
++        rightSpaceKey = newSpaceKey().apply { visibility = GONE }
++        period = caps.cap(".", context.getString(R.string.keyboard_period), modifier, shape = KeyShape.Modifier) { ime.engine.type(periodText(current)) }
++        // Held on the letters page, period offers Gboard's punctuation; on ?123 an ellipsis, and on =<
++        // what its > holds.
++        period.setOnLongClickListener {
++            host.openAccents(periodHolds(current).flatten(), it); true
++        }
++        period.longClickLabel = context.getString(R.string.keyboard_more_characters)
++        // SwiftKey layout's period on the letters: one row in its own order, and a sideways flick opens it at once.
++        typesOnLift(period, preview = { null }, holds = { periodHolds(current) },
++            default = { when { current?.symbols != false -> 0; current?.swiftKey == true -> LetterFeedback.SWIFTKEY_PERIOD_DEFAULT
++                else -> LetterFeedback.PERIOD_DEFAULT } },
++            ordered = { swiftKeyLetters(current) }, flicks = { swiftKeyLetters(current) },
++            type = { option -> if (option != null) ime.engine.type(option) else period.performClick() })
++        bottomSlides[period] = { ime.engine.type(periodText(current)) }
++        enterKey = caps.cap("", context.getString(R.string.keyboard_return), modifier, 17f, KeyShape.Pill, ime.engine::enter)
++        enterKey.sound = AudioManager.FX_KEYPRESS_RETURN
++        enterKey.textEntry = false
++        enterKey.hapticRole = HapticRole.Enter
++        typesOnLift(enterKey, preview = { null }, holds = { emptyList() }, type = { enterKey.performClick() })
++        enterIcon.setImageResource(R.drawable.ic_enter)
++        enterIcon.imageTintList = ColorStateList.valueOf(ink)
++        enterKey.face.addView(enterIcon, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
++        repeat(KeyboardLetters.SWIFTKEY_BOTTOM.length) { i ->
++            val mark = KeyboardLetters.SWIFTKEY_BOTTOM[i].toString()
++            val k = caps.cap(mark, mark) { ime.engine.type(mark) }
++            typesOnLift(k, preview = { mark }, holds = { listOf(LetterFeedback.symbolHolds(mark[0])) },
++                type = { option -> if (option != null && option != mark) ime.engine.type(option) else k.performClick() })
++            bottomSlides[k] = { ime.engine.type(mark) }
++            k.visibility = GONE
++            markKeys.add(k)
++        }
++        var at = 0f
++        for ((key, width) in gboardBottom()) { bottom.add(key, at, width); at += width }
++        bottom.add(rightSpaceKey, 4.5f, 3f, TrueSplit.Half.Right)
++        for (k in markKeys) bottom.add(k, 10f, 0f)
++        // Gboard's emoji panel ends with ABC and delete; Hex puts a space bar between them.
++        val letters = caps.cap(context.getString(R.string.keyboard_letters_label), context.getString(R.string.keyboard_letters),
++            modifier, 17f, KeyShape.Modifier) { host.closeEmoji(); ime.engine.letters() }
++        letters.textEntry = false
++        letters.hapticRole = HapticRole.Layout
++        typesOnLift(letters, preview = { null }, holds = { emptyList() }, type = { letters.performClick() })
++        val emojiSpace = caps.cap("", context.getString(R.string.keyboard_space), caps.key, 14f, KeyShape.Pill) { ime.engine.space() }
++        emojiSpace.sound = AudioManager.FX_KEYPRESS_SPACEBAR
++        typesOnLift(emojiSpace, preview = { null }, holds = { emptyList() }, type = { emojiSpace.performClick() })
++        emojiBottom.add(letters, 0f, KeyboardMetrics.MODE)
++        emojiBottom.add(emojiSpace, KeyboardMetrics.MODE, 10f - 2 * KeyboardMetrics.MODE)
++        emojiBottom.add(newDeleteKey(), 10f - KeyboardMetrics.MODE, KeyboardMetrics.MODE)
++        emojiBottom.visibility = GONE
++        addView(emojiBottom, LayoutParams(LayoutParams.MATCH_PARENT, rowHeight + bottomExtra))
++    }
++
++    /** Builds one space bar (the single bar unsplit, or either half's bar in Split mode) with cursor
++     * slide, two-thumb selection, rollover and Labs › Keyboard › Hold space (including Dictation lift). */
++    private fun newSpaceKey(): KeyCap {
++        val bar = caps.cap("", context.getString(R.string.keyboard_space), caps.key, 14f, KeyShape.Pill) {
+             ime.engine.space(spacePoint, if (current?.symbols == false) geometry() else null); spacePoint = null
+         }
+-        spaceKey.sound = AudioManager.FX_KEYPRESS_SPACEBAR
+-        spaceKey.label?.setTextColor(quiet)
++        bar.sound = AudioManager.FX_KEYPRESS_SPACEBAR
++        bar.label?.setTextColor(quiet)
+         // TalkBack's long click is one action, not a hold, so it follows the choice: dictate on and off while Hold space
+         // is Dictate (as the Hex key's tap does), and the language list otherwise.
+-        spaceKey.setOnLongClickListener {
++        bar.setOnLongClickListener {
+             if (ime.feedback.holdSpace.hold == HoldSpace.Hold.Dictation) ime.toggleSpeech() else host.openLanguageMenu()
+             true
+         }
+         // A press that leaves the key still types its space on lifting: a quick tap that drifts must
+         // never lose it. Only a slide that moved the cursor, the long press's menu, or a hold (Labs), types none.
+         var spacePointer = MotionEvent.INVALID_POINTER_ID
+-        fun finishSpace(v: View) {
+-            removeCallbacks(holdSpace)
++        fun finishSpace(v: KeyCap) {
++            val isActive = activeSpaceKey === v
++            if (isActive) removeCallbacks(holdSpace)
+             val pressed = v.isPressed
+-            val slid = cursorSlide != null || spaceGesture.held
++            val slid = isActive && (cursorSlide != null || spaceGesture.held)
+             v.isPressed = false
+-            cursorSlide = null
++            if (isActive) {
++                cursorSlide = null
++                activeSpaceKey = null
++            }
+             // A hold that dictated types no space: lifting finishes the dictation, as the Hex key's lift does.
+-            if (talkingSpace) { talkingSpace = false; ime.finishSpeech(); return }
+-            val typed = pressed && (searching || spaceGesture.up())
++            if (talkingSpace && talkingSpaceKey === v) {
++                talkingSpace = false
++                talkingSpaceKey = null
++                ime.finishSpeech()
++                return
++            }
++            val typed = pressed && (searching || !isActive || spaceGesture.up())
+             if (typed) v.performClick()
+-            if (typed && !slid) spaceKey.typedOnLift()
++            if (typed && !slid) v.typedOnLift()
+         }
+-        spaceKey.setOnTouchListener { v, e ->
++        bar.setOnTouchListener { view, e ->
++            val v = view as KeyCap
+             when (e.actionMasked) {
+                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                     if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN && roll.up(v)) finishSpace(v)
+@@ -304,17 +375,28 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                     val x = e.getX(idx); val y = e.getY(idx)
+                     // Another key going down while space is held types the space first, unless it moved the cursor.
+                     roll.down(v) {
+-                        removeCallbacks(holdSpace); val typing = v.isPressed && (searching || (cursorSlide == null && !spaceGesture.held))
+-                        v.isPressed = false; cursorSlide = null
++                        val wasActive = activeSpaceKey === v
++                        if (wasActive) removeCallbacks(holdSpace)
++                        val typing = v.isPressed && (searching || !wasActive || (cursorSlide == null && !spaceGesture.held))
++                        v.isPressed = false
++                        if (wasActive) {
++                            cursorSlide = null
++                            activeSpaceKey = null
++                        }
+                         if (typing) v.performClick()
+                     }
+-                    v.isPressed = true; cursorSlide = null; spaceGesture.down(x, y, e.eventTime)
+-                    spacePoint = KeyPoint((v.left + x).toDouble(), (bottom.top - rows.top + y).toDouble())
+-                    if (!searching) postDelayed(holdSpace, ime.feedback.holdDelay.space(ViewConfiguration.getLongPressTimeout().toLong()))
++                    v.isPressed = true
++                    if (!talkingSpace) {
++                        activeSpaceKey = v
++                        cursorSlide = null
++                        spaceGesture.down(x, y, e.eventTime)
++                        if (!searching) postDelayed(holdSpace, ime.feedback.holdDelay.space(ViewConfiguration.getLongPressTimeout().toLong()))
++                    }
++                    spacePoint = unsplitPoint((v.left + x).toDouble(), (bottom.top - rows.top + y).toDouble())
+                 }
+                 MotionEvent.ACTION_MOVE -> {
+                     val idx = e.findPointerIndex(spacePointer)
+-                    if (v.isPressed && idx >= 0 && !talkingSpace) {
++                    if (v.isPressed && activeSpaceKey === v && idx >= 0 && !talkingSpace) {
+                         val characters = spaceGesture.move(e.getX(idx), e.getY(idx), e.eventTime)
+                         if (!spaceGesture.still) removeCallbacks(holdSpace)
+                         // After a hold the trackpad starts at the first whole character, not on a drift under one.
+@@ -335,75 +417,35 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                 MotionEvent.ACTION_POINTER_UP -> {
+                     if (e.getPointerId(e.actionIndex) == spacePointer) {
+                         spacePointer = MotionEvent.INVALID_POINTER_ID
+-                        if (roll.up(v) || talkingSpace) finishSpace(v)
++                        if (roll.up(v) || (talkingSpace && talkingSpaceKey === v)) finishSpace(v)
+                     }
+                 }
+                 MotionEvent.ACTION_UP -> {
+                     if (spacePointer != MotionEvent.INVALID_POINTER_ID) {
+                         spacePointer = MotionEvent.INVALID_POINTER_ID
+-                        if (roll.up(v) || talkingSpace) finishSpace(v)
++                        if (roll.up(v) || (talkingSpace && talkingSpaceKey === v)) finishSpace(v)
+                     }
+                 }
+                 MotionEvent.ACTION_CANCEL -> {
+                     spacePointer = MotionEvent.INVALID_POINTER_ID
+-                    roll.up(v); removeCallbacks(holdSpace); v.isPressed = false; cursorSlide = null
+-                    if (talkingSpace) {
++                    roll.up(v)
++                    if (activeSpaceKey === v) {
++                        removeCallbacks(holdSpace)
++                        cursorSlide = null
++                        activeSpaceKey = null
++                    }
++                    v.isPressed = false
++                    if (talkingSpace && talkingSpaceKey === v) {
+                         // As the Hex key's: the keyboard going away under the finger finishes, a cancel with it up discards.
+                         talkingSpace = false
++                        talkingSpaceKey = null
+                         if (DictationField.cancelledHoldFinishes(ime.isInputViewShown && isShown)) ime.finishSpeech() else ime.cancelSpeech()
+                     }
+                 }
+             }
+             true
+         }
+-        period = caps.cap(".", context.getString(R.string.keyboard_period), modifier, shape = KeyShape.Modifier) { ime.engine.type(periodText(current)) }
+-        // Held on the letters page, period offers Gboard's punctuation; on ?123 an ellipsis, and on =<
+-        // what its > holds.
+-        period.setOnLongClickListener {
+-            host.openAccents(periodHolds(current).flatten(), it); true
+-        }
+-        period.longClickLabel = context.getString(R.string.keyboard_more_characters)
+-        // SwiftKey layout's period on the letters: one row in its own order, and a sideways flick opens it at once.
+-        typesOnLift(period, preview = { null }, holds = { periodHolds(current) },
+-            default = { when { current?.symbols != false -> 0; current?.swiftKey == true -> LetterFeedback.SWIFTKEY_PERIOD_DEFAULT
+-                else -> LetterFeedback.PERIOD_DEFAULT } },
+-            ordered = { swiftKeyLetters(current) }, flicks = { swiftKeyLetters(current) },
+-            type = { option -> if (option != null) ime.engine.type(option) else period.performClick() })
+-        bottomSlides[period] = { ime.engine.type(periodText(current)) }
+-        enterKey = caps.cap("", context.getString(R.string.keyboard_return), modifier, 17f, KeyShape.Pill, ime.engine::enter)
+-        enterKey.sound = AudioManager.FX_KEYPRESS_RETURN
+-        enterKey.textEntry = false
+-        enterKey.hapticRole = HapticRole.Enter
+-        typesOnLift(enterKey, preview = { null }, holds = { emptyList() }, type = { enterKey.performClick() })
+-        enterIcon.setImageResource(R.drawable.ic_enter)
+-        enterIcon.imageTintList = ColorStateList.valueOf(ink)
+-        enterKey.face.addView(enterIcon, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+-        repeat(KeyboardLetters.SWIFTKEY_BOTTOM.length) { i ->
+-            val mark = KeyboardLetters.SWIFTKEY_BOTTOM[i].toString()
+-            val k = caps.cap(mark, mark) { ime.engine.type(mark) }
+-            typesOnLift(k, preview = { mark }, holds = { listOf(LetterFeedback.symbolHolds(mark[0])) },
+-                type = { option -> if (option != null && option != mark) ime.engine.type(option) else k.performClick() })
+-            bottomSlides[k] = { ime.engine.type(mark) }
+-            k.visibility = GONE
+-            markKeys.add(k)
+-        }
+-        var at = 0f
+-        for ((key, width) in gboardBottom()) { bottom.add(key, at, width); at += width }
+-        for (k in markKeys) bottom.add(k, 10f, 0f)
+-        // Gboard's emoji panel ends with ABC and delete; Hex puts a space bar between them.
+-        val letters = caps.cap(context.getString(R.string.keyboard_letters_label), context.getString(R.string.keyboard_letters),
+-            modifier, 17f, KeyShape.Modifier) { host.closeEmoji(); ime.engine.letters() }
+-        letters.textEntry = false
+-        letters.hapticRole = HapticRole.Layout
+-        typesOnLift(letters, preview = { null }, holds = { emptyList() }, type = { letters.performClick() })
+-        val emojiSpace = caps.cap("", context.getString(R.string.keyboard_space), caps.key, 14f, KeyShape.Pill) { ime.engine.space() }
+-        emojiSpace.sound = AudioManager.FX_KEYPRESS_SPACEBAR
+-        typesOnLift(emojiSpace, preview = { null }, holds = { emptyList() }, type = { emojiSpace.performClick() })
+-        emojiBottom.add(letters, 0f, KeyboardMetrics.MODE)
+-        emojiBottom.add(emojiSpace, KeyboardMetrics.MODE, 10f - 2 * KeyboardMetrics.MODE)
+-        emojiBottom.add(newDeleteKey(), 10f - KeyboardMetrics.MODE, KeyboardMetrics.MODE)
+-        emojiBottom.visibility = GONE
+-        addView(emojiBottom, LayoutParams(LayoutParams.MATCH_PARENT, rowHeight + bottomExtra))
++        return bar
+     }
+ 
+     /** Gboard's bottom row, in tenths: ?123, comma, emoji, space, period, enter. */
+@@ -411,27 +453,53 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         spaceKey to KeyboardMetrics.SPACE, period to KeyboardMetrics.PERIOD, enterKey to KeyboardMetrics.ENTER)
+ 
+     /** The bottom row's keys for [page], moved and hidden in place so a finger already on one (?123 switching pages
+-     * as it goes down) keeps its press. Labs › Keyboard › SwiftKey layout: emoji before the comma on the letters; on
+-     * 123 no emoji key and a wider space; on {&= space, then its four marks, then enter. Off, Gboard's row. */
++     * as it goes down) keeps its press. In Split mode each half gets its own space bar and the centre gap stays empty.
++     * Labs › Keyboard › SwiftKey layout: emoji before the comma on the letters; on 123 no emoji key and a wider space;
++     * on {&= space, then its four marks, then enter. Off, Gboard's row. */
+     private fun layBottom(page: KeyboardPage) {
+         val marks = page.bottomMarks
+-        val mode = KeyboardMetrics.MODE; val enter = KeyboardMetrics.ENTER
+-        val keys: List<Pair<KeyCap, Float>> = when {
+-            !page.swiftKey -> gboardBottom()
+-            marks.isNotEmpty() -> listOf(modeKey to mode, spaceKey to 10f - mode - enter - marks.length) +
+-                markKeys.take(marks.length).map { it to 1f } + (enterKey to enter)
+-            page.symbols -> listOf(modeKey to mode, comma to KeyboardMetrics.COMMA, spaceKey to KeyboardMetrics.SPACE + KeyboardMetrics.EMOJI,
+-                period to KeyboardMetrics.PERIOD, enterKey to enter)
+-            else -> listOf(modeKey to mode, emojiKey to KeyboardMetrics.EMOJI, comma to KeyboardMetrics.COMMA,
+-                spaceKey to KeyboardMetrics.SPACE, period to KeyboardMetrics.PERIOD, enterKey to enter)
+-        }
+-        val shown = keys.mapTo(HashSet()) { it.first }
+-        for (k in listOf(modeKey, comma, emojiKey, spaceKey, period, enterKey) + markKeys) {
+-            val visibility = if (k in shown) VISIBLE else GONE
+-            if (k.visibility != visibility) { if (visibility == GONE) k.isPressed = false; k.visibility = visibility }
++        val all = listOf(modeKey, comma, emojiKey, spaceKey, rightSpaceKey, period, enterKey) + markKeys
++        if (split > 0) {
++            val items = TrueSplit.splitBottomRow(page.swiftKey, page.symbols, page.more)
++            fun keyFor(slot: TrueSplit.BottomSlot): KeyCap? = when (slot) {
++                TrueSplit.BottomSlot.Mode -> modeKey
++                TrueSplit.BottomSlot.Comma -> comma
++                TrueSplit.BottomSlot.Emoji -> emojiKey
++                TrueSplit.BottomSlot.LeftSpace -> spaceKey
++                TrueSplit.BottomSlot.RightSpace -> rightSpaceKey
++                TrueSplit.BottomSlot.Period -> period
++                TrueSplit.BottomSlot.Enter -> enterKey
++                TrueSplit.BottomSlot.Mark0 -> markKeys.getOrNull(0)
++                TrueSplit.BottomSlot.Mark1 -> markKeys.getOrNull(1)
++                TrueSplit.BottomSlot.Mark2 -> markKeys.getOrNull(2)
++                TrueSplit.BottomSlot.Mark3 -> markKeys.getOrNull(3)
++            }
++            val placed = items.mapNotNull { item -> keyFor(item.slot)?.let { it to item } }
++            val shown = placed.mapTo(HashSet()) { it.first }
++            for (k in all) {
++                val visibility = if (k in shown) VISIBLE else GONE
++                if (k.visibility != visibility) { if (visibility == GONE) k.isPressed = false; k.visibility = visibility }
++            }
++            for ((k, item) in placed) bottom.place(k, item.start, item.width, item.half)
++        } else {
++            val mode = KeyboardMetrics.MODE; val enter = KeyboardMetrics.ENTER
++            val keys: List<Pair<KeyCap, Float>> = when {
++                !page.swiftKey -> gboardBottom()
++                marks.isNotEmpty() -> listOf(modeKey to mode, spaceKey to 10f - mode - enter - marks.length) +
++                    markKeys.take(marks.length).map { it to 1f } + (enterKey to enter)
++                page.symbols -> listOf(modeKey to mode, comma to KeyboardMetrics.COMMA, spaceKey to KeyboardMetrics.SPACE + KeyboardMetrics.EMOJI,
++                    period to KeyboardMetrics.PERIOD, enterKey to enter)
++                else -> listOf(modeKey to mode, emojiKey to KeyboardMetrics.EMOJI, comma to KeyboardMetrics.COMMA,
++                    spaceKey to KeyboardMetrics.SPACE, period to KeyboardMetrics.PERIOD, enterKey to enter)
++            }
++            val shown = keys.mapTo(HashSet()) { it.first }
++            for (k in all) {
++                val visibility = if (k in shown) VISIBLE else GONE
++                if (k.visibility != visibility) { if (visibility == GONE) k.isPressed = false; k.visibility = visibility }
++            }
++            var at = 0f
++            for ((k, width) in keys) { bottom.place(k, at, width, TrueSplit.Half.None); at += width }
+         }
+-        var at = 0f
+-        for ((k, width) in keys) { bottom.place(k, at, width); at += width }
+         for ((i, k) in markKeys.withIndex()) marks.getOrNull(i)?.let { k.label?.text = it.toString(); k.contentDescription = it.toString() }
+     }
+ 
+@@ -563,24 +631,28 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                         true
+                     }
+                 }
+-                row.add(switch, 0f, side); at = side
++                row.add(switch, 0f, side, if (split > 0) TrueSplit.Half.Left else TrueSplit.Half.None); at = side
+             }
+-            for ((position, c) in line.withIndex()) {
++            fun addRowKey(c: Char, position: Int, start: Float, half: TrueSplit.Half) {
+                 var touch: KeyPoint? = null
+                 // The letter as it was when the finger went down, so shift lifting mid-press can't change it.
+                 var downText: String? = null
+                 val tab = c == KeyboardLetters.TAB
+                 val click = {
+                     val g = if (symbols) null else geometry()
+-                    val p = touch ?: g?.centres?.get(c)
+-                    val text = (downText ?: cased(c)).let { if (symbols || touch == null) it else likelier(c, it, touch!!) }
+-                    typeFromKey(text, g, p, aimed = touch != null && !slidTap)
++                    val raw = touch
++                    val p = if (raw != null) unsplitPoint(raw) else g?.centres?.get(c)
++                    val text = (downText ?: cased(c)).let { if (symbols || raw == null) it else likelier(c, it, raw) }
++                    typeFromKey(text, g, p, aimed = raw != null && !slidTap)
+                 }
+                 // SwiftKey layout's {&= page has a Tab key, which types a tab.
+                 val k = if (tab) caps.cap(context.getString(R.string.keyboard_tab_label), context.getString(R.string.keyboard_tab), modifier, 15f, KeyShape.Modifier, click)
+                     else caps.cap(cased(c), cased(c), click = click)
+-                row.add(k, at, width); at += width
+-                if (!symbols) { letters[c] = k; caseKeys.add(c to k) }
++                row.add(k, start, width, half)
++                if (!symbols) {
++                    if (c !in letters) letters[c] = k
++                    caseKeys.add(c to k)
++                }
+                 val digit = if (symbols) null else page.hint(index, position)
+                 // Gboard's top-row set is only a fallback for a row-1 letter with no home- or bottom-row
+                 // symbol of its own (AZERTY a and z keep @ and *); rows 2 and 3 always keep Gboard's,
+@@ -617,7 +689,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                 }
+                 slides[k] = { p ->
+                     val g = if (symbols) null else geometry()
+-                    typeFromKey(cased(c), g, p, aimed = false)
++                    typeFromKey(cased(c), g, unsplitPoint(p), aimed = false)
+                 }
+                 typesOnLift(k, preview = { if (tab) null else cased(c) }, holds = { listOf(holds()) }, swipes = !symbols && c.isLetter(),
+                     flickDown = { flickTarget },
+@@ -633,13 +705,32 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                         // character (the French apostrophe's straight form): it never takes the
+                         // smart-quote path a plain press does.
+                         if (option != null && (option != text || text == "'" || text == "\"")) {
+-                            val g = geometry(); val p = touch
++                            val g = geometry(); val p = touch?.let(::unsplitPoint)
+                             if (g != null && p != null) ime.engine.letter(option, p.x, p.y, g, explicit = true) else ime.engine.type(option)
+                         } else k.performClick()
+                     },
+                     done = { touch = null; downText = null })
+             }
+-            if (index == 2) deleteKey = newDeleteKey().also { row.add(it, columns - side, side) }
++            if (split > 0) {
++                // True split (iOS SplitGeometry.halves): even rows split down the middle; odd rows duplicate
++                // their middle key on both halves so thumbs never stretch across the inactive centre gap.
++                val (leftChars, rightChars) = TrueSplit.halves(line)
++                val rowStart = if (index < 2) (columns - line.length) / 2f else side
++                for ((i, c) in leftChars.withIndex()) {
++                    addRowKey(c, i, rowStart + i * width, TrueSplit.Half.Left)
++                }
++                val rightOffset = TrueSplit.rightStartIndex(line.length)
++                for ((i, c) in rightChars.withIndex()) {
++                    val origPos = rightOffset + i
++                    addRowKey(c, origPos, rowStart + origPos * width, TrueSplit.Half.Right)
++                }
++            } else {
++                for ((position, c) in line.withIndex()) {
++                    addRowKey(c, position, at, TrueSplit.Half.None)
++                    at += width
++                }
++            }
++            if (index == 2) deleteKey = newDeleteKey().also { row.add(it, columns - side, side, if (split > 0) TrueSplit.Half.Right else TrueSplit.Half.None) }
+         }
+         (emojiKey.face.getChildAt(0)).visibility = if (symbols) GONE else VISIBLE
+         (emojiKey.face.getChildAt(1)).visibility = if (symbols) VISIBLE else GONE
+@@ -682,10 +773,10 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         val row = KeyRowLayout(context, columns, side, gap, digitBand.top + reach, digitBand.under, split)
+         rows.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, digitBand.pitch + reach))
+         val width = columns / digits.length
+-        for ((position, c) in digits.withIndex()) {
++        fun addDigit(c: Char, start: Float, half: TrueSplit.Half) {
+             val text = c.toString()
+             val k = caps.cap(text, text) { ime.engine.type(text) }
+-            row.add(k, position * width, width)
++            row.add(k, start, width, half)
+             fun holds() = LetterFeedback.symbolHolds(c)
+             if (holds().isNotEmpty()) {
+                 k.setOnLongClickListener { host.openAccents(holds(), it); true }
+@@ -694,6 +785,14 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             typesOnLift(k, preview = { text }, holds = { listOf(holds()) },
+                 type = { option -> if (option != null && option != text) ime.engine.type(option) else k.performClick() })
+         }
++        if (split > 0) {
++            val (leftDigits, rightDigits) = TrueSplit.halves(digits)
++            val rightOffset = TrueSplit.rightStartIndex(digits.length)
++            for ((i, c) in leftDigits.withIndex()) addDigit(c, i * width, TrueSplit.Half.Left)
++            for ((i, c) in rightDigits.withIndex()) addDigit(c, (rightOffset + i) * width, TrueSplit.Half.Right)
++        } else {
++            for ((position, c) in digits.withIndex()) addDigit(c, position * width, TrueSplit.Half.None)
++        }
+     }
+ 
+     /** A pad in place of the letter rows and the bottom row (Gboard's for number, phone and date fields,
+@@ -1283,7 +1382,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             trail.begin(List(st.count) { floatArrayOf(st.xs[it].toFloat(), (st.ys[it] + rows.top).toFloat()) })
+             preview.next()
+         }
+-        swipe?.let { s -> preview.schedule(st, s.reader, grid, s.previous) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
++        swipe?.let { s -> preview.schedule(st, s.reader, grid, s.previous, mapX = swipeMapper()) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
+         return true
+     }
+ 
+@@ -1293,7 +1392,9 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         forgetStroke(); preview.next(); trail.fade()
+         if (st == null || s == null) return
+         val grid = geometry() ?: run { ime.engine.cancelSwipe(); return }
+-        val readings = s.reader.ranked(s.reader.decode(st.xs, st.ys, st.ts, st.count, grid, s.previous, 8).candidates)
++        val mapX = swipeMapper()
++        val xs = if (mapX != null) DoubleArray(st.count) { mapX(st.xs[it]) } else st.xs
++        val readings = s.reader.ranked(s.reader.decode(xs, st.ys, st.ts, st.count, grid, s.previous, 8).candidates)
+         val letter = key?.let { slidTap(st, it, grid) }
+         if (key != null && letter != null && readings.firstOrNull()?.let { startsAndEnds(it, letter) } != true) {
+             // A tap that slid ("a" dragged a little too far and back): its letter goes in as a tap's would.
+@@ -1319,7 +1420,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         val row = key.parent as View
+         val x = st.xs[st.count - 1]; val y = st.ys[st.count - 1]
+         if (x < key.left || x >= key.right || y < row.top || y >= row.bottom) return null
+-        return letters.entries.firstOrNull { it.value === key }?.key
++        return caseKeys.firstOrNull { it.second === key }?.first
+     }
+     /** Whether [word] begins and ends on [letter]'s key ("lol" on l): a word a swipe that comes back to its key can mean. */
+     private fun startsAndEnds(word: String, letter: Char): Boolean {
+@@ -1385,26 +1486,54 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+      * touch is within TypingWord.REACH dp of that neighbour's touch area (never from a key's centre). */
+     private fun likelier(c: Char, text: String, touch: KeyPoint): String {
+         val near = HashMap<Char, Double>()
+-        for ((other, cap) in letters) {
++        for ((other, cap) in caseKeys) {
+             if (other == c) continue
+             val row = cap.parent as View
+             val dx = maxOf(cap.left - touch.x, 0.0, touch.x - cap.right)
+             val dy = maxOf(row.top - touch.y, 0.0, touch.y - row.bottom)
+             val dp = Math.hypot(dx, dy) / density
+-            if (dp < TypingWord.REACH) near[if (text.single().isUpperCase()) LetterCase.upper(other, current?.letterLayout) else other] = dp
++            if (dp < TypingWord.REACH) {
++                val candidate = if (text.single().isUpperCase()) LetterCase.upper(other, current?.letterLayout) else other
++                val prev = near[candidate]
++                if (prev == null || dp < prev) near[candidate] = dp
++            }
+         }
+         if (near.isEmpty()) return text
+         return ime.engine.likelierLetter(text.single(), near, letters.keys).toString()
+     }
+ 
++    private fun letterColumns(): Float {
++        val layout = current?.letterLayout ?: return 10f
++        return KeyboardMetrics.columns(KeyboardLetters.rows(layout)).toFloat()
++    }
++    private fun splitShiftPx(columns: Float = letterColumns()): Double =
++        if (split <= 0 || width <= 0) 0.0 else TrueSplit.shiftPx(width, side, split, columns).toDouble()
++    private fun unsplitPoint(x: Double, y: Double, shift: Double = splitShiftPx()): KeyPoint {
++        if (split <= 0 || width <= 0 || shift <= 0.0) return KeyPoint(x, y)
++        return KeyPoint(TrueSplit.unsplitX(x, width.toDouble(), shift), y)
++    }
++    private fun unsplitPoint(p: KeyPoint, shift: Double = splitShiftPx()): KeyPoint = unsplitPoint(p.x, p.y, shift)
++    private fun swipeMapper(): ((Double) -> Double)? {
++        if (split <= 0 || width <= 0) return null
++        val w = width; val s = side; val sp = split; val cols = letterColumns()
++        return { x -> TrueSplit.joinedSwipeX(x, w, s, sp, cols) }
++    }
++
+     /** Each letter's drawn keycap centre, in the rows' coordinates, which the touches use too. */
+     private fun capCentre(cap: KeyCap) = KeyPoint(cap.left + cap.paddingLeft + (cap.width - cap.paddingLeft - cap.paddingRight) / 2.0,
+         (cap.parent as View).top + cap.paddingTop + (cap.height - cap.paddingTop - cap.paddingBottom) / 2.0)
+-    private fun spaceRect(): KeyRect? {
++    private fun spaceRect(splitShift: Double = splitShiftPx()): KeyRect? {
+         if (spaceKey.width == 0) return null
+         val top = bottom.top - rows.top + spaceKey.paddingTop.toDouble()
+-        return KeyRect(spaceKey.left + spaceKey.paddingLeft.toDouble(), top, spaceKey.right - spaceKey.paddingRight.toDouble(),
+-            top + spaceKey.height - spaceKey.paddingTop - spaceKey.paddingBottom)
++        val bottomEdge = top + spaceKey.height - spaceKey.paddingTop - spaceKey.paddingBottom
++        val leftBarLeft = spaceKey.left + spaceKey.paddingLeft.toDouble()
++        val leftBarRight = spaceKey.right - spaceKey.paddingRight.toDouble()
++        if (split <= 0 || rightSpaceKey.visibility != VISIBLE || rightSpaceKey.width == 0) {
++            return KeyRect(leftBarLeft, top, leftBarRight, bottomEdge)
++        }
++        val rightBarLeft = rightSpaceKey.left + rightSpaceKey.paddingLeft.toDouble() - splitShift
++        val rightBarRight = rightSpaceKey.right - rightSpaceKey.paddingRight.toDouble() - splitShift
++        return KeyRect(minOf(leftBarLeft, rightBarLeft), top, maxOf(leftBarRight, rightBarRight), bottomEdge)
+     }
+     private fun geometry(): KeyGrid? {
+         grid?.let { return it }
+@@ -1413,32 +1542,41 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         val rows = KeyboardLetters.rows((current ?: return null).letterLayout)
+         val first = letters[rows[0][0]] ?: return null; val next = letters[rows[0][1]] ?: return null; val below = letters[rows[1][0]] ?: return null
+         if (first.width == 0 || next.left == first.left) return null
+-        val centres = letters.filterKeys { it.isLetter() }.mapValues { (_, cap) -> capCentre(cap) }
++        val splitShift = splitShiftPx(KeyboardMetrics.columns(rows).toFloat())
++        val centres = letters.filterKeys { it.isLetter() }.mapValues { (_, cap) -> unsplitPoint(capCentre(cap), splitShift) }
+         val pitchX = capCentre(next).x - capCentre(first).x; val pitchY = capCentre(below).y - capCentre(first).y
+-        return KeyGrid(centres, pitchX, pitchY, spaceRect(), plane(rows, pitchX, pitchY)).also { grid = it }
++        return KeyGrid(centres, pitchX, pitchY, spaceRect(splitShift), plane(rows, pitchX, pitchY, splitShift)).also { grid = it }
+     }
+     /** The letter keys as Labs › Keyboard › Adaptive touch learns them: each keycap, its touch cell and its row. A key
+      * plane is the keyboard's width in 10 dp steps, its orientation and the number row, so a phone, an unfolded
+      * foldable, split screen and landscape each learn their own. */
+-    private fun plane(lines: List<String>, pitchX: Double, pitchY: Double): TouchPlane {
+-        val keys = letters.entries.filter { it.key.isLetter() }
++    private fun plane(lines: List<String>, pitchX: Double, pitchY: Double, splitShift: Double): TouchPlane {
++        val keys: List<Pair<Char, KeyCap>> = if (split > 0) {
++            caseKeys.filter { it.first.isLetter() }
++        } else {
++            letters.entries.filter { it.key.isLetter() }.map { it.key to it.value }
++        }
++        fun shiftFor(cap: KeyCap): Double =
++            if (split > 0 && splitShift > 0.0 && capCentre(cap).x >= width / 2.0) splitShift else 0.0
+         val caps = keys.map { (_, cap) ->
+             val top = (cap.parent as View).top
+-            KeyRect((cap.left + cap.paddingLeft).toDouble(), (top + cap.top + cap.paddingTop).toDouble(),
+-                (cap.right - cap.paddingRight).toDouble(), (top + cap.bottom - cap.paddingBottom).toDouble())
++            val dx = shiftFor(cap)
++            KeyRect((cap.left + cap.paddingLeft).toDouble() - dx, (top + cap.top + cap.paddingTop).toDouble(),
++                (cap.right - cap.paddingRight).toDouble() - dx, (top + cap.bottom - cap.paddingBottom).toDouble())
+         }
+         val cells = keys.map { (_, cap) ->
+             val top = (cap.parent as View).top
+-            KeyRect(cap.left.toDouble(), (top + cap.top).toDouble(), cap.right.toDouble(), (top + cap.bottom).toDouble())
++            val dx = shiftFor(cap)
++            KeyRect(cap.left.toDouble() - dx, (top + cap.top).toDouble(), cap.right.toDouble() - dx, (top + cap.bottom).toDouble())
+         }
+         val splitTag = when {
+             split <= 0 -> ""
+-            splitHalfDp == UnfoldedWidth.SPLIT_HALF_DP -> "|split"
+-            else -> "|split-$splitHalfDp"
++            splitHalfDp == UnfoldedWidth.SPLIT_HALF_DP -> "|truesplit"
++            else -> "|truesplit-$splitHalfDp"
+         }
+         val signature = "${(width / density / 10).roundToInt()}|${if (landscape) "landscape" else "portrait"}|" +
+             (if (current?.digits != null) "digits" else "") + splitTag
+-        return TouchPlane(signature, keys.map { it.key }.toCharArray(), caps.toTypedArray(), cells.toTypedArray(),
++        return TouchPlane(signature, keys.map { it.first }.toCharArray(), caps.toTypedArray(), cells.toTypedArray(),
+             keys.map { (c, _) -> lines.indexOfFirst { c in it } }.toIntArray(), pitchX, pitchY)
+     }
+     /** Hex+ › Docked pad: docks numeric, phone and date pads to the thumb edge on wide screens. */
+@@ -1480,13 +1618,18 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         // Translation is always from Spanish, also while Automatic listens for it among other languages.
+         val label = if (next.translate) context.getString(R.string.keyboard_space_translate, DictationLanguage.Spanish.label)
+             else next.spoken.label
+-        spaceKey.contentDescription = context.getString(R.string.keyboard_space)
++        val desc = context.getString(R.string.keyboard_space)
+         // What TalkBack's long click does, which follows Labs › Keyboard › Hold space: dictate on and off, or the list.
+-        spaceKey.longClickLabel = if (ime.feedback.holdSpace.hold == HoldSpace.Hold.Dictation)
++        val longLabel = if (ime.feedback.holdSpace.hold == HoldSpace.Hold.Dictation)
+             context.getString(R.string.keyboard_space_dictate_action) else context.getString(R.string.keyboard_space_language_action, label)
+-        spaceKey.label?.text = label
+-        spaceKey.labelSize = if (next.translate) 12f else 14f
+-        spaceKey.requestLayout() // A longer language name is fitted to the bar again.
++        val size = if (next.translate) 12f else 14f
++        for (bar in arrayOf(spaceKey, rightSpaceKey)) {
++            bar.contentDescription = desc
++            bar.longClickLabel = longLabel
++            bar.label?.text = label
++            bar.labelSize = size
++            bar.requestLayout() // A longer language name is fitted to the bar again.
++        }
+     }
+     fun flushRollover() = roll.flush()
+ 
+@@ -1503,14 +1646,14 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         clearCallout(); endSlide(); roll.clear()
+         removeCallbacks(repeatDelete); removeCallbacks(holdSpace)
+         deleteSlide?.select(0); deleteSlide = null
+-        cursorSlide = null; spacePoint = null
++        cursorSlide = null; spacePoint = null; activeSpaceKey = null
+         shiftDown = false; shiftSelecting = false
+         clearPressed(rows)
+         clearPressed(bottom)
+         clearPressed(emojiBottom)
+         // As the Hex key's: a dictation a held comma or held space started goes on, and ✓ finishes it.
+         talkingKey?.isPressed = false; talkingKey = null
+-        talkingSpace = false
++        talkingSpace = false; talkingSpaceKey = null
+         deleting = false
+         deleteKey?.isPressed = false
+         ime.engine.cancelShift()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyRowLayout.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyRowLayout.kt
+index 64e11431e..a3eb3db3c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyRowLayout.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyRowLayout.kt
+@@ -3,99 +3,70 @@ package ly.anoma.hex.keyboard
+ import android.content.Context
+ import android.view.View
+ import android.view.ViewGroup
+-import kotlin.math.roundToInt
+ 
+ /** One row of keys on a grid of cells. Each key's keycap spans its cells less half the gap on each
+  * side; its touch target runs to the middle of the gaps around it, and the first and last keys'
+- * reach the row's ends, so every point of the row types a key. A key's padding is its keycap's
+- * place inside its target. Keys are read left to right by where they start, and a gone key takes no
+- * room, so [place] can move a key in place without taking it out of the row (a finger already on
+- * another key keeps its press). */
++ * reach the row's ends, so every point of the row types a key. In Split mode ([split] > 0), each
++ * half tiles independently from its outer edge to half a gap past its innermost keycap so the
++ * centre gap between the halves is inactive and is not a touch target. A key's padding is its
++ * keycap's place inside its target. A gone key takes no room, so [place] can move a key in place
++ * without taking it out of the row (a finger already on another key keeps its press). */
+ internal class KeyRowLayout(context: Context, private val cells: Float, private val side: Float,
+                             private val gap: Float, private val insetTop: Int, private val insetBottom: Int,
+                             /** Hex+ › Unfolded width › Split: pixels of empty space between the row's two halves, 0 for none. */
+                             private val split: Int = 0) : ViewGroup(context) {
+-    private class Span(val start: Float, val width: Float) : LayoutParams(MATCH_PARENT, MATCH_PARENT)
++    private class Span(val start: Float, val width: Float, val half: TrueSplit.Half) : LayoutParams(MATCH_PARENT, MATCH_PARENT)
+ 
+-    fun add(view: View, start: Float, width: Float) = addView(view, Span(start, width))
++    fun add(view: View, start: Float, width: Float, half: TrueSplit.Half = TrueSplit.Half.None) =
++        addView(view, Span(start, width, half))
+ 
+-    /** Moves [view], already in the row, to [start] and [width] cells. */
+-    fun place(view: View, start: Float, width: Float) {
++    /** Moves [view], already in the row, to [start], [width] and [half]. */
++    fun place(view: View, start: Float, width: Float, half: TrueSplit.Half = TrueSplit.Half.None) {
+         val span = view.layoutParams as Span
+-        if (span.start != start || span.width != width) view.layoutParams = Span(start, width)
++        if (span.start != start || span.width != width || span.half != half) {
++            view.layoutParams = Span(start, width, half)
++        }
+     }
+ 
+     private fun span(v: View) = v.layoutParams as Span
+-    /** Where each shown key sits while split: a narrow key across the middle moves wholly to the half its centre is in,
+-     * the keys beside it move with it and the outermost key of that half gives up the room; a wide key (space) spans
+-     * the gap. Unsplit, every key keeps its own span. */
+-    private var placed: Map<View, Pair<Float, Float>> = emptyMap()
+-    private fun arrange(keys: List<View>) {
+-        placed = keys.associateWith { span(it).start to span(it).width }
+-        if (split <= 0 || keys.size < 2) return
+-        val mid = cells / 2
+-        val spans = keys.map { span(it).start to span(it).width }.toMutableList()
+-        val c = spans.indexOfFirst { (s, w) -> s < mid - 0.01f && s + w > mid + 0.01f && w < 2f }
+-        if (c >= 0) {
+-            val (s, w) = spans[c]
+-            if (s + w / 2 <= mid) {
+-                val d = s + w - mid
+-                if (spans[0].first >= d - 0.01f) {
+-                    // Room at the row's start (a centred row): the whole half moves over.
+-                    for (i in 0..c) spans[i] = spans[i].first - d to spans[i].second
+-                } else if (c > 0 && spans[0].second > d) {
+-                    spans[0] = spans[0].first to spans[0].second - d
+-                    for (i in 1..c) spans[i] = spans[i].first - d to spans[i].second
+-                }
+-            } else {
+-                val d = mid - s
+-                val last = spans.lastIndex
+-                if (cells - (spans[last].first + spans[last].second) >= d - 0.01f) {
+-                    for (i in c..last) spans[i] = spans[i].first + d to spans[i].second
+-                } else if (c < last && spans[last].second > d) {
+-                    spans[last] = spans[last].first + d to spans[last].second - d
+-                    for (i in c until last) spans[i] = spans[i].first + d to spans[i].second
+-                }
+-            }
+-        }
+-        placed = keys.indices.associate { keys[it] to spans[it] }
+-    }
+-    private fun startOf(v: View) = placed[v]?.first ?: span(v).start
+-    private fun endOf(v: View) = (placed[v] ?: (span(v).start to span(v).width)).let { it.first + it.second }
+-    /** A key's start or end edge, in pixels: an edge in the right half (a start at the middle included) is past the gap. */
+-    private fun xStart(at: Float, cell: Float) = side + at * cell + if (split > 0 && at >= cells / 2 - 0.01f) split else 0
+-    private fun xEnd(at: Float, cell: Float) = side + at * cell + if (split > 0 && at > cells / 2 + 0.01f) split else 0
++
+     private fun shown(): List<View> {
+         val out = ArrayList<View>(childCount)
+         for (i in 0 until childCount) getChildAt(i).takeIf { it.visibility != GONE }?.let(out::add)
+-        out.sortBy { span(it).start }
+         return out
+     }
+-    private fun capLeft(v: View, cell: Float): Int = (xStart(startOf(v), cell) + gap / 2).roundToInt()
+-    private fun capRight(v: View, cell: Float): Int = (xEnd(endOf(v), cell) - gap / 2).roundToInt()
+-    private fun hitLeft(keys: List<View>, i: Int, cell: Float) = if (i == 0) 0 else (capRight(keys[i - 1], cell) + capLeft(keys[i], cell)) / 2
+-    private fun hitRight(keys: List<View>, i: Int, cell: Float, width: Int) =
+-        if (i == keys.lastIndex) width else (capRight(keys[i], cell) + capLeft(keys[i + 1], cell)) / 2
+-    private fun cell(width: Int) = (width - 2 * side - split) / cells
++
++    private fun bounds(keys: List<View>, width: Int): List<TrueSplit.KeyBounds> {
++        val spans = keys.map { val s = span(it); TrueSplit.KeySpan(s.start, s.width, s.half) }
++        return TrueSplit.layoutRow(spans, width, cells, side, gap, split)
++    }
+ 
+     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+         val width = MeasureSpec.getSize(widthMeasureSpec)
+         val height = MeasureSpec.getSize(heightMeasureSpec)
+         setMeasuredDimension(width, height)
+-        val cell = cell(width)
+         val keys = shown()
+-        arrange(keys)
++        val boxes = bounds(keys, width)
+         for ((i, child) in keys.withIndex()) {
+-            val left = hitLeft(keys, i, cell); val right = hitRight(keys, i, cell, width)
+-            child.setPadding(capLeft(child, cell) - left, insetTop, right - capRight(child, cell), insetBottom)
+-            child.measure(MeasureSpec.makeMeasureSpec(right - left, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
++            val box = boxes[i]
++            val targetWidth = (box.hitRight - box.hitLeft).coerceAtLeast(0)
++            child.setPadding(
++                (box.capLeft - box.hitLeft).coerceAtLeast(0),
++                insetTop,
++                (box.hitRight - box.capRight).coerceAtLeast(0),
++                insetBottom,
++            )
++            child.measure(MeasureSpec.makeMeasureSpec(targetWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+         }
+     }
+ 
+     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+-        val cell = cell(r - l)
++        val width = r - l
+         val keys = shown()
+-        arrange(keys)
+-        for ((i, child) in keys.withIndex()) child.layout(hitLeft(keys, i, cell), 0, hitRight(keys, i, cell, r - l), b - t)
++        val boxes = bounds(keys, width)
++        for ((i, child) in keys.withIndex()) {
++            val box = boxes[i]
++            child.layout(box.hitLeft, 0, box.hitRight, b - t)
++        }
+     }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt
+index 9a39a4a99..4720bf04b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt
+@@ -181,12 +181,14 @@ internal class SwipePreview(private val post: (Runnable) -> Unit) {
+ 
+     fun next() { generation++; last = 0L }
+ 
+-    fun schedule(stroke: SwipeStroke, reader: SwipeReader, grid: KeyGrid, previous: String?, show: (List<String>) -> Unit) {
++    fun schedule(stroke: SwipeStroke, reader: SwipeReader, grid: KeyGrid, previous: String?,
++                 mapX: ((Double) -> Double)? = null, show: (List<String>) -> Unit) {
+         val now = SystemClock.uptimeMillis()
+         if (inFlight || stroke.count < 3 || now - last < INTERVAL_MS) return
+         inFlight = true; last = now
+         val n = stroke.count
+-        val xs = stroke.xs.copyOf(n); val ys = stroke.ys.copyOf(n); val ts = stroke.ts.copyOf(n)
++        val xs = if (mapX != null) DoubleArray(n) { mapX(stroke.xs[it]) } else stroke.xs.copyOf(n)
++        val ys = stroke.ys.copyOf(n); val ts = stroke.ts.copyOf(n)
+         val generation = generation
+         worker.execute {
+             val words = reader.ranked(reader.decode(xs, ys, ts, n, grid, previous, 3).candidates)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TrueSplit.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TrueSplit.kt
+new file mode 100644
+index 000000000..2e695c28b
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TrueSplit.kt
+@@ -0,0 +1,195 @@
++package ly.anoma.hex.keyboard
++
++import kotlin.math.roundToInt
++
++/** Hex+ › True split keyboard geometry (following iOS SplitGeometry):
++ * - Even rows split down the middle; odd rows duplicate their middle key on both halves
++ *   (on QWERTY: G on row 2 and V on row 3 appear on both halves).
++ * - Each half's touch targets tile from its outer edge to half a gap past its inner keycap;
++ *   the centre gap between the halves belongs to no key and is not a touch target.
++ * - Bottom row places an independent space bar on each half.
++ * - Spatial autocorrect and swipe decoding read taps in unsplit coordinates so either copy of a
++ *   duplicated middle key lands on the same unsplit key centre. */
++internal object TrueSplit {
++    enum class Half { None, Left, Right }
++
++    data class KeySpan(val start: Float, val width: Float, val half: Half)
++    data class KeyBounds(val capLeft: Int, val capRight: Int, val hitLeft: Int, val hitRight: Int)
++
++    enum class BottomSlot { Mode, Comma, Emoji, LeftSpace, RightSpace, Period, Enter, Mark0, Mark1, Mark2, Mark3 }
++    data class BottomItem(val slot: BottomSlot, val start: Float, val width: Float, val half: Half)
++
++    /** Splits [line] into left and right halves following iOS SplitGeometry.halves:
++     * an even row splits cleanly down the middle; an odd row gives its middle key to both halves. */
++    fun halves(line: String): Pair<String, String> {
++        val n = line.length
++        if (n <= 1) return line to line
++        return if (n % 2 == 1) {
++            line.substring(0, n / 2 + 1) to line.substring(n / 2)
++        } else {
++            line.substring(0, n / 2) to line.substring(n / 2)
++        }
++    }
++
++    /** Starting original index in [line] for the first key of the right half. */
++    fun rightStartIndex(length: Int): Int = length / 2
++
++    /** Cell width in pixels in split mode: each half holds up to (cells / 2 + 0.5) cells
++     * (accounting for the duplicated middle key on odd rows), leaving [split] pixels of empty gap
++     * between the two halves' inner edges. */
++    fun cellPx(width: Int, side: Float, split: Int, cells: Float): Float =
++        ((width - 2f * side - split) / (cells + 1f)).coerceAtLeast(1f)
++
++    /** Horizontal shift in pixels between unsplit coordinates and right-half coordinates:
++     * equals [width - 2 * side - cells * cell] = [split + cell]. */
++    fun shiftPx(width: Int, side: Float, split: Int, cells: Float): Float {
++        if (split <= 0) return 0f
++        val cell = cellPx(width, side, split, cells)
++        return (width - 2f * side) - cells * cell
++    }
++
++    /** Maps a split-keyboard X coordinate back into unsplit coordinates so spatial autocorrect
++     * reads both copies of a duplicated middle key at the same centre and adjacent keys across
++     * the split one pitch apart. */
++    fun unsplitX(x: Double, width: Double, shift: Double): Double =
++        if (shift > 0.0 && x >= width / 2.0) x - shift else x
++
++    /** Maps a swipe path X coordinate into unsplit coordinates without jumping backwards across
++     * the centre gap: left-half points stay fixed, right-half points shift left by [shift], and
++     * points traversing the gap clamp smoothly to the join edge. */
++    fun joinedSwipeX(x: Double, width: Int, side: Float, split: Int, cells: Float): Double {
++        if (split <= 0 || width <= 0) return x
++        val cell = cellPx(width, side, split, cells).toDouble()
++        val shift = shiftPx(width, side, split, cells).toDouble()
++        val leftEdge = side + (cells / 2.0) * cell
++        val rightEdge = leftEdge + shift
++        return when {
++            x <= leftEdge -> x
++            x >= rightEdge -> x - shift
++            else -> leftEdge
++        }
++    }
++
++    /** Computes drawn keycap and touch-target horizontal bounds for every key in a row.
++     * In non-split mode ([split] <= 0), reproduces the standard full-width tiling where every
++     * pixel of the row belongs to a key.
++     * In split mode ([split] > 0), lays out the left and right halves independently so each
++     * half's touch targets end half a gap past its innermost keycap and the centre gap is not
++     * a touch target. */
++    fun layoutRow(spans: List<KeySpan>, width: Int, cells: Float, side: Float, gap: Float, split: Int): List<KeyBounds> {
++        if (spans.isEmpty()) return emptyList()
++        if (split <= 0) {
++            val cell = (width - 2f * side) / cells
++            val order = spans.indices.sortedBy { spans[it].start }
++            val capLefts = IntArray(spans.size) { i -> (side + spans[i].start * cell + gap / 2f).roundToInt() }
++            val capRights = IntArray(spans.size) { i -> (side + (spans[i].start + spans[i].width) * cell - gap / 2f).roundToInt() }
++            val out = arrayOfNulls<KeyBounds>(spans.size)
++            for ((pos, idx) in order.withIndex()) {
++                val hitLeft = if (pos == 0) 0 else (capRights[order[pos - 1]] + capLefts[idx]) / 2
++                val hitRight = if (pos == order.lastIndex) width else (capRights[idx] + capLefts[order[pos + 1]]) / 2
++                out[idx] = KeyBounds(capLefts[idx], capRights[idx], hitLeft, hitRight)
++            }
++            return out.map { it!! }
++        }
++
++        val cell = cellPx(width, side, split, cells)
++        val shift = shiftPx(width, side, split, cells)
++        val mid = cells / 2f
++        val leftIdx = ArrayList<Int>(spans.size)
++        val rightIdx = ArrayList<Int>(spans.size)
++        for (i in spans.indices) {
++            val s = spans[i]
++            val isRight = s.half == Half.Right || (s.half == Half.None && s.start >= mid - 0.01f)
++            if (isRight) rightIdx.add(i) else leftIdx.add(i)
++        }
++        leftIdx.sortBy { spans[it].start }
++        rightIdx.sortBy { spans[it].start }
++
++        val capLefts = IntArray(spans.size)
++        val capRights = IntArray(spans.size)
++        for (i in leftIdx) {
++            val s = spans[i]
++            capLefts[i] = (side + s.start * cell + gap / 2f).roundToInt()
++            capRights[i] = (side + (s.start + s.width) * cell - gap / 2f).roundToInt()
++        }
++        for (i in rightIdx) {
++            val s = spans[i]
++            capLefts[i] = (side + s.start * cell + shift + gap / 2f).roundToInt()
++            capRights[i] = (side + (s.start + s.width) * cell + shift - gap / 2f).roundToInt()
++        }
++
++        val out = arrayOfNulls<KeyBounds>(spans.size)
++        for ((pos, idx) in leftIdx.withIndex()) {
++            val hitLeft = if (pos == 0) 0 else (capRights[leftIdx[pos - 1]] + capLefts[idx]) / 2
++            val hitRight = if (pos == leftIdx.lastIndex) {
++                (capRights[idx] + gap / 2f).roundToInt().coerceAtMost(width)
++            } else {
++                (capRights[idx] + capLefts[leftIdx[pos + 1]]) / 2
++            }
++            out[idx] = KeyBounds(capLefts[idx], capRights[idx], hitLeft, hitRight)
++        }
++        for ((pos, idx) in rightIdx.withIndex()) {
++            val hitLeft = if (pos == 0) {
++                (capLefts[idx] - gap / 2f).roundToInt().coerceAtLeast(0)
++            } else {
++                (capRights[rightIdx[pos - 1]] + capLefts[idx]) / 2
++            }
++            val hitRight = if (pos == rightIdx.lastIndex) width else (capRights[idx] + capLefts[rightIdx[pos + 1]]) / 2
++            out[idx] = KeyBounds(capLefts[idx], capRights[idx], hitLeft, hitRight)
++        }
++        return out.map { it!! }
++    }
++
++    /** Bottom row layout in Split mode (on a 10-cell grid, left half 0..5.5, right half 4.5..10.0),
++     * placing an independent space bar at the inner edge of each half so neither bar spans the
++     * centre gap. */
++    fun splitBottomRow(swiftKey: Boolean, symbols: Boolean, more: Boolean): List<BottomItem> {
++        val mode = KeyboardMetrics.MODE
++        val comma = KeyboardMetrics.COMMA
++        val emoji = KeyboardMetrics.EMOJI
++        val period = KeyboardMetrics.PERIOD
++        val enter = KeyboardMetrics.ENTER
++        val leftEnd = 5.5f
++        val rightStart = 4.5f
++        val left: List<BottomItem> = when {
++            !swiftKey -> listOf(
++                BottomItem(BottomSlot.Mode, 0f, mode, Half.Left),
++                BottomItem(BottomSlot.Comma, mode, comma, Half.Left),
++                BottomItem(BottomSlot.Emoji, mode + comma, emoji, Half.Left),
++                BottomItem(BottomSlot.LeftSpace, mode + comma + emoji, leftEnd - (mode + comma + emoji), Half.Left),
++            )
++            symbols && more -> listOf(
++                BottomItem(BottomSlot.Mode, 0f, mode, Half.Left),
++                BottomItem(BottomSlot.Mark0, mode, 1f, Half.Left),
++                BottomItem(BottomSlot.Mark1, mode + 1f, 1f, Half.Left),
++                BottomItem(BottomSlot.LeftSpace, mode + 2f, leftEnd - (mode + 2f), Half.Left),
++            )
++            symbols -> listOf(
++                BottomItem(BottomSlot.Mode, 0f, mode, Half.Left),
++                BottomItem(BottomSlot.Comma, mode, comma, Half.Left),
++                BottomItem(BottomSlot.LeftSpace, mode + comma, leftEnd - (mode + comma), Half.Left),
++            )
++            else -> listOf(
++                BottomItem(BottomSlot.Mode, 0f, mode, Half.Left),
++                BottomItem(BottomSlot.Emoji, mode, emoji, Half.Left),
++                BottomItem(BottomSlot.Comma, mode + emoji, comma, Half.Left),
++                BottomItem(BottomSlot.LeftSpace, mode + emoji + comma, leftEnd - (mode + emoji + comma), Half.Left),
++            )
++        }
++        val right: List<BottomItem> = if (swiftKey && symbols && more) {
++            listOf(
++                BottomItem(BottomSlot.RightSpace, rightStart, 10f - enter - 2f - rightStart, Half.Right),
++                BottomItem(BottomSlot.Mark2, 10f - enter - 2f, 1f, Half.Right),
++                BottomItem(BottomSlot.Mark3, 10f - enter - 1f, 1f, Half.Right),
++                BottomItem(BottomSlot.Enter, 10f - enter, enter, Half.Right),
++            )
++        } else {
++            listOf(
++                BottomItem(BottomSlot.RightSpace, rightStart, 10f - enter - period - rightStart, Half.Right),
++                BottomItem(BottomSlot.Period, 10f - enter - period, period, Half.Right),
++                BottomItem(BottomSlot.Enter, 10f - enter, enter, Half.Right),
++            )
++        }
++        return left + right
++    }
++}
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/TrueSplitTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/TrueSplitTest.kt
+new file mode 100644
+index 000000000..5e2389d2e
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/TrueSplitTest.kt
+@@ -0,0 +1,203 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.typing.AdaptiveTouchModel
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class TrueSplitTest {
++
++    @Test
++    fun halvesFollowsIosSpecForEnglishQwerty() {
++        assertEquals("qwert" to "yuiop", TrueSplit.halves("qwertyuiop"))
++        assertEquals("asdfg" to "ghjkl", TrueSplit.halves("asdfghjkl"))
++        assertEquals("zxcv" to "vbnm", TrueSplit.halves("zxcvbnm"))
++        assertEquals("12345" to "67890", TrueSplit.halves("1234567890"))
++    }
++
++    @Test
++    fun halvesFollowsIosSpecForOtherLayoutsAndFitsAdaptiveTouchSlots() {
++        // Spanish: 10, 10, 7 (row 2 even, row 3 odd -> v duplicated)
++        assertEquals("asdfg" to "hjklñ", TrueSplit.halves("asdfghjklñ"))
++        // French AZERTY: 10, 10, 7
++        assertEquals("azert" to "yuiop", TrueSplit.halves("azertyuiop"))
++        assertEquals("qsdfg" to "hjklm", TrueSplit.halves("qsdfghjklm"))
++        assertEquals("wxcv" to "vbn'", TrueSplit.halves("wxcvbn'"))
++        // Russian 11-key row: middle key duplicated on both halves
++        val ru0 = TrueSplit.halves(KeyboardLetters.rows("ru")[0])
++        assertEquals(6, ru0.first.length)
++        assertEquals(6, ru0.second.length)
++        assertEquals(ru0.first.last(), ru0.second.first())
++        // SwiftKey 123 row 3 has 8 keys (even): splits cleanly 4 + 4
++        val sk123Row3 = TrueSplit.halves(KeyboardLetters.swiftKeyNumbers()[2])
++        assertEquals(4, sk123Row3.first.length)
++        assertEquals(4, sk123Row3.second.length)
++
++        // Every supported layout's split letter keys stay within AdaptiveTouchModel.SLOTS
++        val codes = listOf("en", "es", "nb", "de", KeyboardLetters.COMPACT_GERMAN, "fr", "it", "pt", "ru", "hu", "sv", "tr", KeyboardLetters.HUNGARIAN_QWERTY, "ar")
++        for (code in codes) {
++            val totalSplitLetters = KeyboardLetters.rows(code).sumOf { row ->
++                val (l, r) = TrueSplit.halves(row)
++                l.count { it.isLetter() } + r.count { it.isLetter() }
++            }
++            assertTrue("Layout $code split letters ($totalSplitLetters) exceed SLOTS", totalSplitLetters <= AdaptiveTouchModel.SLOTS)
++        }
++    }
++
++    @Test
++    fun splitRowsLeaveInactiveCentreGapNotCoveredByAnyTouchTarget() {
++        val width = 2152
++        val side = 5.25f
++        val gap = 10.5f
++        val split = 682
++        val columns = 10f
++
++        // Row 0: qwert | yuiop (even)
++        val row0Spans = (0 until 5).map { TrueSplit.KeySpan(it.toFloat(), 1f, TrueSplit.Half.Left) } +
++            (5 until 10).map { TrueSplit.KeySpan(it.toFloat(), 1f, TrueSplit.Half.Right) }
++        val row0 = TrueSplit.layoutRow(row0Spans, width, columns, side, gap, split)
++        assertSplitRowInvariants(row0, leftCount = 5, width = width, minGap = split)
++
++        // Row 1: asdfg | ghjkl (odd, g duplicated at unsplit [4.5..5.5])
++        val row1Spans = (0 until 5).map { TrueSplit.KeySpan(0.5f + it, 1f, TrueSplit.Half.Left) } +
++            (4 until 9).map { TrueSplit.KeySpan(0.5f + it, 1f, TrueSplit.Half.Right) }
++        val row1 = TrueSplit.layoutRow(row1Spans, width, columns, side, gap, split)
++        assertSplitRowInvariants(row1, leftCount = 5, width = width, minGap = split - 1)
++
++        // Row 2: shift + zxcv | vbnm + delete (odd, v duplicated at unsplit [4.5..5.5])
++        val row2Spans = listOf(TrueSplit.KeySpan(0f, 1.5f, TrueSplit.Half.Left)) +
++            (0 until 4).map { TrueSplit.KeySpan(1.5f + it, 1f, TrueSplit.Half.Left) } +
++            (3 until 7).map { TrueSplit.KeySpan(1.5f + it, 1f, TrueSplit.Half.Right) } +
++            listOf(TrueSplit.KeySpan(8.5f, 1.5f, TrueSplit.Half.Right))
++        val row2 = TrueSplit.layoutRow(row2Spans, width, columns, side, gap, split)
++        assertSplitRowInvariants(row2, leftCount = 5, width = width, minGap = split - 1)
++
++        // Verify the centre of the keyboard hits no key in any row
++        val midX = width / 2
++        for (row in listOf(row0, row1, row2)) {
++            assertTrue("Centre point must not be inside any key's touch target", row.none { midX in it.hitLeft until it.hitRight })
++        }
++    }
++
++    @Test
++    fun unsplitRowTilesEntireWidthWithNoDeadZone() {
++        val width = 1080
++        val side = 5f
++        val gap = 14f
++        val spans = (0 until 10).map { TrueSplit.KeySpan(it.toFloat(), 1f, TrueSplit.Half.None) }
++        val boxes = TrueSplit.layoutRow(spans, width, 10f, side, gap, split = 0)
++        assertEquals(0, boxes.first().hitLeft)
++        assertEquals(width, boxes.last().hitRight)
++        for (i in 0 until boxes.lastIndex) {
++            assertEquals(boxes[i].hitRight, boxes[i + 1].hitLeft)
++        }
++    }
++
++    @Test
++    fun splitBottomRowHasTwoSpaceBarsAndInactiveGapAcrossAllModes() {
++        val width = 2152
++        val side = 5.25f
++        val gap = 10.5f
++        val split = 682
++        val configs = listOf(
++            Triple(false, false, false), // Gboard letters
++            Triple(false, true, false),  // Gboard ?123
++            Triple(true, false, false),  // SwiftKey letters
++            Triple(true, true, false),   // SwiftKey 123
++            Triple(true, true, true),    // SwiftKey {&=
++        )
++        for ((swiftKey, symbols, more) in configs) {
++            val items = TrueSplit.splitBottomRow(swiftKey, symbols, more)
++            val leftSpace = items.first { it.slot == TrueSplit.BottomSlot.LeftSpace }
++            val rightSpace = items.first { it.slot == TrueSplit.BottomSlot.RightSpace }
++            assertEquals(TrueSplit.Half.Left, leftSpace.half)
++            assertEquals(TrueSplit.Half.Right, rightSpace.half)
++            assertTrue(leftSpace.width >= 2f)
++            assertTrue(rightSpace.width >= 2f)
++
++            val leftCount = items.count { it.half == TrueSplit.Half.Left }
++            val boxes = TrueSplit.layoutRow(items.map { TrueSplit.KeySpan(it.start, it.width, it.half) }, width, 10f, side, gap, split)
++            assertSplitRowInvariants(boxes, leftCount = leftCount, width = width, minGap = split - 1)
++
++            // Neither space bar spans the centre gap
++            val leftSpaceBox = boxes[items.indexOf(leftSpace)]
++            val rightSpaceBox = boxes[items.indexOf(rightSpace)]
++            assertTrue(leftSpaceBox.hitRight < width / 2)
++            assertTrue(rightSpaceBox.hitLeft > width / 2)
++            assertTrue(rightSpaceBox.hitLeft - leftSpaceBox.hitRight >= split - 1)
++        }
++    }
++
++    @Test
++    fun unsplitXAlignsDuplicatedMiddleKeysAndAdjacentKeysAcrossSplit() {
++        val width = 2152
++        val side = 5.25f
++        val gap = 10.5f
++        val split = 682
++        val columns = 10f
++        val cell = TrueSplit.cellPx(width, side, split, columns).toDouble()
++        val shift = TrueSplit.shiftPx(width, side, split, columns).toDouble()
++
++        // Row 1 duplicated 'g' at unsplit [4.5..5.5]
++        val row1Spans = listOf(
++            TrueSplit.KeySpan(4.5f, 1f, TrueSplit.Half.Left),
++            TrueSplit.KeySpan(4.5f, 1f, TrueSplit.Half.Right),
++        )
++        val row1 = TrueSplit.layoutRow(row1Spans, width, columns, side, gap, split)
++        val leftGCentre = (row1[0].capLeft + row1[0].capRight) / 2.0
++        val rightGCentre = (row1[1].capLeft + row1[1].capRight) / 2.0
++        assertEquals(leftGCentre, TrueSplit.unsplitX(rightGCentre, width.toDouble(), shift), 1.0)
++
++        // Row 0 adjacent 't' [4..5] and 'y' [5..6] are one pitch apart after unsplitting
++        val row0Spans = listOf(
++            TrueSplit.KeySpan(4f, 1f, TrueSplit.Half.Left),
++            TrueSplit.KeySpan(5f, 1f, TrueSplit.Half.Right),
++        )
++        val row0 = TrueSplit.layoutRow(row0Spans, width, columns, side, gap, split)
++        val tCentre = (row0[0].capLeft + row0[0].capRight) / 2.0
++        val yCentre = (row0[1].capLeft + row0[1].capRight) / 2.0
++        assertEquals(cell, TrueSplit.unsplitX(yCentre, width.toDouble(), shift) - tCentre, 1.0)
++    }
++
++    @Test
++    fun joinedSwipeXIsMonotonicAcrossGap() {
++        val width = 2152
++        val side = 5.25f
++        val split = 682
++        val columns = 10f
++        var prev = Double.NEGATIVE_INFINITY
++        for (x in 0..width step 8) {
++            val mapped = TrueSplit.joinedSwipeX(x.toDouble(), width, side, split, columns)
++            assertTrue("joinedSwipeX jumped backwards at x=$x: $mapped < $prev", mapped >= prev - 1e-6)
++            prev = mapped
++        }
++        // Check endpoints match unsplitX
++        val shift = TrueSplit.shiftPx(width, side, split, columns).toDouble()
++        assertEquals(100.0, TrueSplit.joinedSwipeX(100.0, width, side, split, columns), 1e-6)
++        assertEquals(2000.0 - shift, TrueSplit.joinedSwipeX(2000.0, width, side, split, columns), 1e-6)
++    }
++
++    private fun assertSplitRowInvariants(boxes: List<TrueSplit.KeyBounds>, leftCount: Int, width: Int, minGap: Int) {
++        val left = boxes.subList(0, leftCount)
++        val right = boxes.subList(leftCount, boxes.size)
++        // Left half tiles from 0 without internal gaps
++        assertEquals(0, left.first().hitLeft)
++        for (i in 0 until left.lastIndex) {
++            assertEquals(left[i].hitRight, left[i + 1].hitLeft)
++        }
++        // Right half tiles to width without internal gaps
++        assertEquals(width, right.last().hitRight)
++        for (i in 0 until right.lastIndex) {
++            assertEquals(right[i].hitRight, right[i + 1].hitLeft)
++        }
++        // Inactive centre gap exists between left half's last target and right half's first target
++        val gapWidth = right.first().hitLeft - left.last().hitRight
++        assertTrue("Expected inactive centre gap >= $minGap, got $gapWidth", gapWidth >= minGap)
++        // Every drawn keycap sits inside its hit target
++        for (box in boxes) {
++            assertTrue(box.capLeft >= box.hitLeft)
++            assertTrue(box.capRight <= box.hitRight)
++            assertTrue(box.capRight > box.capLeft)
++        }
++    }
++}
