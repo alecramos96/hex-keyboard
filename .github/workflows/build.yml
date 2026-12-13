@@ -82,8 +82,8 @@ jobs:
         run: |
           if [ -z "$KEYSTORE_B64" ]; then echo "::error::Add the KEYSTORE_B64 and KEYSTORE_PASSWORD secrets first"; exit 1; fi
           mkdir -p "$RUNNER_TEMP/key"
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/key/hexplus.jks"
-          printf 'storeFile=hexplus.jks\nkeyAlias=hexplus\nstorePassword=%s\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > "$RUNNER_TEMP/key/keystore.properties"
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/key/hexplus.p12"
+          printf 'storeFile=hexplus.p12\nkeyAlias=hexplus\nstorePassword=%s\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > "$RUNNER_TEMP/key/keystore.properties"
           export HEX_ANDROID_PREVIEW_KEYSTORE_PROPERTIES="$RUNNER_TEMP/key/keystore.properties"
           cd hex/android
           ./gradlew --no-daemon assemblePreview -PhexPreviewBuild=${{ github.run_number }} -PhexPreviewChannel="$CHANNEL_URL"
