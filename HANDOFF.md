@@ -1,0 +1,58 @@
+# Hex+ handoff: read this first
+
+This file is the shared source of truth for every AI agent working on Hex+ (Claude, Grok, OpenBot or another).
+**Before you start:** read this file and `git log`. **When you finish:** add a line to the Changelog below in the
+same commit as your change. Keep this file short.
+
+## What Hex+ is
+
+Alec's personal Android keyboard. It's the open source [Hex](https://github.com/anomalyco/hex) keyboard (MIT, by
+Anomaly) plus his own changes. It runs on his Pixel 11 Pro Fold as the app **Hex+** (`ly.anoma.hex.alec`), next to
+Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
+
+## How the repo works (it is NOT a fork)
+
+- `.github/workflows/build.yml` runs every day at 13:00 UTC, on pushes to `patches/`, `scripts/` or the workflow,
+  and by hand (Actions › Build Hex+ › Run workflow). It clones `anomalyco/hex` branch `dev`, runs
+  `scripts/customize.sh`, applies every `patches/*.patch` **in name order**, builds `assemblePreview`, signs it and
+  publishes a GitHub release `hexplus-<run>` with the APK. Nothing changed upstream or here = no build.
+- `scripts/customize.sh` sets the app id suffix `.alec`, the name Hex+, and turns off Send feedback (it would go to
+  Anomaly's inbox).
+- Android source to change lives in the upstream checkout under `android/app/src/main/java/ly/anoma/hex/`. The iOS
+  feature specs to port are in upstream `ios/docs/keyboard.md` and `ios/docs/dictation.md`.
+
+## Rules
+
+1. **One feature = one patch file** `patches/NN-short-name.patch`, numbered after the last one. Patches stack: make
+   yours against a clean `anomalyco/hex` dev checkout **with all earlier patches already applied**, then
+   `git diff` > your patch. Check it with `scripts/customize.sh <hex-checkout> <this-repo>` on a fresh clone.
+2. Don't edit upstream any other way. Don't touch the signing steps, the `KEYSTORE_*` secrets or the `channel` branch.
+3. New settings: put new strings in `res/values/strings.xml` with `translatable="false"` and a `hexplus_` prefix,
+   and new preference keys with a `hexPlus` prefix, so they never clash with upstream's.
+4. Compile check before pushing: `cd android && ./gradlew :app:compilePreviewKotlin :app:testPreviewUnitTest`
+   (needs JDK 21, Android SDK 36, NDK 27.2.12479018, CMake 3.22.1). Full `lintPreview` has 5 upstream errors; ignore those.
+5. If upstream changes break a patch, the daily build fails and the last good release stays. Fix the patch (regenerate it) rather than deleting it.
+6. Don't install on the phone or change phone settings. Claude installs builds on the Fold over adb from Alec's Mac.
+   Don't touch his GboardWu install.
+
+## Ideas not built yet (check the Changelog first so you don't duplicate)
+
+- iOS ports: Smart context autocorrect, Learn how I type, Live words (text while you talk), Voice isolation,
+  quick accents, emoji shortcodes, punctuation on the period key
+- Raycast-style: text snippets from a keyword, calculator and unit converter in the strip, action row
+  (tab, arrows, ctrl), long-press a letter to run an action, per-app profiles, change case
+- AI: Quick Fix, Rewrite, Translate. Use on-device Gemini Nano (ML Kit GenAI) first; it's untested whether a keyboard
+  may use it. Fall back to a free Gemini API key typed in Settings, never committed.
+- Already in upstream (don't rebuild): spoken punctuation, list formatting, clipboard history (Labs), context words,
+  swipe typing, spatial autocorrect, adaptive touch.
+
+## Changelog (newest first)
+
+- 2026-12-13, Claude: `13-hold-space-lift-finishes`. Fixes an upstream bug: with Labs › Hold space = Dictation,
+  letting go of space didn't end the dictation (the hold had already taken space out of the rollover).
+- 2026-12-13, Claude: `12-split-keyboard`. Keyboard › Unfolded width › Split: two halves with a gap on a wide
+  screen (halves 280 dp; `KeyRowLayout` split). Installed as build 6. Alec hasn't confirmed the look yet.
+- 2026-12-13, Claude: `11-screenshots-in-clipboard`. Labs toggle under Clipboard history: the last hour's
+  screenshots on the Clipboard page; a tap pastes (commitContent through our FileProvider, else copies).
+- 2026-12-13, Claude: `10-unfolded-width`. Keyboard › Unfolded width: Full / Left / Centre / Right on the open Fold.
+- 2026-12-13, Claude: repo, daily build and signing set up. First build installed on the Fold.
