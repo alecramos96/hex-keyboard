@@ -1,0 +1,20 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 106db3c..adf7326 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -311,13 +311,13 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                 MotionEvent.ACTION_POINTER_UP -> {
+                     if (e.getPointerId(e.actionIndex) == spacePointer) {
+                         spacePointer = MotionEvent.INVALID_POINTER_ID
+-                        if (roll.up(v)) finishSpace(v)
++                        if (roll.up(v) || talkingSpace) finishSpace(v)
+                     }
+                 }
+                 MotionEvent.ACTION_UP -> {
+                     if (spacePointer != MotionEvent.INVALID_POINTER_ID) {
+                         spacePointer = MotionEvent.INVALID_POINTER_ID
+-                        if (roll.up(v)) finishSpace(v)
++                        if (roll.up(v) || talkingSpace) finishSpace(v)
+                     }
+                 }
+                 MotionEvent.ACTION_CANCEL -> {
