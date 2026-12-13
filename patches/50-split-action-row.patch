@@ -1,0 +1,131 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
+index 6dbc3da84..b9136f11b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
+@@ -38,6 +38,13 @@ internal object ActionRow {
+         ActionRowItem.Undo,
+     )
+ 
++    /** Hex+ › Split action row: the shortcuts in order, the first half (one more when odd) over the left keys and the
++     * rest over the right keys. */
++    fun splitHalves(items: List<ActionRowItem>): List<List<ActionRowItem>> {
++        val left = (items.size + 1) / 2
++        return listOf(items.take(left), items.drop(left))
++    }
++
+     fun encode(items: List<ActionRowItem>): String =
+         items.distinct().joinToString(",") { it.key }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
+index 2da189e1d..b6dee8f4c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
+@@ -15,6 +15,7 @@ import android.widget.ImageView
+ import android.widget.LinearLayout
+ import kotlin.math.roundToInt
+ import ly.anoma.hex.R
++import ly.anoma.hex.typing.UnfoldedWidth
+ 
+ /** Hex+ › Action row: customizable tonal row of shortcut buttons placed above the keys. */
+ internal class ActionRowView(
+@@ -42,6 +43,15 @@ internal class ActionRowView(
+         orientation = LinearLayout.HORIZONTAL
+         gravity = Gravity.CENTER_VERTICAL
+     }
++    // Hex+ › Split action row: in Split on the inner screen the shortcuts sit in two groups, each centred over its half
++    // of the keys, instead of one group stranded over the empty centre gap.
++    private val splitHalfPx = (UnfoldedWidth.clampSplitHalfDp(host.splitHalfDp) * density).roundToInt()
++    private val split = SplitStripLayout.isActive(host.unfolded, resources.configuration.smallestScreenWidthDp, host.compact,
++        resources.displayMetrics.widthPixels, splitHalfPx)
++    private val halfBoxes = List(2) { FrameLayout(context) }
++    private val halfGroups = List(2) {
++        LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
++    }
+     private var renderedOrder: List<ActionRowItem> = emptyList()
+     private val buttons = HashMap<ActionRowItem, ButtonSlot>()
+     private var suppressed = false
+@@ -53,14 +63,23 @@ internal class ActionRowView(
+ 
+     init {
+         val insetY = ((rowHeight - pillPx) / 2).coerceAtLeast(0)
+-        group.setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
+-        group.background = InsetDrawable(rounded(tonal, pillPx / 2f, host.paints.keyStroke), 0, insetY, 0, insetY)
+-        centerBox.addView(group, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT, Gravity.CENTER))
+-        scroller.addView(centerBox, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+-        addView(scroller, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
+-            marginStart = dp(6)
+-            marginEnd = dp(6)
+-        })
++        for (g in listOf(group) + halfGroups) {
++            g.setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
++            g.background = InsetDrawable(rounded(tonal, pillPx / 2f, host.paints.keyStroke), 0, insetY, 0, insetY)
++        }
++        if (split) {
++            for ((i, box) in halfBoxes.withIndex()) {
++                box.addView(halfGroups[i], LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT, Gravity.CENTER))
++                addView(box, LayoutParams(splitHalfPx, LayoutParams.MATCH_PARENT, if (i == 0) Gravity.START else Gravity.END))
++            }
++        } else {
++            centerBox.addView(group, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT, Gravity.CENTER))
++            scroller.addView(centerBox, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
++            addView(scroller, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
++                marginStart = dp(6)
++                marginEnd = dp(6)
++            })
++        }
+         visibility = GONE
+     }
+ 
+@@ -105,11 +124,17 @@ internal class ActionRowView(
+         if (items != renderedOrder) {
+             renderedOrder = items
+             group.removeAllViews()
++            halfGroups.forEach { it.removeAllViews() }
+             val widthPx = dp(ActionRow.BUTTON_MIN_DP)
+-            for (item in items) {
+-                val slot = buttons.getOrPut(item) { createButton(item) }
+-                group.addView(slot.root, LinearLayout.LayoutParams(widthPx, LayoutParams.MATCH_PARENT))
++            val placed = if (split) ActionRow.splitHalves(items) else listOf(items, emptyList())
++            for ((half, halfItems) in placed.withIndex()) {
++                val target = if (split) halfGroups[half] else group
++                for (item in halfItems) {
++                    val slot = buttons.getOrPut(item) { createButton(item) }
++                    target.addView(slot.root, LinearLayout.LayoutParams(widthPx, LayoutParams.MATCH_PARENT))
++                }
+             }
++            if (split) for ((i, box) in halfBoxes.withIndex()) box.visibility = if (placed[i].isEmpty()) GONE else VISIBLE
+         }
+         for (item in items) {
+             val slot = buttons[item] ?: continue
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowSplitTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowSplitTest.kt
+new file mode 100644
+index 000000000..93df54d4c
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowSplitTest.kt
+@@ -0,0 +1,26 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class ActionRowSplitTest {
++    @Test
++    fun evenRowsSplitEquallyInOrder() {
++        val items = listOf(ActionRowItem.AiQuickFix, ActionRowItem.Clipboard, ActionRowItem.Emoji, ActionRowItem.Undo)
++        assertEquals(listOf(items.take(2), items.drop(2)), ActionRow.splitHalves(items))
++    }
++
++    @Test
++    fun oddRowsPutTheExtraShortcutOnTheLeft() {
++        val halves = ActionRow.splitHalves(ActionRow.DEFAULT_ITEMS)
++        assertEquals(4, halves[0].size)
++        assertEquals(3, halves[1].size)
++        assertEquals(ActionRow.DEFAULT_ITEMS, halves[0] + halves[1])
++    }
++
++    @Test
++    fun aSingleShortcutLeavesTheRightHalfEmpty() {
++        assertEquals(listOf(listOf(ActionRowItem.Paste), emptyList<ActionRowItem>()), ActionRow.splitHalves(listOf(ActionRowItem.Paste)))
++        assertEquals(listOf(emptyList<ActionRowItem>(), emptyList<ActionRowItem>()), ActionRow.splitHalves(emptyList()))
++    }
++}
