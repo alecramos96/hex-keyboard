@@ -21,5 +21,5 @@ sed -i 's/^hexFeedbackKey=.*/hexFeedbackKey=/' "$A/gradle.properties"
 shopt -s nullglob
 for p in "$ME"/patches/*.patch; do
   echo "Applying $(basename "$p")"
-  git -C "$HEX" apply --3way --whitespace=nowarn "$p"
+  git -C "$HEX" apply --whitespace=nowarn "$p"
 done

@@ -1,0 +1,151 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 6f3c823..b0e6bf4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -88,6 +88,12 @@ internal val Style.label get() = when (this) {
+ }
+ 
+ /** A Settings › Keyboard › Height step's name, as Gboard names its keyboard heights. */
++internal val ly.anoma.hex.typing.UnfoldedWidth.label get() = when (this) {
++    ly.anoma.hex.typing.UnfoldedWidth.Full -> R.string.hexplus_unfolded_full
++    ly.anoma.hex.typing.UnfoldedWidth.Left -> R.string.hexplus_unfolded_left
++    ly.anoma.hex.typing.UnfoldedWidth.Center -> R.string.hexplus_unfolded_center
++    ly.anoma.hex.typing.UnfoldedWidth.Right -> R.string.hexplus_unfolded_right
++}
+ internal val KeyboardHeight.label get() = when (this) {
+     KeyboardHeight.ExtraShort -> R.string.keyboard_height_extra_short
+     KeyboardHeight.Short -> R.string.keyboard_height_short
+@@ -261,6 +267,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val haptics = remember(revision) { typing.haptics }
+     val letterSymbols = remember(revision) { typing.letterSymbols }
+     val numberRow = remember(revision) { typing.numberRow }
++    var unfoldedWidth by remember(revision) { mutableStateOf(typing.unfoldedWidth) }
+     val localCurrency = remember(revision) { typing.localCurrency }
+     var copied by remember(transcript) { mutableStateOf(false) }
+     fun open(next: Page) {
+@@ -446,6 +453,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 if (selectedLayout == null) stringResource(R.string.settings_layout_follows, automatic.label) else null,
+                                 selectedLayout?.label ?: stringResource(R.string.settings_automatic), { open(Page.Layout) })
+                             Rule(); Entry(stringResource(R.string.settings_keyboard_height), value = stringResource(height.label), action = { open(Page.Height) })
++                            // Hex+ › Unfolded width: each tap moves to the next place (Full, Left, Centre, Right).
++                            Rule(); Entry(stringResource(R.string.hexplus_unfolded_width), stringResource(R.string.hexplus_unfolded_width_detail),
++                                value = stringResource(unfoldedWidth.label), action = { typing.unfoldedWidth = unfoldedWidth.next(); unfoldedWidth = typing.unfoldedWidth })
+                             Rule(); Toggle(stringResource(R.string.settings_auto_capitalisation), stringResource(R.string.settings_auto_capitalisation_detail),
+                                 autoCapitalize) { typing.autoCapitalize = it }
+                             Rule(); Toggle(stringResource(R.string.settings_autocorrect), stringResource(R.string.settings_autocorrect_detail), autocorrect) { typing.autocorrect = it }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index b1f4190..e513371 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -443,6 +443,7 @@ class HexKeyboard : InputMethodService() {
+         // Settings › Keyboard › Height or Labs › Keyboard › Key colors changed while a dictation ran: the new keys
+         // now, before they show. Labs › Keyboard › Hardware keyboard's lab may have changed too: the strip or the keys.
+         if (view?.sized(feedback.height) == false || view?.colored(feedback.drawnKeyColor) == false ||
++            (view != null && view?.unfolded != feedback.unfoldedWidth) ||
+             (view != null && view?.compact != hardwareStrip())) setInputView(inputView())
+         view?.cancelGestures()
+         // Another type in the same box: back to its keys, as a new field opens (configureTyping draws them).
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 2b504b2..e495fe5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -12,6 +12,7 @@ import androidx.core.view.doOnPreDraw
+ import ly.anoma.hex.R
+ import ly.anoma.hex.speech.SpeechPhase
+ import ly.anoma.hex.typing.Suggestion
++import ly.anoma.hex.typing.UnfoldedWidth
+ 
+ /** The keyboard's root view: the strip, then the keys or the Hex menu in their place. [compact] is Labs › Keyboard ›
+  * Hardware keyboard: the strip alone, the keys left out, while a Bluetooth or USB keyboard is attached. */
+@@ -37,8 +38,9 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         // above it. Where the window already ends above the navigation bar (Android 12) it is 0.
+         setOnApplyWindowInsetsListener { _, insets ->
+             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+-            if (paddingLeft != bars.left || paddingRight != bars.right || paddingBottom != bars.bottom) {
+-                setPadding(bars.left, 0, bars.right, bars.bottom)
++            val (left, right) = unfoldedSides(bars.left, bars.right)
++            if (paddingLeft != left || paddingRight != right || paddingBottom != bars.bottom) {
++                setPadding(left, 0, right, bars.bottom)
+                 // Insets can arrive inside the layout pass that sized the window without them (a new view after
+                 // a rotation): measure again after it, or the window keeps that height and clips the bottom row.
+                 post { requestLayout() }
+@@ -54,6 +56,21 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         status(SpeechPhase.Idle, context.getString(if (compact) R.string.keyboard_hint_hardware else R.string.keyboard_hint_hold))
+     }
+ 
++    /** Hex+ › Keyboard › Unfolded width as these keys were built: another choice builds a new view. */
++    val unfolded: UnfoldedWidth get() = unfoldedChoice
++    private val unfoldedChoice = ime.feedback.unfoldedWidth
++    /** The side paddings that keep the keys a phone's width on a wide screen, beside the system's own [left] and [right]. */
++    private fun unfoldedSides(left: Int, right: Int): Pair<Int, Int> {
++        if (unfoldedChoice == UnfoldedWidth.Full || resources.configuration.smallestScreenWidthDp < UnfoldedWidth.WIDE_DP)
++            return left to right
++        val metrics = resources.displayMetrics
++        val spare = (metrics.widthPixels - left - right - (UnfoldedWidth.KEYS_DP * metrics.density).toInt()).coerceAtLeast(0)
++        return when (unfoldedChoice) {
++            UnfoldedWidth.Left -> left to right + spare
++            UnfoldedWidth.Right -> left + spare to right
++            else -> left + spare / 2 to right + spare - spare / 2
++        }
++    }
+     /** Whether these keys are still the size Settings asks for: a new height needs a new view. */
+     fun sized(height: KeyboardHeight) = size.height == height
+     fun colored(color: KeyColor) = paints.color == color
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 72fc9ed..ca19ea5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -270,6 +270,11 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var voiceBarFirst: Boolean
+         get() = prefs.getBoolean(VOICE_BAR_FIRST, false)
+         set(value) { prefs.edit().putBoolean(VOICE_BAR_FIRST, value).apply() }
++    /** Hex+ › Keyboard › Unfolded width: on a wide screen (a foldable opened, a tablet), the keys keep a phone's width
++     * on the left, centre or right instead of stretching across it. Off (full width) by default. */
++    var unfoldedWidth: UnfoldedWidth
++        get() = UnfoldedWidth.of(prefs.getString(UNFOLDED_WIDTH, null))
++        set(value) { prefs.edit().putString(UNFOLDED_WIDTH, value.key).apply() }
+     /** Settings › Keyboard › Height: Normal until another step is chosen. */
+     var height: KeyboardHeight
+         get() = KeyboardHeight.of(prefs.getString(HEIGHT, null))
+@@ -317,6 +322,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     companion object {
+         const val SUGGEST_SWEAR_WORDS = "suggestSwearWords"
+         const val NUMBER_ROW = "numberRow"
++        const val UNFOLDED_WIDTH = "hexPlusUnfoldedWidth"
+         const val LOCAL_CURRENCY = "localCurrency"
+         const val EMOJI_SUGGESTIONS = "emojiSuggestions"
+         const val EMOJI_SEARCH = "emojiSearch"
+@@ -372,3 +378,16 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val TEST_KEYBOARD_ON_HOME = "testKeyboardOnHome"
+     }
+ }
++
++/** Hex+ › Keyboard › Unfolded width: where the keys sit on a wide screen. */
++internal enum class UnfoldedWidth(val key: String) {
++    Full("full"), Left("left"), Center("center"), Right("right");
++    fun next(): UnfoldedWidth = entries[(ordinal + 1) % entries.size]
++    companion object {
++        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Full
++        /** A screen at least this wide (smallest width, dp) counts as wide: the Fold's inner screen, not its cover. */
++        const val WIDE_DP = 600
++        /** The keys' width there: a large phone's. */
++        const val KEYS_DP = 430
++    }
++}
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index dd94f02..3261746 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -114,6 +114,12 @@
+     <string name="settings_layout_follows">Follows dictation · %1$s</string>
+     <string name="settings_layout_automatic_detail">Follows your dictation language</string>
+     <string name="settings_keyboard_height">Height</string>
++    <string name="hexplus_unfolded_width" translatable="false">Unfolded width</string>
++    <string name="hexplus_unfolded_width_detail" translatable="false">On the open Fold, keep the keys a phone\'s width. Tap to change</string>
++    <string name="hexplus_unfolded_full" translatable="false">Full</string>
++    <string name="hexplus_unfolded_left" translatable="false">Left</string>
++    <string name="hexplus_unfolded_center" translatable="false">Centre</string>
++    <string name="hexplus_unfolded_right" translatable="false">Right</string>
+     <string name="keyboard_height_extra_short">Extra short</string>
+     <string name="keyboard_height_short">Short</string>
+     <string name="keyboard_height_mid_short">Mid-short</string>
