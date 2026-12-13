@@ -47,6 +47,9 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 
 ## Changelog (newest first)
 
+- 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `19-key-shapes`. Expressive key shapes toggle under
+  Keyboard settings (default on): 10 dp letters, 14 dp modifiers, pill Space and Enter; changes drawn faces only,
+  preserving touch targets.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `18-dynamic-color`. Material You Dynamic color
   theme under Labs › Keyboard › Key colors using wallpaper-derived system colors (API 31+, falls back to Automatic
   below): neutral keyboard background, tonal keys, secondary-container modifiers and primary action key.
