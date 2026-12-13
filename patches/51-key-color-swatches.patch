@@ -1,0 +1,119 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 00d8d46cb..8bb10a176 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -1039,7 +1039,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 KeyColor.Coral -> stringResource(R.string.hexplus_key_color_coral_detail)
+                                 else -> null
+                             }
+-                            Entry(stringResource(it.label), note, value = if (it == keyColor) "✓" else "", action = { typing.keyColor = it; open(Page.Labs) })
++                            // Hex+ › Key color swatches: a miniature of each theme before its name.
++                            KeyColorEntry(it, stringResource(it.label), note, it == keyColor) { typing.keyColor = it; open(Page.Labs) }
+                         }
+                     }
+                     Page.HoldDelays -> Card {
+diff --git a/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt b/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt
+new file mode 100644
+index 000000000..de642e712
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt
+@@ -0,0 +1,73 @@
++package ly.anoma.hex
++
++import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.*
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.remember
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.geometry.CornerRadius
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.geometry.Size
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.drawscope.Stroke
++import androidx.compose.ui.platform.LocalConfiguration
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.colorResource
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import android.view.inputmethod.EditorInfo
++import ly.anoma.hex.keyboard.KeyColor
++import ly.anoma.hex.keyboard.KeyPaints
++
++/** Hex+ › Key color swatches: the four colours a theme's miniature shows, from its resolved paints. */
++internal data class KeySwatch(val background: Int, val key: Int, val modifier: Int, val accent: Int, val stroke: Int?) {
++    companion object {
++        /** The theme's action colour (its Send key) as the accent, or the Hex button's accent where the theme has
++         * none (Automatic). */
++        fun of(background: Int, key: Int, modifier: Int, action: Int?, hexAccent: Int, stroke: Int?) =
++            KeySwatch(background, key, modifier, action ?: hexAccent, stroke)
++
++        fun of(paints: KeyPaints) = of(paints.background, paints.key, paints.modifier,
++            paints.action(EditorInfo.IME_ACTION_SEND), paints.hexAccent.fill, paints.keyStroke)
++    }
++}
++
++/** Hex+ › Key color swatches: one Key colors row with a miniature of the theme (its keyboard, two letter keys, a
++ * modifier and the action key) before the name, resolved live so Material You, OLED Black, Frosted and High contrast
++ * show today's wallpaper and light or dark mode. */
++@Composable internal fun KeyColorEntry(color: KeyColor, title: String, note: String?, chosen: Boolean, action: () -> Unit) {
++    val context = LocalContext.current
++    val configuration = LocalConfiguration.current
++    val swatch = remember(color, configuration.uiMode) { KeySwatch.of(KeyPaints(context, color)) }
++    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = action).heightIn(min = 52.dp)
++        .padding(horizontal = 16.dp, vertical = 10.dp),
++        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
++        KeySwatchPreview(swatch)
++        Column(Modifier.weight(1f)) {
++            Label(title, weight = FontWeight.Medium)
++            if (note != null) Label(note, size = 13, muted = true, lines = 2)
++        }
++        if (chosen) Label("✓", muted = true, size = 15)
++    }
++}
++
++@Composable private fun KeySwatchPreview(swatch: KeySwatch) {
++    val rim = colorResource(R.color.rule)
++    Canvas(Modifier.size(width = 56.dp, height = 36.dp)) {
++        val d = density
++        drawRoundRect(Color(swatch.background), cornerRadius = CornerRadius(9 * d))
++        drawRoundRect(rim, cornerRadius = CornerRadius(9 * d), style = Stroke(width = d))
++        val keyW = 10 * d; val keyH = 14 * d; val gap = 3 * d
++        val left = (size.width - (4 * keyW + 3 * gap)) / 2
++        val top = (size.height - keyH) / 2
++        listOf(swatch.key, swatch.key, swatch.modifier, swatch.accent).forEachIndexed { i, fill ->
++            val at = Offset(left + i * (keyW + gap), top)
++            drawRoundRect(Color(fill), at, Size(keyW, keyH), CornerRadius(3 * d))
++            val stroke = swatch.stroke
++            if (stroke != null && i < 3) drawRoundRect(Color(stroke), at, Size(keyW, keyH), CornerRadius(3 * d), style = Stroke(width = d))
++        }
++    }
++}
+diff --git a/android/app/src/test/java/ly/anoma/hex/KeySwatchTest.kt b/android/app/src/test/java/ly/anoma/hex/KeySwatchTest.kt
+new file mode 100644
+index 000000000..46307d467
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/KeySwatchTest.kt
+@@ -0,0 +1,20 @@
++package ly.anoma.hex
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++
++class KeySwatchTest {
++    @Test
++    fun themesShowTheirOwnActionColourAsTheAccent() {
++        val swatch = KeySwatch.of(background = 1, key = 2, modifier = 3, action = 4, hexAccent = 5, stroke = 6)
++        assertEquals(KeySwatch(1, 2, 3, 4, 6), swatch)
++    }
++
++    @Test
++    fun automaticFallsBackToTheHexButtonAccent() {
++        val swatch = KeySwatch.of(background = 1, key = 2, modifier = 3, action = null, hexAccent = 5, stroke = null)
++        assertEquals(5, swatch.accent)
++        assertNull(swatch.stroke)
++    }
++}
