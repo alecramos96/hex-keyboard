@@ -1,0 +1,547 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index e277d8a22..aad226bc5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -277,6 +277,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val swipe = remember(revision) { typing.swipe }
+     val popups = remember(revision) { typing.popups }
+     val haptics = remember(revision) { typing.haptics }
++    val subtleHaptics = remember(revision) { typing.subtleHaptics }
+     val letterSymbols = remember(revision) { typing.letterSymbols }
+     val numberRow = remember(revision) { typing.numberRow }
+     var unfoldedWidth by remember(revision) { mutableStateOf(typing.unfoldedWidth) }
+@@ -525,6 +526,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 { try { context.startActivity(Intent(Settings.ACTION_USER_DICTIONARY_SETTINGS)) } catch (_: android.content.ActivityNotFoundException) {} })
+                             Rule(); Toggle(stringResource(R.string.settings_popups), stringResource(R.string.settings_popups_detail), popups) { typing.popups = it }
+                             Rule(); Toggle(stringResource(R.string.settings_haptics), stringResource(R.string.settings_haptics_detail), haptics) { typing.haptics = it }
++                            if (haptics) {
++                                Rule()
++                                Toggle(stringResource(R.string.hexplus_subtle_haptics), stringResource(R.string.hexplus_subtle_haptics_detail), subtleHaptics) {
++                                    typing.subtleHaptics = it
++                                }
++                            }
+                         }
+                         // With Labs › Keyboard › Test keyboard on Home, the field is on Home instead.
+                         if (!testOnHome) PracticeCard(practice) { practice = it }
+diff --git a/android/app/src/main/java/ly/anoma/hex/KeyVibrationRows.kt b/android/app/src/main/java/ly/anoma/hex/KeyVibrationRows.kt
+index 755fe7b09..12ef3ac9e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/KeyVibrationRows.kt
++++ b/android/app/src/main/java/ly/anoma/hex/KeyVibrationRows.kt
+@@ -49,7 +49,7 @@ internal fun KeyVibrationRows(typing: TypingPreferences, revision: Int) {
+         Slider(value = percent.toFloat(),
+             onValueChange = { v ->
+                 val p = KeyVibration.clamp((v / KeyVibration.STEP).roundToInt() * KeyVibration.STEP)
+-                if (p != percent) { percent = p; tap(context, typing.haptics, Tap.Press, p) }
++                if (p != percent) { percent = p; tap(context, typing.haptics, Tap.Press, p, typing.subtleHaptics) }
+             },
+             onValueChangeFinished = { typing.keyVibrationPercent = percent },
+             valueRange = KeyVibration.MIN.toFloat()..KeyVibration.MAX.toFloat(),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index cb4963b99..b88e1f2d0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -24,6 +24,7 @@ import kotlin.math.roundToInt
+ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints, description: String,
+                       private val haptics: () -> Boolean, private val clickPercent: () -> Int?,
+                       private val vibrationPercent: () -> Int?, private val cornerDp: Float = KeyboardMetrics.CORNER,
++                      private val subtleHaptics: () -> Boolean = { false },
+                       click: () -> Unit) : FrameLayout(context) {
+     private val slop = ViewConfiguration.get(context).scaledTouchSlop
+     var label: TextView? = null
+@@ -35,6 +36,8 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+     val face = FrameLayout(context)
+     /** The system's key click this key plays as it goes down, when the system's Touch sounds are on. */
+     var sound = AudioManager.FX_KEYPRESS_STANDARD
++    /** Hex+ › Subtle haptics role for this key: Typing, Enter confirmation, or Layout change confirmation. */
++    var hapticRole = HapticRole.Typing
+     private var hint: TextView? = null
+     /** TalkBack types a text entry key as the finger lifts from it (its Typing preference, as for Gboard's
+      * keys); switches and enter take a double tap. */
+@@ -93,7 +96,7 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+         if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+             downAt = event.eventTime
+-            tap(context, haptics(), Tap.Press, vibrationPercent())
++            tap(context, haptics(), Tap.Press, vibrationPercent(), subtleHaptics(), hapticRole)
+             KeyClick.play(context, sound, clickPercent())
+         }
+         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_POINTER_UP) liftAt = event.eventTime
+@@ -102,7 +105,7 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+     /** A key that acts as it lifts lifted: Gboard's second, lighter tick, only after a press of
+      * [KeyboardMetrics.RELEASE_TICK_MS] or more (Gboard: none at 190 ms, one at 200 ms). */
+     fun typedOnLift() {
+-        if (liftAt - downAt >= KeyboardMetrics.RELEASE_TICK_MS) tap(context, haptics(), Tap.Release, vibrationPercent())
++        if (liftAt - downAt >= KeyboardMetrics.RELEASE_TICK_MS) tap(context, haptics(), Tap.Release, vibrationPercent(), subtleHaptics(), hapticRole)
+     }
+     /** Row 1's digit, small in the corner, quiet enough that the key still reads as its letter. */
+     fun hint(text: String?) {
+@@ -192,7 +195,8 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+ internal class KeyCaps(private val context: Context, val paints: KeyPaints, private val labelBase: Float,
+                        private val haptics: () -> Boolean, private val clickPercent: () -> Int? = { null },
+                        private val vibrationPercent: () -> Int? = { null },
+-                       private val expressiveShapes: Boolean = false) {
++                       private val expressiveShapes: Boolean = false,
++                       private val subtleHaptics: () -> Boolean = { false }) {
+     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
+     val ink = paints.ink
+     val key = paints.key
+@@ -202,7 +206,7 @@ internal class KeyCaps(private val context: Context, val paints: KeyPaints, priv
+     /** Letters are Gboard's size (19.4 dp capitals) on its Pixel 8 keycap; labels such as ?123 are smaller. [size]
+      * is in dp at that keycap: the drawn size follows each key's own ([KeyLabels]). */
+     fun cap(s: String, desc: String, fill: Int = key, size: Float = 26f, shape: KeyShape = KeyShape.Letter, click: () -> Unit): KeyCap {
+-        val c = KeyCap(context, fill, paints, desc, haptics, clickPercent, vibrationPercent, shape.radiusDp(expressiveShapes), click)
++        val c = KeyCap(context, fill, paints, desc, haptics, clickPercent, vibrationPercent, shape.radiusDp(expressiveShapes), subtleHaptics, click)
+         c.labelSize = size; c.labelBase = labelBase
+         c.label = TextView(context).apply {
+             text = s; useInter(HexWeights.forKeyLabel(size))
+@@ -213,7 +217,7 @@ internal class KeyCaps(private val context: Context, val paints: KeyPaints, priv
+         return c
+     }
+     fun icon(res: Int, desc: String, fill: Int, click: () -> Unit, tint: Int = ink, size: Int = 24, shape: KeyShape = KeyShape.Letter): KeyCap {
+-        val c = KeyCap(context, fill, paints, desc, haptics, clickPercent, vibrationPercent, shape.radiusDp(expressiveShapes), click)
++        val c = KeyCap(context, fill, paints, desc, haptics, clickPercent, vibrationPercent, shape.radiusDp(expressiveShapes), subtleHaptics, click)
+         val image = ImageView(context).apply {
+             setImageResource(res); imageTintList = ColorStateList.valueOf(tint)
+         }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyHaptics.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyHaptics.kt
+index 40931fe11..e80b8e2e4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyHaptics.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyHaptics.kt
+@@ -8,6 +8,17 @@ import android.os.VibrationEffect
+ import android.os.Vibrator
+ import android.os.VibratorManager
+ import java.util.concurrent.atomic.AtomicInteger
++import kotlin.math.roundToInt
++
++/** Hex+ › Typing haptic role for a press when Subtle haptics is enabled. */
++internal enum class HapticRole {
++    /** Regular letter, digit, space or modifier press. */
++    Typing,
++    /** Enter or IME action confirmation. */
++    Enter,
++    /** Keyboard page, pad or unfolded layout switch confirmation. */
++    Layout,
++}
+ 
+ /** Hex's taps, Android's own keyboard pair (HapticFeedbackVibrationProvider: a key press is EFFECT_CLICK, a
+  * release EFFECT_TICK). Each plays the phone's predefined effect where its vibrator says it has one, or a
+@@ -61,11 +72,13 @@ internal fun vibrates(haptics: Boolean) = haptics
+  * felt on every phone; only this path plays, so a press is never felt twice. The taps are touch feedback
+  * (USAGE_TOUCH; before Android 13, sonification audio attributes, which Android maps to it), so the
+  * system's touch vibration setting and Do Not Disturb apply to them as to Android's own. */
+-internal fun tap(context: Context, haptics: Boolean, tap: Tap, strength: Int? = null) {
++internal fun tap(context: Context, haptics: Boolean, tap: Tap, strength: Int? = null,
++                 subtle: Boolean = false, role: HapticRole = HapticRole.Typing) {
+     if (!vibrates(haptics)) { TapCounts.stopped.incrementAndGet(); return }
+     val vibrator = context.getSystemService(VibratorManager::class.java)?.defaultVibrator ?: return
+     if (!vibrator.hasVibrator()) return
+-    val effect = tap.effect(vibrator, strength)
++    val effect = (if (subtle) SubtleHaptics.effect(vibrator, tap, role, strength) else null)
++        ?: tap.effect(vibrator, strength)
+     TapCounts.asked.incrementAndGet()
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+         vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
+@@ -73,6 +86,105 @@ internal fun tap(context: Context, haptics: Boolean, tap: Tap, strength: Int? =
+         .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+ }
+ 
++/** Vibrator capabilities queried by [SubtleHaptics.resolve]. */
++internal data class HapticCapabilities(
++    val hasAmplitudeControl: Boolean,
++    val lowTick: Boolean,
++    val tick: Boolean,
++    val click: Boolean,
++    val effectTick: Boolean,
++    val effectClick: Boolean,
++    val effectDoubleClick: Boolean,
++)
++
++/** What [SubtleHaptics.resolve] chooses to play for a typing tap. */
++internal sealed interface SubtlePlay {
++    data class Primitive(val primitive: Int, val scale: Float) : SubtlePlay
++    data class Predefined(val effect: Int) : SubtlePlay
++    data class Pulse(val millis: Long, val amplitude: Int) : SubtlePlay
++}
++
++/** Hex+ › Subtle typing haptics: lighter ticks for letters and distinct confirmation cues for Enter and layout
++ * changes, while preserving the Keypress vibration strength slider and dictation / held-Delete cues. */
++internal object SubtleHaptics {
++    private const val TYPING_SCALE = 0.50f
++    private const val RELEASE_SCALE = 0.35f
++    private const val LAYOUT_SCALE = 0.80f
++    private const val ENTER_SCALE = 0.90f
++
++    private const val TYPING_AMPLITUDE_FACTOR = 0.55f
++    private const val RELEASE_AMPLITUDE_FACTOR = 0.45f
++    private const val LAYOUT_AMPLITUDE_FACTOR = 0.85f
++
++    private const val TYPING_MS = 10L
++    private const val RELEASE_MS = 8L
++    private const val LAYOUT_MS = 15L
++    private const val ENTER_MS = 22L
++
++    private fun scaleAmplitude(base: Int, factor: Float): Int = (base * factor).roundToInt().coerceIn(1, 255)
++
++    /** Resolves what [tap] plays under Subtle haptics, or null for non-typing taps (dictation cues, held Delete words)
++     * so they always keep their standard cue. */
++    fun resolve(tap: Tap, role: HapticRole, strength: Int?, caps: HapticCapabilities): SubtlePlay? {
++        if (!tap.typing) return null
++        val base = KeyVibration.amplitude(tap, strength, caps.hasAmplitudeControl)
++        if (base != null) {
++            if (tap == Tap.Release) return SubtlePlay.Pulse(RELEASE_MS, scaleAmplitude(base, RELEASE_AMPLITUDE_FACTOR))
++            return when (role) {
++                HapticRole.Typing -> SubtlePlay.Pulse(TYPING_MS, scaleAmplitude(base, TYPING_AMPLITUDE_FACTOR))
++                HapticRole.Layout -> SubtlePlay.Pulse(LAYOUT_MS, scaleAmplitude(base, LAYOUT_AMPLITUDE_FACTOR))
++                HapticRole.Enter -> SubtlePlay.Pulse(ENTER_MS, base)
++            }
++        }
++        if (tap == Tap.Release) {
++            return when {
++                caps.lowTick -> SubtlePlay.Primitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, RELEASE_SCALE)
++                caps.tick -> SubtlePlay.Primitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.30f)
++                caps.effectTick -> SubtlePlay.Predefined(VibrationEffect.EFFECT_TICK)
++                else -> SubtlePlay.Pulse(RELEASE_MS, VibrationEffect.DEFAULT_AMPLITUDE)
++            }
++        }
++        return when (role) {
++            HapticRole.Typing -> when {
++                caps.lowTick -> SubtlePlay.Primitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, TYPING_SCALE)
++                caps.tick -> SubtlePlay.Primitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.45f)
++                caps.effectTick -> SubtlePlay.Predefined(VibrationEffect.EFFECT_TICK)
++                else -> SubtlePlay.Pulse(TYPING_MS, VibrationEffect.DEFAULT_AMPLITUDE)
++            }
++            HapticRole.Layout -> when {
++                caps.tick -> SubtlePlay.Primitive(VibrationEffect.Composition.PRIMITIVE_TICK, LAYOUT_SCALE)
++                caps.effectClick -> SubtlePlay.Predefined(VibrationEffect.EFFECT_CLICK)
++                else -> SubtlePlay.Pulse(LAYOUT_MS, VibrationEffect.DEFAULT_AMPLITUDE)
++            }
++            HapticRole.Enter -> when {
++                caps.click -> SubtlePlay.Primitive(VibrationEffect.Composition.PRIMITIVE_CLICK, ENTER_SCALE)
++                caps.effectDoubleClick -> SubtlePlay.Predefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
++                caps.effectClick -> SubtlePlay.Predefined(VibrationEffect.EFFECT_CLICK)
++                else -> SubtlePlay.Pulse(ENTER_MS, VibrationEffect.DEFAULT_AMPLITUDE)
++            }
++        }
++    }
++
++    fun effect(vibrator: Vibrator, tap: Tap, role: HapticRole, strength: Int?): VibrationEffect? {
++        if (!tap.typing) return null
++        val caps = HapticCapabilities(
++            hasAmplitudeControl = vibrator.hasAmplitudeControl(),
++            lowTick = vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK),
++            tick = vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK),
++            click = vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK),
++            effectTick = vibrator.areAllEffectsSupported(VibrationEffect.EFFECT_TICK) == Vibrator.VIBRATION_EFFECT_SUPPORT_YES,
++            effectClick = vibrator.areAllEffectsSupported(VibrationEffect.EFFECT_CLICK) == Vibrator.VIBRATION_EFFECT_SUPPORT_YES,
++            effectDoubleClick = vibrator.areAllEffectsSupported(VibrationEffect.EFFECT_DOUBLE_CLICK) == Vibrator.VIBRATION_EFFECT_SUPPORT_YES,
++        )
++        return when (val play = resolve(tap, role, strength, caps)) {
++            null -> null
++            is SubtlePlay.Primitive -> VibrationEffect.startComposition().addPrimitive(play.primitive, play.scale).compose()
++            is SubtlePlay.Predefined -> VibrationEffect.createPredefined(play.effect)
++            is SubtlePlay.Pulse -> VibrationEffect.createOneShot(play.millis, play.amplitude)
++        }
++    }
++}
++
+ /** Labs › Keyboard › Keypress vibration strength (#3319): the slider's percent as a vibration amplitude. */
+ internal object KeyVibration {
+     const val MIN = 5
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 81a209381..207c41f35 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -57,7 +57,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private fun px(value: Float) = (value * density).roundToInt()
+     private val caps = KeyCaps(context, host.paints, KeyRows.labelBase(resources),
+         haptics = { ime.feedback.haptics }, clickPercent = { ime.feedback.clickPercent },
+-        vibrationPercent = { ime.feedback.vibrationPercent }, expressiveShapes = host.expressiveShapes)
++        vibrationPercent = { ime.feedback.vibrationPercent }, expressiveShapes = host.expressiveShapes,
++        subtleHaptics = { ime.feedback.subtleHaptics })
+     private val ink = caps.ink
+     private val modifier = caps.modifier
+     private val quiet = caps.paints.quiet
+@@ -178,7 +179,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         if (!spaceKey.isPressed || !spaceGesture.still || searching) return@Runnable
+         when (ime.feedback.holdSpace.hold) {
+             HoldSpace.Hold.LanguageList -> { spaceKey.isPressed = false; spaceKey.performLongClick() }
+-            HoldSpace.Hold.Trackpad -> { spaceGesture.hold(); tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent) }
++            HoldSpace.Hold.Trackpad -> { spaceGesture.hold(); tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics) }
+             // As the Hex key held: the key leaves the rollover, so other keys type around it, and it types no space.
+             HoldSpace.Hold.Dictation -> if (ime.beginSpeech()) { talkingSpace = true; roll.up(spaceKey); clearCallout() }
+         }
+@@ -188,7 +189,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private var deleteSlide: DeleteSlide? = null
+     /** Labs › Keyboard › Tick while sliding: a release tick for each step of a space bar or Delete slide, with Haptics on. */
+     private fun slideTick() {
+-        if (ime.feedback.slideTicks && ime.feedback.haptics) tap(context, true, Tap.Release, ime.feedback.vibrationPercent)
++        if (ime.feedback.slideTicks && ime.feedback.haptics) tap(context, true, Tap.Release, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics)
+     }
+     // Keyboard › Swipe typing: the letter touch that may become a swipe (the latest finger down on a letter), the
+     // swipe it became, and its trail over the keys.
+@@ -227,6 +228,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         modeKey = caps.cap(context.getString(R.string.keyboard_numbers_label), context.getString(R.string.keyboard_numbers),
+             modifier, 17f, KeyShape.Modifier, ime.engine::mode)
+         modeKey.textEntry = false
++        modeKey.hapticRole = HapticRole.Layout
+         // ?123 switches pages as it goes down, as Gboard's; a slide onto a key types it and comes back.
+         modeKey.setOnTouchListener { v, e ->
+             when (e.actionMasked) {
+@@ -258,6 +260,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             gravity = Gravity.CENTER; includeFontPadding = false; setLineSpacing(0f, 0.9f); visibility = GONE
+         }, FrameLayout.LayoutParams(-1, -1))
+         emojiKey.textEntry = false
++        emojiKey.hapticRole = HapticRole.Layout
+         typesOnLift(emojiKey, preview = { null }, holds = { emptyList() }, type = { emojiKey.performClick() })
+         spaceKey = caps.cap("", context.getString(R.string.keyboard_space), caps.key, 14f, KeyShape.Pill) {
+             ime.engine.space(spacePoint, if (current?.symbols == false) geometry() else null); spacePoint = null
+@@ -355,6 +358,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         enterKey = caps.cap("", context.getString(R.string.keyboard_return), modifier, 17f, KeyShape.Pill, ime.engine::enter)
+         enterKey.sound = AudioManager.FX_KEYPRESS_RETURN
+         enterKey.textEntry = false
++        enterKey.hapticRole = HapticRole.Enter
+         typesOnLift(enterKey, preview = { null }, holds = { emptyList() }, type = { enterKey.performClick() })
+         enterIcon.setImageResource(R.drawable.ic_enter)
+         enterIcon.imageTintList = ColorStateList.valueOf(ink)
+@@ -375,6 +379,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         val letters = caps.cap(context.getString(R.string.keyboard_letters_label), context.getString(R.string.keyboard_letters),
+             modifier, 17f, KeyShape.Modifier) { host.closeEmoji(); ime.engine.letters() }
+         letters.textEntry = false
++        letters.hapticRole = HapticRole.Layout
+         typesOnLift(letters, preview = { null }, holds = { emptyList() }, type = { letters.performClick() })
+         val emojiSpace = caps.cap("", context.getString(R.string.keyboard_space), caps.key, 14f, KeyShape.Pill) { ime.engine.space() }
+         emojiSpace.sound = AudioManager.FX_KEYPRESS_SPACEBAR
+@@ -495,6 +500,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                     }),
+                     context.getString(R.string.keyboard_more_symbols), modifier, 15f, KeyShape.Modifier, ime.engine::moreSymbols).also { key ->
+                     key.textEntry = false
++                    key.hapticRole = HapticRole.Layout
+                     typesOnLift(key, preview = { null }, holds = { emptyList() }, type = { key.performClick() })
+                 }
+                 else caps.icon(shiftIconFor(page), shiftDescription(page), modifier, { ime.engine.shiftDown(); ime.engine.shiftUp() }, shape = KeyShape.Modifier).also { key ->
+@@ -664,9 +670,13 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                 .also { it.sound = AudioManager.FX_KEYPRESS_SPACEBAR }
+             PadAction.Enter -> (page.enter.label?.let { caps.cap(it, it, fill, 17f, KeyShape.Pill, ime.engine::enter) }
+                 ?: caps.icon(actionIcon(page.enter.action), actionLabel(page.enter.action) ?: context.getString(R.string.keyboard_return),
+-                    fill, ime.engine::enter, shape = KeyShape.Pill)).also { it.sound = AudioManager.FX_KEYPRESS_RETURN; actionColors(it, page, fill) }
++                    fill, ime.engine::enter, shape = KeyShape.Pill)).also { it.sound = AudioManager.FX_KEYPRESS_RETURN; it.hapticRole = HapticRole.Enter; actionColors(it, page, fill) }
+             else -> caps.cap(label, padDescription(key, label), fill, when { key.word != 0 -> 17f; label.length > 1 -> 21f; else -> 26f },
+-                if (key.modifier) KeyShape.Modifier else KeyShape.Letter) { act(key.action) }
++                if (key.modifier) KeyShape.Modifier else KeyShape.Letter) { act(key.action) }.also {
++                if (key.action is PadAction.Go || key.action == PadAction.Letters || key.action == PadAction.SymbolsPage) {
++                    it.hapticRole = HapticRole.Layout
++                }
++            }
+         }
+         // A phone digit's letters beside it, small and quiet, as Gboard's.
+         key.letters?.let { letters ->
+@@ -828,7 +838,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             p.setRecentEmojiProvider(recents)
+             p.setOnEmojiPickedListener { item ->
+                 // Gboard's tap as an emoji is chosen; the picker's own view plays the click.
+-                tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent)
++                tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics)
+                 ime.engine.type(item.emoji)
+             }
+             picker = p; addView(p, headerCount(), LayoutParams(LayoutParams.MATCH_PARENT, gridHeight))
+@@ -869,13 +879,13 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         if (ime.feedback.emojiFavourites) {
+             val row = favourites ?: EmojiFavouritesRow(context, quiet).also { row ->
+                 row.onPick = { emoji ->
+-                    tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent)
++                    tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics)
+                     ime.engine.type(emoji)
+                     recents.recordSelection(emoji)
+                     row.show(EmojiFavourites.chips(ime.feedback.pinnedEmoji, recents.recent()))
+                 }
+                 row.onToggle = { emoji ->
+-                    tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent)
++                    tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics)
+                     ime.feedback.pinnedEmoji = EmojiFavourites.toggle(ime.feedback.pinnedEmoji, emoji)
+                     row.show(EmojiFavourites.chips(ime.feedback.pinnedEmoji, recents.recent()))
+                 }
+@@ -898,7 +908,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         if (!emojiOpen || searching) return
+         cancelGestures()
+         val view = search ?: EmojiSearchView(context, ink, quiet, caps.key, pick = { emoji ->
+-            tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent)
++            tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics)
+             ime.engine.typeIntoField(emoji)
+             recents.recordSelection(emoji)
+         }, close = ::endSearch).also { search = it; addView(it, 0, LayoutParams(LayoutParams.MATCH_PARENT, 0)) }
+@@ -1005,7 +1015,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                             if (!v.isPressed) return@Runnable
+                             feedback.hold(k.face, options, default(), ordered())
+                             // Labs › Keyboard › Click when a hold opens: the press's click, felt as the options appear.
+-                            if (ime.feedback.holdClick && ime.feedback.haptics) tap(context, true, Tap.Press, ime.feedback.vibrationPercent)
++                            if (ime.feedback.holdClick && ime.feedback.haptics) tap(context, true, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics)
+                         }
+                         postDelayed(pendingAccents!!, ime.feedback.holdDelay.millis)
+                     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 2217af1f7..6feeebe2a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -104,6 +104,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                 val f = ime.feedback
+                 row(s(R.string.keyboard_menu_popups), onOff(f.popups)) { f.popups = !f.popups; show(next) }
+                 row(s(R.string.keyboard_menu_haptics), onOff(f.haptics)) { f.haptics = !f.haptics; show(next) }
++                if (f.haptics) row(s(R.string.hexplus_subtle_haptics), onOff(f.subtleHaptics)) { f.subtleHaptics = !f.subtleHaptics; show(next) }
+             }
+             Page.Style -> Style.entries.forEach { value -> row(s(value.label), if (prefs.style == value) chosen else "") {
+                 prefs.style = value; home()
+@@ -137,6 +138,9 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+             }
+             Page.Layout -> UnfoldedWidth.menuOrder.forEach { value ->
+                 row(s(value.label), if (ime.feedback.unfoldedWidth == value) chosen else "") {
++                    if (ime.feedback.subtleHaptics) {
++                        tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, subtle = true, role = HapticRole.Layout)
++                    }
+                     close()
+                     ime.feedback.unfoldedWidth = value
+                     ime.relayout()
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index ef9d6dc2c..67e18d550 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -42,6 +42,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var haptics: Boolean
+         get() = prefs.getBoolean("haptics", true)
+         set(value) { prefs.edit().putBoolean("haptics", value).apply() }
++    /** Hex+ › Keyboard › Subtle haptics: lighter ticks for typing with distinct confirmation cues for Enter and layout changes. Off by default. */
++    var subtleHaptics: Boolean
++        get() = prefs.getBoolean(SUBTLE_HAPTICS, false)
++        set(value) { prefs.edit().putBoolean(SUBTLE_HAPTICS, value).apply() }
+     /** Labs › Keyboard › Symbols on letter keys: a held second or third row key offers its symbol first. */
+     var letterSymbols: Boolean
+         get() = prefs.getBoolean("letterSymbols", false)
+@@ -354,6 +358,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val SPLIT_HALF_DP = "hexPlusSplitHalfDp"
+         const val EXPRESSIVE_SHAPES = "hexPlusExpressiveShapes"
+         const val REFINED_SPACING = "hexPlusRefinedSpacing"
++        const val SUBTLE_HAPTICS = "hexPlusSubtleHaptics"
+         const val SCREENSHOTS_IN_CLIPBOARD = "hexPlusScreenshots"
+         const val AI_QUICK_FIX = "hexPlusAiQuickFix"
+         const val AI_GEMINI_FALLBACK = "hexPlusAiGeminiFallback"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 85aa8a285..8834f9b01 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -129,6 +129,8 @@
+     <string name="hexplus_expressive_shapes_detail" translatable="false">10 dp letters, 14 dp modifiers and pill Space and Enter. Visual only; touch targets stay the same</string>
+     <string name="hexplus_refined_spacing" translatable="false">Refined key spacing</string>
+     <string name="hexplus_refined_spacing_detail" translatable="false">4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal portrait rows. Preserves row pitch and compact layouts</string>
++    <string name="hexplus_subtle_haptics" translatable="false">Subtle typing haptics</string>
++    <string name="hexplus_subtle_haptics_detail" translatable="false">Lighter ticks while typing with distinct confirmation feedback for Enter and layout changes</string>
+     <string name="hexplus_screenshots" translatable="false">Screenshots in clipboard</string>
+     <string name="hexplus_screenshots_detail" translatable="false">The Clipboard page shows screenshots from the last hour. Tap one to paste it. Needs access to your photos</string>
+     <string name="hexplus_screenshot" translatable="false">Screenshot</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/SubtleHapticsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/SubtleHapticsTest.kt
+new file mode 100644
+index 000000000..0256318c8
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/SubtleHapticsTest.kt
+@@ -0,0 +1,103 @@
++package ly.anoma.hex.keyboard
++
++import android.os.VibrationEffect
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/** Hex+ › Subtle typing haptics: lighter ticks for letters, distinct confirmation cues for Enter and layout changes,
++ * preserving strength settings and dictation / held-Delete cues. */
++class SubtleHapticsTest {
++    private val fullCaps = HapticCapabilities(
++        hasAmplitudeControl = true,
++        lowTick = true,
++        tick = true,
++        click = true,
++        effectTick = true,
++        effectClick = true,
++        effectDoubleClick = true,
++    )
++
++    private val predefinedOnlyCaps = HapticCapabilities(
++        hasAmplitudeControl = false,
++        lowTick = false,
++        tick = false,
++        click = false,
++        effectTick = true,
++        effectClick = true,
++        effectDoubleClick = true,
++    )
++
++    private val basicCaps = HapticCapabilities(
++        hasAmplitudeControl = false,
++        lowTick = false,
++        tick = false,
++        click = false,
++        effectTick = false,
++        effectClick = false,
++        effectDoubleClick = false,
++    )
++
++    @Test fun dictationCuesAndHeldDeleteWordsArePreserved() {
++        for (tap in listOf(Tap.Start, Tap.End, Tap.Word)) {
++            for (role in HapticRole.entries) {
++                assertNull(SubtleHaptics.resolve(tap, role, null, fullCaps))
++                assertNull(SubtleHaptics.resolve(tap, role, 75, fullCaps))
++            }
++        }
++    }
++
++    @Test fun primitivesDistinguishTypingLayoutAndEnter() {
++        val typing = SubtleHaptics.resolve(Tap.Press, HapticRole.Typing, null, fullCaps) as SubtlePlay.Primitive
++        val release = SubtleHaptics.resolve(Tap.Release, HapticRole.Typing, null, fullCaps) as SubtlePlay.Primitive
++        val layout = SubtleHaptics.resolve(Tap.Press, HapticRole.Layout, null, fullCaps) as SubtlePlay.Primitive
++        val enter = SubtleHaptics.resolve(Tap.Press, HapticRole.Enter, null, fullCaps) as SubtlePlay.Primitive
++
++        assertEquals(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, typing.primitive)
++        assertEquals(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, release.primitive)
++        assertTrue(release.scale < typing.scale)
++        assertEquals(VibrationEffect.Composition.PRIMITIVE_TICK, layout.primitive)
++        assertEquals(VibrationEffect.Composition.PRIMITIVE_CLICK, enter.primitive)
++        assertTrue(typing.scale < layout.scale)
++        assertTrue(layout.scale < enter.scale)
++    }
++
++    @Test fun predefinedFallbackDistinguishesTypingLayoutAndEnter() {
++        assertEquals(
++            SubtlePlay.Predefined(VibrationEffect.EFFECT_TICK),
++            SubtleHaptics.resolve(Tap.Press, HapticRole.Typing, null, predefinedOnlyCaps),
++        )
++        assertEquals(
++            SubtlePlay.Predefined(VibrationEffect.EFFECT_CLICK),
++            SubtleHaptics.resolve(Tap.Press, HapticRole.Layout, null, predefinedOnlyCaps),
++        )
++        assertEquals(
++            SubtlePlay.Predefined(VibrationEffect.EFFECT_DOUBLE_CLICK),
++            SubtleHaptics.resolve(Tap.Press, HapticRole.Enter, null, predefinedOnlyCaps),
++        )
++    }
++
++    @Test fun pulseFallbackDistinguishesTypingLayoutAndEnterByDuration() {
++        val typing = SubtleHaptics.resolve(Tap.Press, HapticRole.Typing, null, basicCaps) as SubtlePlay.Pulse
++        val layout = SubtleHaptics.resolve(Tap.Press, HapticRole.Layout, null, basicCaps) as SubtlePlay.Pulse
++        val enter = SubtleHaptics.resolve(Tap.Press, HapticRole.Enter, null, basicCaps) as SubtlePlay.Pulse
++
++        assertTrue(typing.millis < layout.millis)
++        assertTrue(layout.millis < enter.millis)
++    }
++
++    @Test fun strengthSettingScalesTypingAndConfirmationAmplitudes() {
++        val softTyping = SubtleHaptics.resolve(Tap.Press, HapticRole.Typing, 50, fullCaps) as SubtlePlay.Pulse
++        val strongTyping = SubtleHaptics.resolve(Tap.Press, HapticRole.Typing, 100, fullCaps) as SubtlePlay.Pulse
++        val layout50 = SubtleHaptics.resolve(Tap.Press, HapticRole.Layout, 50, fullCaps) as SubtlePlay.Pulse
++        val enter50 = SubtleHaptics.resolve(Tap.Press, HapticRole.Enter, 50, fullCaps) as SubtlePlay.Pulse
++        val release50 = SubtleHaptics.resolve(Tap.Release, HapticRole.Typing, 50, fullCaps) as SubtlePlay.Pulse
++
++        assertTrue(softTyping.amplitude < strongTyping.amplitude)
++        assertTrue(release50.amplitude < softTyping.amplitude)
++        assertTrue(softTyping.amplitude < layout50.amplitude)
++        assertTrue(layout50.amplitude < enter50.amplitude)
++        assertEquals(KeyVibration.amplitude(Tap.Press, 50, true), enter50.amplitude)
++    }
++}
