@@ -47,6 +47,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 
 ## Changelog (newest first)
 
+- 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `44-hex-dictation-animation`. Lightweight Canvas-drawn Hex dictation animation in the recording strip and voice bar (pulsing nested-hexagon brand emblem plus mic-reactive honeycomb hex-cell waveform and transcribing shimmer) with a default-on toggle under Settings › Dictation and static reduced-motion rendering when system animations are off.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `43-modern-themes`. Add five built-in modern themes under Labs › Keyboard › Key colors (Frosted, High contrast, Warm sand, Cobalt and Coral) with coherent key, modifier, label, outline, strip, accent and navigation bar styling.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `42-shift-recase`. Opt-in Tap Shift to recase word toggle under Keyboard settings: tapping Shift right after a word (or its single trailing space) capitalizes it and double-tapping makes it ALL CAPS, only when nothing is selected, preserving normal Shift chords and Caps Lock.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `41-per-app-profiles`. Minimal per-app profiles keyed by EditorInfo.packageName: remember or override unfolded layout, keyboard height and action row on/off from the Hex menu's This app page, with a Settings › Keyboard › Per-app profiles list to inspect and clear overrides.

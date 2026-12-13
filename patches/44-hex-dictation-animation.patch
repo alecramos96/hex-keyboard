@@ -1,0 +1,621 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index ef0255c54..00d8d46cb 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -197,6 +197,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val lowercase = remember(revision) { speech.lowercase }
+     val endWithPeriod = remember(revision) { speech.endWithPeriod }
+     val reviewDictation = remember(revision) { speech.reviewBeforeInsert }
++    val hexDictationAnimation = remember(revision) { speech.hexDictationAnimation }
+     val formatLists = remember(revision) { speech.formatLists }
+     val spokenPunctuation = remember(revision) { speech.spokenPunctuation }
+     val customVocabulary = remember(revision) { speech.customVocabulary }
+@@ -443,6 +444,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             // Hex+ › Review before inserting dictation: opt-in confirmation with Insert, Retry and Discard.
+                             Rule(); Toggle(stringResource(R.string.hexplus_dictation_review), stringResource(R.string.hexplus_dictation_review_detail),
+                                 reviewDictation) { speech.reviewBeforeInsert = it }
++                            // Hex+ › Hex dictation animation: pulsing hexagon emblem and honeycomb waveform while dictating.
++                            Rule(); Toggle(stringResource(R.string.hexplus_dictation_animation), stringResource(R.string.hexplus_dictation_animation_detail),
++                                hexDictationAnimation) { speech.hexDictationAnimation = it }
+                             Rule(); Entry(stringResource(R.string.settings_dictation_language),
+                                 if (selectedLanguage == null) languageList else null,
+                                 selectedLanguage?.label ?: stringResource(R.string.settings_automatic), { open(Page.Language) })
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+new file mode 100644
+index 000000000..ead2c5e11
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+@@ -0,0 +1,398 @@
++package ly.anoma.hex.keyboard
++
++import android.animation.ValueAnimator
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.Paint
++import android.graphics.Path
++import android.os.SystemClock
++import android.view.View
++import ly.anoma.hex.speech.SpeechPhase
++import kotlin.math.PI
++import kotlin.math.abs
++import kotlin.math.cos
++import kotlin.math.exp
++import kotlin.math.roundToInt
++import kotlin.math.sin
++import kotlin.math.sqrt
++
++/** Hex+ › Pure geometry, level smoothing and reduced-motion math for [HexScopeView]. */
++internal object HexDictationMotion {
++    const val HISTORY_SIZE = 48
++    private const val ATTACK_RATE = 20f
++    private const val RELEASE_RATE = 7.5f
++
++    /** Maps raw mic RMS amplitude into a responsive 0..1 level. */
++    fun normalizeLevel(rms: Float): Float = (sqrt(rms.coerceAtLeast(0f)) * 3.2f).coerceIn(0f, 1f)
++
++    /** Exponentially smooths [current] towards [target] with fast attack and gentle release. */
++    fun smoothLevel(current: Float, target: Float, dtSec: Float): Float {
++        val dt = dtSec.coerceIn(0f, 0.25f)
++        if (dt <= 0f) return current
++        val rate = if (target >= current) ATTACK_RATE else RELEASE_RATE
++        val factor = (1f - exp((-dt * rate).toDouble()).toFloat()).coerceIn(0f, 1f)
++        return (current + (target - current) * factor).coerceIn(0f, 1f)
++    }
++
++    /** Animation runs only when system animations are enabled and dictation is active. */
++    fun shouldAnimate(animationsEnabled: Boolean, phase: SpeechPhase): Boolean =
++        animationsEnabled && phase != SpeechPhase.Idle
++
++    /** Scale multiplier for the nested Hex brand emblem. Static (1f) when animations are disabled. */
++    fun emblemScale(level: Float, phaseSec: Float, phase: SpeechPhase, animated: Boolean): Float {
++        if (!animated) return 1f
++        val clamped = level.coerceIn(0f, 1f)
++        return when (phase) {
++            SpeechPhase.Opening -> 1f + 0.08f * sin(phaseSec * 3.2f)
++            SpeechPhase.Listening -> 0.94f + 0.22f * clamped + 0.03f * sin(phaseSec * 3.8f)
++            SpeechPhase.Transcribing -> 1f + 0.06f * sin(phaseSec * 4.5f)
++            SpeechPhase.Idle -> 1f
++        }
++    }
++
++    /** Rotation in degrees for the outer Hex halo ring. Static (0f) when animations are disabled. */
++    fun emblemRotationDeg(phaseSec: Float, phase: SpeechPhase, animated: Boolean): Float {
++        if (!animated) return 0f
++        return when (phase) {
++            SpeechPhase.Opening -> (phaseSec * 24f) % 360f
++            SpeechPhase.Listening -> (phaseSec * 14f) % 360f
++            SpeechPhase.Transcribing -> (phaseSec * 52f) % 360f
++            SpeechPhase.Idle -> 0f
++        }
++    }
++
++    /** Normalized 0..1 activity for one honeycomb cell at column [col] (of [columns]) and [rowOffset] (-1, 0, +1).
++     * Returns a clean static motif when [animated] is false (system animator duration scale 0). */
++    fun cellActivity(
++        col: Int,
++        columns: Int,
++        rowOffset: Int,
++        level: Float,
++        phaseSec: Float,
++        phase: SpeechPhase,
++        animated: Boolean,
++    ): Float {
++        if (phase == SpeechPhase.Idle) return 0f
++        val isCenter = rowOffset == 0
++        if (!animated) return if (isCenter) 0.42f else 0.14f
++        val clamped = level.coerceIn(0f, 1f)
++        return when (phase) {
++            SpeechPhase.Opening -> {
++                val wave = 0.5f + 0.5f * sin(phaseSec * 4.2f - col * 0.45f)
++                if (isCenter) 0.18f + 0.34f * wave else 0.06f + 0.12f * wave
++            }
++            SpeechPhase.Listening -> {
++                val harmonic = 0.82f + 0.18f * sin(phaseSec * 5.2f + col * 0.55f)
++                val energy = (clamped * harmonic).coerceIn(0f, 1f)
++                if (isCenter) (0.24f + 0.76f * energy).coerceIn(0f, 1f)
++                else ((energy - 0.18f) / 0.72f).coerceIn(0f, 1f)
++            }
++            SpeechPhase.Transcribing -> {
++                val normCol = if (columns <= 1) 0.5f else col.toFloat() / (columns - 1).toFloat()
++                val pos = (phaseSec * 1.15f) % 1f
++                val rawDist = abs(normCol - pos)
++                val dist = minOf(rawDist, 1f - rawDist)
++                val crest = (1f - dist / 0.24f).coerceIn(0f, 1f)
++                if (isCenter) 0.18f + 0.78f * crest else 0.08f + 0.42f * crest
++            }
++            SpeechPhase.Idle -> 0f
++        }
++    }
++
++    /** Writes 6 (x, y) pairs (12 floats) for a pointy-top hexagon matching Hex's brand mark into [out]. */
++    fun hexVertices(cx: Float, cy: Float, radius: Float, rotationDeg: Float, out: FloatArray) {
++        val baseRad = (rotationDeg - 90f) * (PI / 180.0)
++        for (i in 0 until 6) {
++            val angle = baseRad + i * (PI / 3.0)
++            out[i * 2] = cx + radius * cos(angle).toFloat()
++            out[i * 2 + 1] = cy + radius * sin(angle).toFloat()
++        }
++    }
++
++    /** Linear RGB blend between [from] and [to] at [fraction] (0..1), returning an opaque color. */
++    fun blendColor(from: Int, to: Int, fraction: Float): Int {
++        val t = fraction.coerceIn(0f, 1f)
++        val r = ((from ushr 16) and 0xFF) + (((to ushr 16) and 0xFF) - ((from ushr 16) and 0xFF)) * t
++        val g = ((from ushr 8) and 0xFF) + (((to ushr 8) and 0xFF) - ((from ushr 8) and 0xFF)) * t
++        val b = (from and 0xFF) + ((to and 0xFF) - (from and 0xFF)) * t
++        return (0xFF shl 24) or
++            (r.roundToInt().coerceIn(0, 255) shl 16) or
++            (g.roundToInt().coerceIn(0, 255) shl 8) or
++            b.roundToInt().coerceIn(0, 255)
++    }
++}
++
++/** Hex+ › Lightweight Canvas-drawn dictation visualizer: pulsing nested Hex brand emblem plus a
++ * mic-reactive honeycomb hex-cell waveform (falling back to the classic dot scope when turned off).
++ * Respects system remove-animations / animator duration scale 0 by rendering a clean static emblem. */
++internal class HexScopeView(
++    context: Context,
++    private val inkColor: Int,
++    private val accentColor: Int,
++    private val hexEnabled: () -> Boolean,
++) : View(context) {
++    private val rawLevels = FloatArray(HexDictationMotion.HISTORY_SIZE)
++    private val smoothLevels = FloatArray(HexDictationMotion.HISTORY_SIZE)
++    private val classicLevels = FloatArray(66)
++    private val hexPath = Path()
++    private val verts = FloatArray(12)
++    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
++    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        style = Paint.Style.STROKE
++        strokeJoin = Paint.Join.ROUND
++        strokeCap = Paint.Cap.ROUND
++    }
++
++    private var phase = SpeechPhase.Idle
++    private var targetLevel = 0f
++    private var liveLevel = 0f
++    private var phaseSec = 0f
++    private var lastFrameMs = 0L
++    private var classicTick = 0
++    private var ticker: ValueAnimator? = null
++
++    fun clear() {
++        rawLevels.fill(0f)
++        smoothLevels.fill(0f)
++        classicLevels.fill(0f)
++        targetLevel = 0f
++        liveLevel = 0f
++        classicTick = 0
++        invalidate()
++    }
++
++    fun setPhase(next: SpeechPhase) {
++        if (phase == next) {
++            syncTicker()
++            return
++        }
++        phase = next
++        if (phase == SpeechPhase.Idle) {
++            phaseSec = 0f
++            targetLevel = 0f
++            liveLevel = 0f
++        }
++        syncTicker()
++        invalidate()
++    }
++
++    fun push(rms: Float) {
++        val level = HexDictationMotion.normalizeLevel(rms)
++        rawLevels.copyInto(rawLevels, 0, 1, rawLevels.size)
++        rawLevels[rawLevels.lastIndex] = level
++        targetLevel = level
++        classicLevels.copyInto(classicLevels, 0, 1, classicLevels.size)
++        classicLevels[classicLevels.lastIndex] = level
++        classicTick++
++        if (!hexEnabled()) {
++            invalidate()
++        } else if (ticker == null) {
++            syncTicker()
++            if (ticker == null && KeyMotion.animationsEnabled()) {
++                rawLevels.copyInto(smoothLevels)
++                liveLevel = level
++                invalidate()
++            }
++        }
++    }
++
++    fun stopAnimation() {
++        ticker?.cancel()
++        ticker = null
++        lastFrameMs = 0L
++    }
++
++    override fun onAttachedToWindow() {
++        super.onAttachedToWindow()
++        syncTicker()
++    }
++
++    override fun onDetachedFromWindow() {
++        stopAnimation()
++        super.onDetachedFromWindow()
++    }
++
++    override fun onVisibilityChanged(changedView: View, visibility: Int) {
++        super.onVisibilityChanged(changedView, visibility)
++        if (visibility == VISIBLE) syncTicker() else stopAnimation()
++    }
++
++    private fun syncTicker() {
++        val animate = isAttachedToWindow &&
++            visibility == VISIBLE &&
++            hexEnabled() &&
++            HexDictationMotion.shouldAnimate(KeyMotion.animationsEnabled(), phase)
++        if (!animate) {
++            stopAnimation()
++            return
++        }
++        if (ticker != null) return
++        lastFrameMs = SystemClock.uptimeMillis()
++        ticker = ValueAnimator.ofFloat(0f, 1f).apply {
++            duration = 1000L
++            repeatCount = ValueAnimator.INFINITE
++            addUpdateListener {
++                if (!KeyMotion.animationsEnabled() || !hexEnabled() || phase == SpeechPhase.Idle) {
++                    stopAnimation()
++                    invalidate()
++                    return@addUpdateListener
++                }
++                val now = SystemClock.uptimeMillis()
++                val dt = ((now - lastFrameMs).coerceIn(0L, 100L)) / 1000f
++                lastFrameMs = now
++                phaseSec += dt
++                val goal = if (phase == SpeechPhase.Listening) targetLevel else 0f
++                liveLevel = HexDictationMotion.smoothLevel(liveLevel, goal, dt)
++                for (i in smoothLevels.indices) {
++                    val colGoal = if (phase == SpeechPhase.Listening) rawLevels[i] else 0f
++                    smoothLevels[i] = HexDictationMotion.smoothLevel(smoothLevels[i], colGoal, dt)
++                }
++                invalidate()
++            }
++            start()
++        }
++    }
++
++    override fun onDraw(canvas: Canvas) {
++        if (width <= 0 || height <= 0) return
++        if (!hexEnabled()) {
++            drawClassicDots(canvas)
++            return
++        }
++        val animated = HexDictationMotion.shouldAnimate(KeyMotion.animationsEnabled(), phase)
++        if (!animated && ticker != null) stopAnimation()
++
++        val density = resources.displayMetrics.density
++        val cy = height / 2f
++        val showEmblem = width >= density * 96f
++        val waveStartX: Float
++
++        if (showEmblem) {
++            val baseRadius = minOf(height * 0.36f, density * 12f)
++            val cx = baseRadius + density * 4f
++            drawHexEmblem(canvas, cx, cy, baseRadius, density, animated)
++            waveStartX = cx + baseRadius * 1.45f + density * 5f
++        } else {
++            waveStartX = density * 3f
++        }
++
++        drawHoneycombWave(canvas, waveStartX, width - density * 3f, cy, density, animated)
++    }
++
++    private fun drawHexEmblem(
++        canvas: Canvas,
++        cx: Float,
++        cy: Float,
++        baseRadius: Float,
++        density: Float,
++        animated: Boolean,
++    ) {
++        val level = if (animated) liveLevel else 0f
++        val scale = HexDictationMotion.emblemScale(level, phaseSec, phase, animated)
++        val rotDeg = HexDictationMotion.emblemRotationDeg(phaseSec, phase, animated)
++
++        // Outer rotating halo ring
++        buildHexPath(cx, cy, baseRadius * scale, rotDeg)
++        strokePaint.strokeWidth = density * 1.3f
++        strokePaint.color = accentColor
++        strokePaint.alpha = if (animated) (90 + 125 * level).roundToInt().coerceIn(0, 255) else 130
++        canvas.drawPath(hexPath, strokePaint)
++
++        // Middle counter-drifting ring
++        val midScale = if (animated) 0.96f + 0.08f * level else 1f
++        val midRot = if (animated) -rotDeg * 0.35f else 0f
++        buildHexPath(cx, cy, baseRadius * 0.65f * midScale, midRot)
++        strokePaint.strokeWidth = density * 1.55f
++        strokePaint.color = accentColor
++        strokePaint.alpha = if (animated) (160 + 85 * level).roundToInt().coerceIn(0, 255) else 190
++        canvas.drawPath(hexPath, strokePaint)
++
++        // Upright filled inner core
++        val coreScale = if (animated) 0.92f + 0.16f * level else 1f
++        buildHexPath(cx, cy, baseRadius * 0.33f * coreScale, 0f)
++        fillPaint.color = accentColor
++        fillPaint.alpha = 240
++        canvas.drawPath(hexPath, fillPaint)
++    }
++
++    private fun drawHoneycombWave(
++        canvas: Canvas,
++        startX: Float,
++        endX: Float,
++        cy: Float,
++        density: Float,
++        animated: Boolean,
++    ) {
++        val availableW = endX - startX
++        if (availableW <= density * 8f) return
++        val cellRadius = minOf(height * 0.145f, density * 4.3f)
++        val colStep = cellRadius * 2.15f
++        val rowStep = cellRadius * 1.72f
++        val columns = (availableW / colStep).toInt().coerceAtLeast(1)
++        val gridW = columns * colStep
++        val originX = startX + (availableW - gridW) / 2f
++
++        for (c in 0 until columns) {
++            val idx = ((c * smoothLevels.size) / columns).coerceIn(0, smoothLevels.lastIndex)
++            val colLevel = if (animated) smoothLevels[idx] else 0f
++            val centerX = originX + (c + 0.5f) * colStep
++            drawCell(canvas, centerX, cy, cellRadius, c, columns, 0, colLevel, animated)
++
++            if (c < columns - 1) {
++                val staggerX = centerX + colStep * 0.5f
++                val nextIdx = (((c + 1) * smoothLevels.size) / columns).coerceIn(0, smoothLevels.lastIndex)
++                val pairLevel = if (animated) (colLevel + smoothLevels[nextIdx]) * 0.5f else 0f
++                drawCell(canvas, staggerX, cy - rowStep, cellRadius, c, columns, -1, pairLevel, animated)
++                drawCell(canvas, staggerX, cy + rowStep, cellRadius, c, columns, 1, pairLevel, animated)
++            }
++        }
++    }
++
++    private fun drawCell(
++        canvas: Canvas,
++        cx: Float,
++        cy: Float,
++        baseRadius: Float,
++        col: Int,
++        columns: Int,
++        rowOffset: Int,
++        level: Float,
++        animated: Boolean,
++    ) {
++        val activity = HexDictationMotion.cellActivity(col, columns, rowOffset, level, phaseSec, phase, animated)
++        val r = baseRadius * (0.64f + 0.34f * activity)
++        buildHexPath(cx, cy, r, 0f)
++        fillPaint.color = HexDictationMotion.blendColor(inkColor, accentColor, (activity * 1.15f).coerceIn(0f, 1f))
++        fillPaint.alpha = (28 + 218 * activity).roundToInt().coerceIn(0, 255)
++        canvas.drawPath(hexPath, fillPaint)
++    }
++
++    private fun buildHexPath(cx: Float, cy: Float, radius: Float, rotationDeg: Float) {
++        HexDictationMotion.hexVertices(cx, cy, radius, rotationDeg, verts)
++        hexPath.rewind()
++        hexPath.moveTo(verts[0], verts[1])
++        hexPath.lineTo(verts[2], verts[3])
++        hexPath.lineTo(verts[4], verts[5])
++        hexPath.lineTo(verts[6], verts[7])
++        hexPath.lineTo(verts[8], verts[9])
++        hexPath.lineTo(verts[10], verts[11])
++        hexPath.close()
++    }
++
++    private fun drawClassicDots(canvas: Canvas) {
++        val animated = KeyMotion.animationsEnabled()
++        val step = resources.displayMetrics.density * 5f
++        val columns = (width / step).toInt().coerceAtLeast(1)
++        val radius = resources.displayMetrics.density * .95f
++        fillPaint.color = inkColor or 0xFF000000.toInt()
++        for (x in 0 until columns) {
++            val level = if (animated) classicLevels[(x * classicLevels.size / columns).coerceAtMost(classicLevels.lastIndex)] else 0f
++            val wave = if (animated) level * sin((x + classicTick) * .55f) * 2.65f else 0f
++            for (y in -3..3) {
++                val edge = (1f - abs(y - wave)).coerceIn(0f, 1f)
++                fillPaint.alpha = (26 + 220 * edge).toInt()
++                canvas.drawCircle((x + .5f) * width / columns, height / 2f + y * step * .72f, radius, fillPaint)
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index d1cc37b54..ea4748d80 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -162,7 +162,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val privateBadge = TextView(context)
+ 
+     private val well = FrameLayout(context)
+-    private val scope = DotScopeView(context)
++    private val scope = HexScopeView(context, ink, hexAccent.fill) { ime.preferences.hexDictationAnimation }
+     private val cancelKey = FrameLayout(context)
+     private val hexKey = FrameLayout(context)
+     private val hexFace = View(context)
+@@ -900,6 +900,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         val state = context.getString(if (processing) R.string.keyboard_transcribing else R.string.keyboard_recording)
+         if (idle) scope.contentDescription = null else scope.postDelayed({ if (!this.idle) scope.contentDescription = state }, 200)
+         if (idle || phase == SpeechPhase.Opening) scope.clear()
++        scope.setPhase(phase)
+     }
+     /** Before [status]: this phase's hint and whether it is idle, so the caller can close the menu first. */
+     fun prepare(phase: SpeechPhase, hint: String) { this.hint = hint; idle = phase == SpeechPhase.Idle }
+@@ -948,6 +949,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         removeCallbacks(copyExpired)
+         cancelGestures()
+         reveal?.cancel(); reveal = null; well.clipBounds = null
++        scope.stopAnimation()
+         clearStripAnimations()
+         super.onDetachedFromWindow()
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index 5acb6e99e..1a785c152 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -14,6 +14,7 @@ import android.widget.ProgressBar
+ import android.widget.TextView
+ import ly.anoma.hex.R
+ import ly.anoma.hex.speech.SpeechPhase
++import ly.anoma.hex.speech.SpeechPreferences
+ import ly.anoma.hex.useInter
+ import kotlin.math.roundToInt
+ 
+@@ -29,7 +30,8 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
+     private fun px(value: Float) = (value * density).roundToInt()
+     private val ink = context.getColor(R.color.ink)
+     private val pill = px(KeyboardMetrics.PILL)
+-    private val scope = DotScopeView(context)
++    private val speechPrefs = SpeechPreferences(context)
++    private val scope = HexScopeView(context, ink, DynamicKeyColors.resolveAccent(context).fill) { speechPrefs.hexDictationAnimation }
+     private val statusText = TextView(context)
+     private val check = ImageView(context)
+     private val spinner = ProgressBar(context, null, 0, android.R.style.Widget_Material_ProgressBar_Small)
+@@ -97,6 +99,7 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
+         val recording = phase == SpeechPhase.Opening || phase == SpeechPhase.Listening
+         scope.visibility = if (recording) VISIBLE else GONE
+         if (!recording) scope.clear()
++        scope.setPhase(if (recording) phase else SpeechPhase.Idle)
+         check.visibility = if (phase == SpeechPhase.Transcribing) GONE else VISIBLE
+         // The collapsed bar starts nothing by itself: idle, its key is the Hex key that starts a dictation.
+         check.setImageResource(if (collapsed && phase == SpeechPhase.Idle) R.drawable.hex_mark else R.drawable.ic_check)
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+index 878fd12bd..e2faeb38b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+@@ -224,6 +224,10 @@ internal class SpeechPreferences(private val context: Context) {
+     var reviewBeforeInsert: Boolean
+         get() = prefs.getBoolean("hexPlusReviewDictation", false)
+         set(value) { prefs.edit().putBoolean("hexPlusReviewDictation", value).apply() }
++    /** Hex+ › Hex dictation animation: pulsing hexagon emblem and honeycomb waveform while dictating (default on). */
++    var hexDictationAnimation: Boolean
++        get() = prefs.getBoolean("hexPlusHexDictationAnimation", true)
++        set(value) { prefs.edit().putBoolean("hexPlusHexDictationAnimation", value).apply() }
+     // Say "first, second" or "bullet" for a list (English and Spanish).
+     var formatLists: Boolean
+         get() = prefs.getBoolean("formatLists", true)
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index cce50e695..c6ced0be3 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -163,6 +163,8 @@
+     <string name="hexplus_paste_queue_clear" translatable="false">Clear paste queue</string>
+     <string name="hexplus_dictation_review" translatable="false">Review before inserting</string>
+     <string name="hexplus_dictation_review_detail" translatable="false">Show the completed transcript with Insert, Retry and Discard before inserting it</string>
++    <string name="hexplus_dictation_animation" translatable="false">Hex dictation animation</string>
++    <string name="hexplus_dictation_animation_detail" translatable="false">Show pulsing hexagon emblem and honeycomb waveform while dictating; stays static when animations are off</string>
+     <string name="hexplus_dictation_review_title" translatable="false">Review dictation</string>
+     <string name="hexplus_dictation_insert" translatable="false">Insert</string>
+     <string name="hexplus_dictation_retry" translatable="false">Retry</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationMotionTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationMotionTest.kt
+new file mode 100644
+index 000000000..bcc90784b
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationMotionTest.kt
+@@ -0,0 +1,102 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.speech.SpeechPhase
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import kotlin.math.hypot
++
++class HexDictationMotionTest {
++    @Test
++    fun shouldAnimateRespectsSystemAnimationsAndIdlePhase() {
++        assertFalse(HexDictationMotion.shouldAnimate(animationsEnabled = false, phase = SpeechPhase.Idle))
++        assertFalse(HexDictationMotion.shouldAnimate(animationsEnabled = false, phase = SpeechPhase.Opening))
++        assertFalse(HexDictationMotion.shouldAnimate(animationsEnabled = false, phase = SpeechPhase.Listening))
++        assertFalse(HexDictationMotion.shouldAnimate(animationsEnabled = false, phase = SpeechPhase.Transcribing))
++
++        assertFalse(HexDictationMotion.shouldAnimate(animationsEnabled = true, phase = SpeechPhase.Idle))
++        assertTrue(HexDictationMotion.shouldAnimate(animationsEnabled = true, phase = SpeechPhase.Opening))
++        assertTrue(HexDictationMotion.shouldAnimate(animationsEnabled = true, phase = SpeechPhase.Listening))
++        assertTrue(HexDictationMotion.shouldAnimate(animationsEnabled = true, phase = SpeechPhase.Transcribing))
++    }
++
++    @Test
++    fun disabledAnimationsProduceCompletelyStaticEmblemAndCells() {
++        val phases = listOf(SpeechPhase.Opening, SpeechPhase.Listening, SpeechPhase.Transcribing)
++        for (phase in phases) {
++            assertEquals(1f, HexDictationMotion.emblemScale(0.9f, 2.5f, phase, animated = false), 0.0001f)
++            assertEquals(0f, HexDictationMotion.emblemRotationDeg(2.5f, phase, animated = false), 0.0001f)
++            val centerAt0 = HexDictationMotion.cellActivity(2, 10, 0, 0f, 0f, phase, animated = false)
++            val centerAt5 = HexDictationMotion.cellActivity(2, 10, 0, 1f, 5f, phase, animated = false)
++            assertEquals(centerAt0, centerAt5, 0.0001f)
++            val outerAt0 = HexDictationMotion.cellActivity(2, 10, -1, 0f, 0f, phase, animated = false)
++            val outerAt5 = HexDictationMotion.cellActivity(2, 10, -1, 1f, 5f, phase, animated = false)
++            assertEquals(outerAt0, outerAt5, 0.0001f)
++            assertTrue(centerAt0 > outerAt0)
++        }
++    }
++
++    @Test
++    fun listeningEmblemAndHoneycombReactToMicAmplitude() {
++        val quietScale = HexDictationMotion.emblemScale(0f, 0f, SpeechPhase.Listening, animated = true)
++        val loudScale = HexDictationMotion.emblemScale(1f, 0f, SpeechPhase.Listening, animated = true)
++        assertTrue(loudScale > quietScale)
++
++        val quietCenter = HexDictationMotion.cellActivity(3, 12, 0, 0f, 0f, SpeechPhase.Listening, animated = true)
++        val loudCenter = HexDictationMotion.cellActivity(3, 12, 0, 0.9f, 0f, SpeechPhase.Listening, animated = true)
++        assertTrue(loudCenter > quietCenter)
++
++        val quietOuter = HexDictationMotion.cellActivity(3, 12, 1, 0f, 0f, SpeechPhase.Listening, animated = true)
++        val loudOuter = HexDictationMotion.cellActivity(3, 12, 1, 0.9f, 0f, SpeechPhase.Listening, animated = true)
++        assertEquals(0f, quietOuter, 0.0001f)
++        assertTrue(loudOuter > 0.5f)
++    }
++
++    @Test
++    fun transcribingProducesMovingShimmerAcrossColumns() {
++        val atT0 = (0 until 10).map { c ->
++            HexDictationMotion.cellActivity(c, 10, 0, 0f, 0f, SpeechPhase.Transcribing, animated = true)
++        }
++        val atT1 = (0 until 10).map { c ->
++            HexDictationMotion.cellActivity(c, 10, 0, 0f, 0.4f, SpeechPhase.Transcribing, animated = true)
++        }
++        assertTrue(atT0.max() > atT0.min())
++        assertTrue(atT0 != atT1)
++        assertTrue(HexDictationMotion.emblemRotationDeg(1f, SpeechPhase.Transcribing, animated = true) >
++            HexDictationMotion.emblemRotationDeg(1f, SpeechPhase.Listening, animated = true))
++    }
++
++    @Test
++    fun normalizeAndSmoothLevelStayBoundedWithFastAttack() {
++        assertEquals(0f, HexDictationMotion.normalizeLevel(-0.5f), 0.0001f)
++        assertEquals(0f, HexDictationMotion.normalizeLevel(0f), 0.0001f)
++        assertEquals(1f, HexDictationMotion.normalizeLevel(1f), 0.0001f)
++
++        val attackStep = HexDictationMotion.smoothLevel(0f, 1f, 0.05f)
++        val releaseStep = 1f - HexDictationMotion.smoothLevel(1f, 0f, 0.05f)
++        assertTrue(attackStep > releaseStep)
++        assertTrue(attackStep in 0f..1f)
++    }
++
++    @Test
++    fun hexVerticesProducePointyTopRegularHexagon() {
++        val verts = FloatArray(12)
++        HexDictationMotion.hexVertices(50f, 30f, 10f, 0f, verts)
++        // First vertex is top apex (50, 20) matching Hex's pointy-top brand mark.
++        assertEquals(50f, verts[0], 0.01f)
++        assertEquals(20f, verts[1], 0.01f)
++        // All 6 vertices sit at radius 10 from (50, 30).
++        for (i in 0 until 6) {
++            val dist = hypot(verts[i * 2] - 50f, verts[i * 2 + 1] - 30f)
++            assertEquals(10f, dist, 0.01f)
++        }
++    }
++
++    @Test
++    fun blendColorInterpolatesEndpointsAndMidpoint() {
++        assertEquals(0xFF000000.toInt(), HexDictationMotion.blendColor(0x000000, 0xFFFFFF, 0f))
++        assertEquals(0xFFFFFFFF.toInt(), HexDictationMotion.blendColor(0x000000, 0xFFFFFF, 1f))
++        assertEquals(0xFF808080.toInt(), HexDictationMotion.blendColor(0x000000, 0xFFFFFF, 0.5f))
++    }
++}
