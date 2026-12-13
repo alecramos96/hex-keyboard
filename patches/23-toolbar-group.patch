@@ -1,0 +1,304 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index 905ca3303..5b415a94d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -79,8 +79,17 @@ internal class KeyColorSet(
+     private companion object { fun opaque(rgb: Int) = rgb or 0xFF000000.toInt() }
+ }
+ 
++/** Hex+ › Accent colour triplet (fill, pressed, ink) for the visually separate Hex button in the strip. */
++internal data class AccentColors(val fill: Int, val pressed: Int, val ink: Int)
++
+ /** Hex+ › Material You dynamic palette built from Android's wallpaper-derived system tonal resources (API 31+). */
+ internal object DynamicKeyColors {
++    val fallbackAccent = AccentColors(
++        fill = 0xFF2563EB.toInt(),
++        pressed = 0xFF1D4ED8.toInt(),
++        ink = Color.WHITE,
++    )
++
+     fun isAvailable(sdkInt: Int = Build.VERSION.SDK_INT): Boolean = sdkInt >= Build.VERSION_CODES.S
+ 
+     fun resolve(context: Context): KeyColorSet? {
+@@ -89,6 +98,27 @@ internal object DynamicKeyColors {
+         return runCatching { palette(dark) { context.getColor(it) } }.getOrNull()
+     }
+ 
++    fun resolveAccent(context: Context): AccentColors {
++        if (!isAvailable()) return fallbackAccent
++        val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
++        return runCatching { accentPalette(dark) { context.getColor(it) } }.getOrElse { fallbackAccent }
++    }
++
++    @Suppress("InlinedApi")
++    fun accentPalette(dark: Boolean, color: (Int) -> Int): AccentColors = if (dark) {
++        AccentColors(
++            fill = color(android.R.color.system_accent1_200) or 0xFF000000.toInt(),
++            pressed = color(android.R.color.system_accent1_300) or 0xFF000000.toInt(),
++            ink = color(android.R.color.system_accent1_800) or 0xFF000000.toInt(),
++        )
++    } else {
++        AccentColors(
++            fill = color(android.R.color.system_accent1_600) or 0xFF000000.toInt(),
++            pressed = color(android.R.color.system_accent1_700) or 0xFF000000.toInt(),
++            ink = color(android.R.color.system_accent1_0) or 0xFF000000.toInt(),
++        )
++    }
++
+     /** Maps Android's system tonal palettes into neutral keyboard, tonal keys, secondary-container modifiers and
+      * primary action key for light and dark modes. */
+     @Suppress("InlinedApi")
+@@ -144,6 +174,9 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     val stripTonal = if (color == KeyColor.Dynamic) modifier else context.getColor(R.color.modifier)
+     val stripPressed = if (color == KeyColor.Dynamic) pressed else context.getColor(R.color.pressed)
+     val stripInk = if (color == KeyColor.Dynamic) ink else context.getColor(R.color.ink)
++    /** Hex+ › Accent colours for the visually separate Hex button in the strip. */
++    val hexAccent: AccentColors = set?.let { AccentColors(it.actionFill, it.actionPressedFill, it.actionInk) }
++        ?: DynamicKeyColors.resolveAccent(context)
+     val popup = set?.bubbleFill ?: context.getColor(R.color.sheet)
+     val popupRim = set?.functionHeldFill ?: context.getColor(R.color.modifier)
+     /** A held key's chosen option: Automatic inverts it; a theme puts it on its selection colour. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+index 87c8d0f25..8d88ffa50 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+@@ -36,3 +36,22 @@ internal object KeyboardTools {
+     fun showsAfterSentence(enabled: Boolean, before: String): Boolean =
+         enabled && before.isNotEmpty() && TypingWord.startsSentence(before)
+ }
++
++/** Hex+ › Floating toolbar metrics: 20 dp icons and 44 to 48 dp targets where space permits, shrinking
++ * gracefully only when a narrow strip has too many visible tools to fit at 44 dp. */
++internal object ToolbarMetrics {
++    const val ICON_DP = 20
++    const val TARGET_MIN_DP = 44
++    const val TARGET_MAX_DP = 48
++    const val TARGET_COMPACT_DP = 36
++    const val CONTAINER_PADDING_DP = 4
++    const val HEX_SEPARATION_DP = 4
++
++    /** Width per tool button in dp given the toolbar area's available width and visible tool count. */
++    fun buttonWidthDp(availableDp: Float, visibleTools: Int): Int {
++        if (visibleTools <= 0) return TARGET_MAX_DP
++        val usable = (availableDp - CONTAINER_PADDING_DP * 2).coerceAtLeast(0f)
++        val perTool = (usable / visibleTools).toInt()
++        return perTool.coerceIn(TARGET_COMPACT_DP, TARGET_MAX_DP)
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 6624629d2..592293007 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -7,6 +7,7 @@ import android.content.res.ColorStateList
+ import android.content.res.Configuration
+ import android.graphics.Rect
+ import android.graphics.drawable.GradientDrawable
++import android.graphics.drawable.InsetDrawable
+ import android.text.TextPaint
+ import android.text.TextUtils
+ import android.util.DisplayMetrics
+@@ -49,6 +50,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val key = color(R.color.key)
+     private val stripTonal = host.paints.stripTonal
+     private val stripPressed = host.paints.stripPressed
++    private val hexAccent = host.paints.hexAccent
+     private val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+     val stripHeight = px(if (landscape) KeyboardMetrics.STRIP_LANDSCAPE else KeyboardMetrics.STRIP)
+     private val centre = px(if (landscape) KeyboardMetrics.STRIP_CENTER_LANDSCAPE else KeyboardMetrics.STRIP_CENTER)
+@@ -76,8 +78,32 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val aiKey = toolButton(R.drawable.ic_ai, R.string.hexplus_ai) { host.openAi() }
+     private val menuKey = TextView(context)
+     // The tools in the hint's place while the strip has nothing else to show (Labs › Keyboard ›
+-    // Keyboard tools): emoji, paste, Hex's Keyboard settings and undo of the last autocorrection.
+-    private val toolsRow = LinearLayout(context)
++    // Keyboard tools): emoji, paste, Hex's Keyboard settings and undo of the last autocorrection,
++    // grouped in a rounded tonal container with 20 dp icons and 44 to 48 dp targets where space permits.
++    private val toolsGroup = LinearLayout(context)
++    private val toolsRow = object : FrameLayout(context) {
++        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
++            val available = MeasureSpec.getSize(widthMeasureSpec)
++            var visible = 0
++            for (i in 0 until toolsGroup.childCount) {
++                if (toolsGroup.getChildAt(i).visibility != GONE) visible++
++            }
++            if (visible > 0 && available > 0) {
++                val desiredPx = dp(ToolbarMetrics.buttonWidthDp(available / density, visible))
++                val maxFitPx = ((available - toolsGroup.paddingLeft - toolsGroup.paddingRight) / visible).coerceAtLeast(dp(32))
++                val targetPx = minOf(desiredPx, maxFitPx)
++                for (i in 0 until toolsGroup.childCount) {
++                    val child = toolsGroup.getChildAt(i)
++                    val lp = child.layoutParams
++                    if (lp != null && lp.width != targetPx) {
++                        lp.width = targetPx
++                        child.layoutParams = lp
++                    }
++                }
++            }
++            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
++        }
++    }
+     private val toolEmoji = toolButton(R.drawable.ic_emoji, R.string.keyboard_emoji) { host.openEmoji() }
+     private val toolPaste = toolButton(R.drawable.ic_paste, R.string.keyboard_tool_paste) { ime.pasteClipboard() }
+     private val toolClipboard = toolButton(R.drawable.ic_clipboard, R.string.keyboard_menu_clipboard) { host.openClipboard() }
+@@ -148,7 +174,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setOnClickListener { if (choosing) host.backInMenu() }
+         }
+         toolsKey.visibility = GONE
+-        idleRow.addView(toolsKey, LinearLayout.LayoutParams(dp(40), -1))
++        idleRow.addView(toolsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         idleRow.addView(statusText, LinearLayout.LayoutParams(0, -1, 1f))
+         noticeText.apply {
+             // Two lines when it must, shrinking from 14 dp down to 10 only as far as it must, as a dictation's note beside
+@@ -195,10 +221,19 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         inlineArea.addView(inlinePinned, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+         inlineArea.visibility = GONE
+         idleRow.addView(inlineArea, LinearLayout.LayoutParams(0, -1, 1f))
+-        toolsRow.gravity = Gravity.CENTER_VERTICAL
++        val groupInsetY = ((2 * centre - pill) / 2).coerceAtLeast(0)
++        toolsGroup.apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
++            background = InsetDrawable(shape(stripTonal, pill / 2f), 0, groupInsetY, 0, groupInsetY)
++        }
+         listOf(toolEmoji, toolPaste, toolClipboard, toolSettings, toolUndo).forEach {
+-            toolsRow.addView(it, LinearLayout.LayoutParams(dp(40), -1))
++            toolsGroup.addView(it, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MAX_DP), -1))
+         }
++        toolsRow.addView(toolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1, Gravity.START or Gravity.CENTER_VERTICAL).apply {
++            marginStart = dp(ToolbarMetrics.CONTAINER_PADDING_DP)
++        })
+         toolsRow.visibility = GONE
+         idleRow.addView(toolsRow, LinearLayout.LayoutParams(0, -1, 1f))
+         undoBox.apply {
+@@ -240,7 +275,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         copyRow.visibility = GONE
+         idleRow.addView(copyRow, LinearLayout.LayoutParams(0, -1, 1f))
+         aiKey.visibility = GONE
+-        idleRow.addView(aiKey, LinearLayout.LayoutParams(dp(38), -1))
++        idleRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         menuKey.apply {
+             useInter(HexWeights.FUNCTION); gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
+             setOnClickListener { host.flushRollover(); if (choosing) host.closeMenu() else host.openMenu() }
+@@ -272,11 +307,11 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             isFocusable = true
+             hexFace.isDuplicateParentStateEnabled = true
+             addView(hexFace, LayoutParams(pill, pill, Gravity.CENTER))
+-            mark.setImageResource(R.drawable.hex_mark); mark.imageTintList = ColorStateList.valueOf(ink)
+-            addView(mark, LayoutParams(px(KeyboardMetrics.MARK), px(KeyboardMetrics.MARK), Gravity.CENTER))
+-            check.setImageResource(R.drawable.ic_check); check.imageTintList = ColorStateList.valueOf(ink)
++            mark.setImageResource(R.drawable.hex_mark); mark.imageTintList = ColorStateList.valueOf(hexAccent.ink)
++            addView(mark, LayoutParams(dp(ToolbarMetrics.ICON_DP), dp(ToolbarMetrics.ICON_DP), Gravity.CENTER))
++            check.setImageResource(R.drawable.ic_check); check.imageTintList = ColorStateList.valueOf(hexAccent.ink)
+             addView(check, LayoutParams(dp(19), dp(19), Gravity.CENTER))
+-            spinner.indeterminateTintList = ColorStateList.valueOf(ink)
++            spinner.indeterminateTintList = ColorStateList.valueOf(hexAccent.ink)
+             spinner.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+             addView(spinner, LayoutParams(dp(18), dp(18), Gravity.CENTER))
+             setOnClickListener { ime.toggleSpeech() }
+@@ -298,7 +333,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         fun FrameLayout.LayoutParams.ends(hexEnd: Int, otherEnd: Int) = apply {
+             marginStart = if (left) hexEnd else otherEnd; marginEnd = if (left) otherEnd else hexEnd
+         }
+-        idleRow.layoutParams = (idleRow.layoutParams as LayoutParams).ends(side + hexWidth, side)
++        idleRow.layoutParams = (idleRow.layoutParams as LayoutParams).ends(side + hexWidth + dp(ToolbarMetrics.HEX_SEPARATION_DP), side)
+         well.layoutParams = (well.layoutParams as LayoutParams).ends(
+             side + hexWidth + cancelWidth - (cancelWidth - pill) / 2 + dp(6), side + px(KeyboardMetrics.GAP / 2))
+         cancelKey.layoutParams = (cancelKey.layoutParams as LayoutParams).apply { gravity = edge }.ends(side + hexWidth, 0)
+@@ -556,7 +591,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         well.visibility = if (idle) GONE else VISIBLE
+         cancelKey.visibility = if (idle) GONE else VISIBLE
+         mark.visibility = if (idle) VISIBLE else GONE
+-        hexFace.background = if (idle) pressable(android.graphics.Color.TRANSPARENT) else pressable(key)
++        hexFace.background = pressable(hexAccent.fill, hexAccent.pressed)
+         well.clipBounds = null
+         if (idle || !ValueAnimator.areAnimatorsEnabled()) return
+         cancelKey.alpha = 0f
+@@ -610,12 +645,12 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         }
+     }
+ 
+-    /** One of the strip's tools: its icon on the strip's line, with the cancel key's round press. */
++    /** One of the strip's tools: its 20 dp icon on the strip's line, with a round press highlight. */
+     private fun toolButton(res: Int, label: Int, action: () -> Unit) = FrameLayout(context).apply {
+         isFocusable = true; contentDescription = context.getString(label)
+         addView(View(context).apply { isDuplicateParentStateEnabled = true; background = pressable(android.graphics.Color.TRANSPARENT) },
+             LayoutParams(pill, pill, Gravity.CENTER))
+-        addView(icon(res), LayoutParams(dp(19), dp(19), Gravity.CENTER))
++        addView(icon(res), LayoutParams(dp(ToolbarMetrics.ICON_DP), dp(ToolbarMetrics.ICON_DP), Gravity.CENTER))
+         setOnClickListener { host.flushRollover(); action() }
+     }
+     private fun icon(res: Int) = ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(ink) }
+@@ -624,8 +659,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         addState(intArrayOf(android.R.attr.state_pressed), shape(stripPressed, radius))
+         addState(intArrayOf(), shape(fill, radius))
+     }
+-    private fun pressable(fill: Int) = android.graphics.drawable.StateListDrawable().apply {
+-        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(stripPressed) })
++    private fun pressable(fill: Int, pressedFill: Int = stripPressed) = android.graphics.drawable.StateListDrawable().apply {
++        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pressedFill) })
+         addState(intArrayOf(), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) })
+     }
+ }
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/ToolbarMetricsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/ToolbarMetricsTest.kt
+new file mode 100644
+index 000000000..250d22ff3
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/ToolbarMetricsTest.kt
+@@ -0,0 +1,56 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class ToolbarMetricsTest {
++    @Test
++    fun iconsAreTwentyDpAndWideStripsUseFullFortyEightDpTargets() {
++        assertEquals(20, ToolbarMetrics.ICON_DP)
++        assertEquals(48, ToolbarMetrics.buttonWidthDp(availableDp = 500f, visibleTools = 5))
++        assertEquals(48, ToolbarMetrics.buttonWidthDp(availableDp = 260f, visibleTools = 5))
++        assertEquals(48, ToolbarMetrics.buttonWidthDp(availableDp = 220f, visibleTools = 3))
++    }
++
++    @Test
++    fun mediumStripsScaleBetweenFortyFourAndFortyEightDp() {
++        val width = ToolbarMetrics.buttonWidthDp(availableDp = 232f, visibleTools = 5)
++        assertTrue("Expected 44..48 dp, got $width", width in 44..48)
++        val fourTools = ToolbarMetrics.buttonWidthDp(availableDp = 190f, visibleTools = 4)
++        assertTrue("Expected 44..48 dp, got $fourTools", fourTools in 44..48)
++    }
++
++    @Test
++    fun narrowStripsShrinkGracefullyWithoutCollapsing() {
++        val narrow = ToolbarMetrics.buttonWidthDp(availableDp = 188f, visibleTools = 5)
++        assertEquals(ToolbarMetrics.TARGET_COMPACT_DP, narrow)
++    }
++
++    @Test
++    fun accentPaletteMapsLightAndDarkSystemAccentSlots() {
++        val light = DynamicKeyColors.accentPalette(dark = false) { id ->
++            when (id) {
++                android.R.color.system_accent1_600 -> 0x1A73E8
++                android.R.color.system_accent1_700 -> 0x1557B0
++                android.R.color.system_accent1_0 -> 0xFFFFFF
++                else -> 0
++            }
++        }
++        assertEquals(0xFF1A73E8.toInt(), light.fill)
++        assertEquals(0xFF1557B0.toInt(), light.pressed)
++        assertEquals(0xFFFFFFFF.toInt(), light.ink)
++
++        val dark = DynamicKeyColors.accentPalette(dark = true) { id ->
++            when (id) {
++                android.R.color.system_accent1_200 -> 0x8AB4F8
++                android.R.color.system_accent1_300 -> 0x669DF6
++                android.R.color.system_accent1_800 -> 0x174EA6
++                else -> 0
++            }
++        }
++        assertEquals(0xFF8AB4F8.toInt(), dark.fill)
++        assertEquals(0xFF669DF6.toInt(), dark.pressed)
++        assertEquals(0xFF174EA6.toInt(), dark.ink)
++    }
++}
