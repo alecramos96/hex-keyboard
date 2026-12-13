@@ -1,0 +1,866 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt b/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt
+new file mode 100644
+index 000000000..1a4de186b
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt
+@@ -0,0 +1,99 @@
++package ly.anoma.hex
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.remember
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import ly.anoma.hex.keyboard.ActionRow
++import ly.anoma.hex.keyboard.ActionRowItem
++import ly.anoma.hex.typing.TypingPreferences
++
++/** Settings › Keyboard › Action row: choose and reorder shortcuts shown above the keys. */
++@Composable
++internal fun ActionRowPage(typing: TypingPreferences, revision: Int) {
++    val active = remember(revision) { typing.actionRowItems }
++    val inactive = remember(active) { ActionRowItem.entries.filter { it !in active } }
++
++    Label(stringResource(R.string.hexplus_action_row_customize_intro), muted = true, size = 14, lines = Int.MAX_VALUE)
++
++    if (active.isNotEmpty()) {
++        Label(stringResource(R.string.hexplus_action_row_active_section), muted = true, size = 14,
++            mod = Modifier.padding(start = 16.dp))
++        Card {
++            active.forEachIndexed { index, item ->
++                if (index != 0) Rule()
++                Row(
++                    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 4.dp),
++                    verticalAlignment = Alignment.CenterVertically,
++                    horizontalArrangement = Arrangement.spacedBy(2.dp),
++                ) {
++                    Label(stringResource(item.label), lines = 2, mod = Modifier.weight(1f))
++                    if (index > 0) {
++                        Action("↑") { typing.actionRowItems = ActionRow.moveUp(active, item) }
++                    }
++                    if (index < active.lastIndex) {
++                        Action("↓") { typing.actionRowItems = ActionRow.moveDown(active, item) }
++                    }
++                    Action(stringResource(R.string.words_remove)) {
++                        typing.actionRowItems = ActionRow.toggle(active, item)
++                    }
++                }
++            }
++        }
++    }
++
++    if (inactive.isNotEmpty()) {
++        Label(stringResource(R.string.hexplus_action_row_available_section), muted = true, size = 14,
++            mod = Modifier.padding(start = 16.dp))
++        Card {
++            inactive.forEachIndexed { index, item ->
++                if (index != 0) Rule()
++                Entry(
++                    title = stringResource(item.label),
++                    note = stringResource(item.detail),
++                    value = stringResource(R.string.words_add),
++                    action = { typing.actionRowItems = ActionRow.toggle(active, item) },
++                )
++            }
++        }
++    }
++
++    Card {
++        Entry(
++            title = stringResource(R.string.hexplus_action_row_reset),
++            value = "",
++            action = { typing.actionRowItems = ActionRow.DEFAULT_ITEMS },
++        )
++    }
++}
++
++internal val ActionRowItem.label: Int get() = when (this) {
++    ActionRowItem.AiQuickFix -> R.string.hexplus_action_ai_quick_fix
++    ActionRowItem.Clipboard -> R.string.hexplus_action_clipboard
++    ActionRowItem.Layout -> R.string.hexplus_action_layout
++    ActionRowItem.Paste -> R.string.hexplus_action_paste
++    ActionRowItem.Literal -> R.string.hexplus_action_literal
++    ActionRowItem.Emoji -> R.string.hexplus_action_emoji
++    ActionRowItem.Undo -> R.string.hexplus_action_undo
++    ActionRowItem.Private -> R.string.hexplus_action_private
++    ActionRowItem.Settings -> R.string.hexplus_action_settings
++}
++
++private val ActionRowItem.detail: Int get() = when (this) {
++    ActionRowItem.AiQuickFix -> R.string.hexplus_action_ai_quick_fix_detail
++    ActionRowItem.Clipboard -> R.string.hexplus_action_clipboard_detail
++    ActionRowItem.Layout -> R.string.hexplus_action_layout_detail
++    ActionRowItem.Paste -> R.string.hexplus_action_paste_detail
++    ActionRowItem.Literal -> R.string.hexplus_action_literal_detail
++    ActionRowItem.Emoji -> R.string.hexplus_action_emoji_detail
++    ActionRowItem.Undo -> R.string.hexplus_action_undo_detail
++    ActionRowItem.Private -> R.string.hexplus_action_private_detail
++    ActionRowItem.Settings -> R.string.hexplus_action_settings_detail
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 2c79a3f0a..177c311b4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -70,6 +70,7 @@ private enum class Page(val title: Int) {
+     Labs(R.string.settings_labs),
+     Language(R.string.settings_dictation_language), Layout(R.string.settings_keyboard_layout), Height(R.string.settings_keyboard_height),
+     UnfoldedHeight(R.string.hexplus_unfolded_height), SplitWidth(R.string.hexplus_split_width),
++    ActionRow(R.string.hexplus_action_row),
+     Styles(R.string.settings_style),
+     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
+     Feedback(R.string.feedback_send_feedback), Diagnostics(R.string.diagnostics),
+@@ -78,7 +79,7 @@ private enum class Page(val title: Int) {
+     val parent get() = when (this) {
+         Diagnostics, KeyColors, HoldDelays, Holds, Sounds -> Labs
+         Language, Styles, Replacements, WordsFile -> Dictation
+-        Layout, Height, UnfoldedHeight, SplitWidth -> Keyboard
++        Layout, Height, UnfoldedHeight, SplitWidth, ActionRow -> Keyboard
+         Policy, Licences -> Privacy
+         Licence -> Licences
+         else -> Home
+@@ -289,6 +290,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val splitHalfDp = remember(revision) { typing.splitHalfDp }
+     val expressiveShapes = remember(revision) { typing.expressiveShapes }
+     val refinedSpacing = remember(revision) { typing.refinedSpacing }
++    val actionRow = remember(revision) { typing.actionRow }
++    val actionRowItems = remember(revision) { typing.actionRowItems }
+     val aiQuickFix = remember(revision) { typing.aiQuickFix }
+     val aiGeminiFallback = remember(revision) { typing.aiGeminiFallback }
+     var geminiKeyDraft by remember { mutableStateOf(typing.aiGeminiApiKey) }
+@@ -498,6 +501,17 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             // Hex+ › Refined key spacing: 4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal portrait keys.
+                             Rule(); Toggle(stringResource(R.string.hexplus_refined_spacing), stringResource(R.string.hexplus_refined_spacing_detail),
+                                 refinedSpacing) { typing.refinedSpacing = it }
++                            // Hex+ › Action row: opt-in customizable row of shortcuts above the keys.
++                            Rule(); Toggle(stringResource(R.string.hexplus_action_row), stringResource(R.string.hexplus_action_row_detail),
++                                actionRow) { typing.actionRow = it }
++                            if (actionRow) {
++                                Rule(); Entry(
++                                    stringResource(R.string.hexplus_action_row_customize),
++                                    if (actionRowItems.isEmpty()) stringResource(R.string.hexplus_action_row_none)
++                                    else actionRowItems.joinToString(", ") { context.getString(it.label) },
++                                    action = { open(Page.ActionRow) },
++                                )
++                            }
+                             // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano button in the strip.
+                             Rule(); Toggle(stringResource(R.string.hexplus_ai_button), stringResource(R.string.hexplus_ai_button_detail),
+                                 aiQuickFix) { typing.aiQuickFix = it }
+@@ -959,6 +973,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 action = { typing.splitHalfDp = dp; open(Page.Keyboard) })
+                         }
+                     }
++                    Page.ActionRow -> ActionRowPage(typing, revision)
+                     Page.KeyColors -> Card {
+                         KeyColor.entries.forEachIndexed { i, it ->
+                             if (i != 0) Rule()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
+new file mode 100644
+index 000000000..207345fe0
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
+@@ -0,0 +1,107 @@
++package ly.anoma.hex.keyboard
++
++/** Hex+ › Action row: customizable shortcut items shown in a tonal row above the keys. */
++internal enum class ActionRowItem(val key: String) {
++    AiQuickFix("ai_quick_fix"),
++    Clipboard("clipboard"),
++    Layout("layout"),
++    Paste("paste"),
++    Literal("literal"),
++    Emoji("emoji"),
++    Undo("undo"),
++    Private("private"),
++    Settings("settings");
++
++    companion object {
++        fun of(key: String): ActionRowItem? = entries.firstOrNull { it.key == key }
++    }
++}
++
++/** Pure logic for Action row encoding, reordering, visibility filtering and strip de-duplication. */
++internal object ActionRow {
++    const val HEIGHT_DP = 38
++    const val HEIGHT_LANDSCAPE_DP = 32
++    const val ICON_DP = 18
++    const val BUTTON_MIN_DP = 44
++    const val BUTTON_MAX_DP = 52
++    const val PILL_DP = 30
++
++    /** Default enabled actions when the user turns Action row on. */
++    val DEFAULT_ITEMS: List<ActionRowItem> = listOf(
++        ActionRowItem.AiQuickFix,
++        ActionRowItem.Clipboard,
++        ActionRowItem.Layout,
++        ActionRowItem.Literal,
++        ActionRowItem.Emoji,
++        ActionRowItem.Undo,
++    )
++
++    fun encode(items: List<ActionRowItem>): String =
++        items.distinct().joinToString(",") { it.key }
++
++    fun decode(raw: String?): List<ActionRowItem> {
++        if (raw == null) return DEFAULT_ITEMS
++        if (raw.isBlank()) return emptyList()
++        return raw.split(",").mapNotNull { ActionRowItem.of(it.trim()) }.distinct()
++    }
++
++    fun toggle(items: List<ActionRowItem>, item: ActionRowItem): List<ActionRowItem> =
++        if (item in items) items.filter { it != item } else items + item
++
++    fun moveUp(items: List<ActionRowItem>, item: ActionRowItem): List<ActionRowItem> {
++        val index = items.indexOf(item)
++        if (index <= 0) return items
++        val copy = items.toMutableList()
++        copy[index] = copy[index - 1]
++        copy[index - 1] = item
++        return copy
++    }
++
++    fun moveDown(items: List<ActionRowItem>, item: ActionRowItem): List<ActionRowItem> {
++        val index = items.indexOf(item)
++        if (index < 0 || index >= items.lastIndex) return items
++        val copy = items.toMutableList()
++        copy[index] = copy[index + 1]
++        copy[index + 1] = item
++        return copy
++    }
++
++    /** Returns the subset of [items] eligible for the current field, screen and keyboard state. */
++    fun visibleItems(
++        enabled: Boolean,
++        compact: Boolean,
++        items: List<ActionRowItem>,
++        secure: Boolean,
++        wideScreen: Boolean,
++        aiEligible: Boolean,
++        clipboardHistory: Boolean,
++        clipboardPreviewAllowed: Boolean,
++        hasClipboardOrQueue: Boolean,
++        emojiAvailable: Boolean,
++        literalEligible: Boolean,
++        canUndo: Boolean,
++    ): List<ActionRowItem> {
++        if (!enabled || compact || items.isEmpty()) return emptyList()
++        return items.filter { item ->
++            when (item) {
++                ActionRowItem.AiQuickFix -> !secure && aiEligible
++                ActionRowItem.Clipboard -> !secure && clipboardPreviewAllowed && (clipboardHistory || hasClipboardOrQueue)
++                ActionRowItem.Layout -> wideScreen
++                ActionRowItem.Paste -> !secure && hasClipboardOrQueue
++                ActionRowItem.Literal -> !secure && literalEligible
++                ActionRowItem.Emoji -> !secure && emojiAvailable
++                ActionRowItem.Undo -> !secure && canUndo
++                ActionRowItem.Private -> true
++                ActionRowItem.Settings -> true
++            }
++        }
++    }
++
++    /** Avoids duplicating standalone strip buttons (AI, Literal) when the Action row already provides them. */
++    fun suppressesStripButton(
++        enabled: Boolean,
++        compact: Boolean,
++        items: List<ActionRowItem>,
++        item: ActionRowItem,
++    ): Boolean = enabled && !compact && item in items
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
+new file mode 100644
+index 000000000..b7f6da8aa
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
+@@ -0,0 +1,222 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import android.content.res.ColorStateList
++import android.content.res.Configuration
++import android.graphics.Color
++import android.graphics.drawable.GradientDrawable
++import android.graphics.drawable.InsetDrawable
++import android.graphics.drawable.StateListDrawable
++import android.view.Gravity
++import android.view.View
++import android.widget.FrameLayout
++import android.widget.HorizontalScrollView
++import android.widget.ImageView
++import android.widget.LinearLayout
++import kotlin.math.roundToInt
++import ly.anoma.hex.R
++
++/** Hex+ › Action row: customizable tonal row of shortcut buttons placed above the keys. */
++internal class ActionRowView(
++    context: Context,
++    private val ime: HexKeyboard,
++    private val host: KeyboardView,
++) : FrameLayout(context) {
++    private val density = resources.displayMetrics.density
++    private fun dp(value: Int) = (value * density).roundToInt()
++    private val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
++    val rowHeight = dp(if (landscape) ActionRow.HEIGHT_LANDSCAPE_DP else ActionRow.HEIGHT_DP)
++    private val pillPx = dp(ActionRow.PILL_DP)
++    private val ink = host.paints.stripInk
++    private val tonal = host.paints.stripTonal
++    private val pressed = host.paints.stripPressed
++    private val accent = host.paints.hexAccent
++
++    private val scroller = HorizontalScrollView(context).apply {
++        isHorizontalScrollBarEnabled = false
++        isFillViewport = true
++        overScrollMode = OVER_SCROLL_NEVER
++    }
++    private val centerBox = FrameLayout(context)
++    private val group = LinearLayout(context).apply {
++        orientation = LinearLayout.HORIZONTAL
++        gravity = Gravity.CENTER_VERTICAL
++    }
++    private var renderedOrder: List<ActionRowItem> = emptyList()
++    private val buttons = HashMap<ActionRowItem, ButtonSlot>()
++    private var suppressed = false
++    private var recording = false
++
++    val currentHeight: Int get() = if (visibility == VISIBLE) rowHeight else 0
++
++    private class ButtonSlot(val root: FrameLayout, val face: View, val icon: ImageView)
++
++    init {
++        val insetY = ((rowHeight - pillPx) / 2).coerceAtLeast(0)
++        group.setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
++        group.background = InsetDrawable(rounded(tonal, pillPx / 2f), 0, insetY, 0, insetY)
++        centerBox.addView(group, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT, Gravity.CENTER))
++        scroller.addView(centerBox, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
++        addView(scroller, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
++            marginStart = dp(6)
++            marginEnd = dp(6)
++        })
++        visibility = GONE
++    }
++
++    fun setSuppressed(hidden: Boolean) {
++        if (suppressed == hidden) return
++        suppressed = hidden
++        update()
++    }
++
++    fun setRecording(active: Boolean) {
++        if (recording == active) return
++        recording = active
++        alpha = if (active) 0.4f else 1f
++        isEnabled = !active
++    }
++
++    fun update() {
++        if (suppressed) {
++            visibility = GONE
++            return
++        }
++        val allowClipPreview = PrivateSession.allowsClipboardPreview(ime.privateSession)
++        val items = ActionRow.visibleItems(
++            enabled = ime.activeActionRow,
++            compact = host.compact,
++            items = ime.feedback.actionRowItems,
++            secure = ime.engine.secure,
++            wideScreen = ime.wideScreen,
++            aiEligible = ime.aiEligible() && !ime.aiBusy,
++            clipboardHistory = ime.feedback.clipboardHistory,
++            clipboardPreviewAllowed = allowClipPreview,
++            hasClipboardOrQueue = ime.hasClipboard() || (allowClipPreview && ime.hasPasteQueue()),
++            emojiAvailable = ime.engine.emojiAvailable,
++            literalEligible = ime.engine.literalEligible,
++            canUndo = ime.engine.canUndoAutocorrection,
++        )
++        if (items.isEmpty()) {
++            visibility = GONE
++            return
++        }
++        if (items != renderedOrder) {
++            renderedOrder = items
++            group.removeAllViews()
++            val widthPx = dp(ActionRow.BUTTON_MIN_DP)
++            for (item in items) {
++                val slot = buttons.getOrPut(item) { createButton(item) }
++                group.addView(slot.root, LinearLayout.LayoutParams(widthPx, LayoutParams.MATCH_PARENT))
++            }
++        }
++        for (item in items) {
++            val slot = buttons[item] ?: continue
++            val active = when (item) {
++                ActionRowItem.Literal -> ime.engine.literalNextWord
++                ActionRowItem.Private -> ime.privateSession
++                else -> false
++            }
++            applySlotStyle(slot, active)
++        }
++        visibility = VISIBLE
++    }
++
++    private fun createButton(item: ActionRowItem): ButtonSlot {
++        val face = View(context).apply {
++            isDuplicateParentStateEnabled = true
++            background = ovalPressable(Color.TRANSPARENT, pressed)
++        }
++        val icon = ImageView(context).apply {
++            setImageResource(iconFor(item))
++            imageTintList = ColorStateList.valueOf(ink)
++        }
++        val root = FrameLayout(context).apply {
++            isFocusable = true
++            contentDescription = context.getString(labelFor(item))
++            addView(face, LayoutParams(pillPx, pillPx, Gravity.CENTER))
++            addView(icon, LayoutParams(dp(ActionRow.ICON_DP), dp(ActionRow.ICON_DP), Gravity.CENTER))
++            setOnClickListener {
++                if (recording) return@setOnClickListener
++                host.flushRollover()
++                performAction(item)
++            }
++            if (item == ActionRowItem.AiQuickFix) {
++                setOnLongClickListener {
++                    if (recording) return@setOnLongClickListener true
++                    host.flushRollover()
++                    host.openAi()
++                    true
++                }
++            }
++        }
++        return ButtonSlot(root, face, icon)
++    }
++
++    private fun applySlotStyle(slot: ButtonSlot, active: Boolean) {
++        if (slot.root.isActivated == active) return
++        slot.root.isActivated = active
++        slot.face.background = if (active) {
++            ovalPressable(accent.fill, accent.pressed)
++        } else {
++            ovalPressable(Color.TRANSPARENT, pressed)
++        }
++        slot.icon.imageTintList = ColorStateList.valueOf(if (active) accent.ink else ink)
++    }
++
++    private fun performAction(item: ActionRowItem) {
++        when (item) {
++            ActionRowItem.AiQuickFix -> ime.runAi(AiAction.QuickFix)
++            ActionRowItem.Clipboard -> {
++                if (ime.feedback.clipboardHistory) host.openClipboard() else ime.pasteClipboard()
++            }
++            ActionRowItem.Layout -> host.openLayoutMenu()
++            ActionRowItem.Paste -> ime.pasteClipboard()
++            ActionRowItem.Literal -> ime.engine.toggleLiteralNextWord()
++            ActionRowItem.Emoji -> host.openEmoji()
++            ActionRowItem.Undo -> ime.engine.undoAutocorrection()
++            ActionRowItem.Private -> ime.setPrivateSession(!ime.privateSession)
++            ActionRowItem.Settings -> ime.openKeyboardSettings()
++        }
++    }
++
++    private fun iconFor(item: ActionRowItem): Int = when (item) {
++        ActionRowItem.AiQuickFix -> R.drawable.ic_ai
++        ActionRowItem.Clipboard -> R.drawable.ic_clipboard
++        ActionRowItem.Layout -> R.drawable.ic_layout
++        ActionRowItem.Paste -> R.drawable.ic_paste
++        ActionRowItem.Literal -> R.drawable.ic_literal
++        ActionRowItem.Emoji -> R.drawable.ic_emoji
++        ActionRowItem.Undo -> R.drawable.ic_undo
++        ActionRowItem.Private -> R.drawable.ic_lock
++        ActionRowItem.Settings -> R.drawable.ic_settings
++    }
++
++    private fun labelFor(item: ActionRowItem): Int = when (item) {
++        ActionRowItem.AiQuickFix -> R.string.hexplus_action_ai_quick_fix
++        ActionRowItem.Clipboard -> R.string.hexplus_action_clipboard
++        ActionRowItem.Layout -> R.string.hexplus_action_layout
++        ActionRowItem.Paste -> R.string.hexplus_action_paste
++        ActionRowItem.Literal -> R.string.hexplus_action_literal
++        ActionRowItem.Emoji -> R.string.hexplus_action_emoji
++        ActionRowItem.Undo -> R.string.hexplus_action_undo
++        ActionRowItem.Private -> R.string.hexplus_action_private
++        ActionRowItem.Settings -> R.string.hexplus_action_settings
++    }
++
++    private fun rounded(fill: Int, radius: Float) = GradientDrawable().apply {
++        setColor(fill)
++        cornerRadius = radius
++    }
++
++    private fun ovalPressable(fill: Int, pressedFill: Int) = StateListDrawable().apply {
++        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply {
++            shape = GradientDrawable.OVAL
++            setColor(pressedFill)
++        })
++        addState(intArrayOf(), GradientDrawable().apply {
++            shape = GradientDrawable.OVAL
++            setColor(fill)
++        })
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 229b19662..5bb50b7ff 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -159,6 +159,8 @@ class HexKeyboard : InputMethodService() {
+     internal val wideScreen: Boolean get() = KeySize.isWide(resources.configuration.smallestScreenWidthDp)
+     /** Hex+ › Per-screen keyboard height for the active display. */
+     internal val activeHeight: KeyboardHeight get() = feedback.heightFor(wideScreen)
++    /** Hex+ › Action row enabled state for the active field. */
++    internal val activeActionRow: Boolean get() = feedback.actionRow
+     internal val engine by lazy {
+         KeyboardEngine(InputConnectionTarget(this), feedback, { layoutLanguage }, { typingLanguage },
+             { SpatialDecoder(TypingModel.sharedAsset(assets, it)) },
+@@ -207,6 +209,10 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.CLIPBOARD_HISTORY) clipKeeper.sync()
+         if (key == TypingPreferences.OFFER_COPIED || key == TypingPreferences.CLIPBOARD_HISTORY ||
+             key == TypingPreferences.AI_QUICK_FIX) view?.toolsChanged()
++        if (key == TypingPreferences.ACTION_ROW || key == TypingPreferences.ACTION_ROW_ITEMS) {
++            watchClipboard()
++            view?.toolsChanged()
++        }
+     }
+     // The strip's Paste tool comes and goes with the clipboard (Labs › Keyboard › Keyboard tools): the
+     // listener exists only while the lab is on and the input view is shown.
+@@ -223,7 +229,10 @@ class HexKeyboard : InputMethodService() {
+     /** The keys Hex took in [onKeyDown], so their lift goes with them. */
+     private val taken = HashSet<Int>()
+     private fun watchClipboard() {
+-        val watch = viewing && feedback.keyboardTools && bar == null
++        val actionNeedsClip = activeActionRow && feedback.actionRowItems.any {
++            it == ActionRowItem.Paste || it == ActionRowItem.Clipboard
++        }
++        val watch = viewing && (feedback.keyboardTools || actionNeedsClip) && bar == null
+         if (watch == watchingClipboard) return
+         watchingClipboard = watch
+         if (watch) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index f8642d05f..34011b54f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -43,6 +43,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** The rows' height these keys were built at (Settings › Keyboard › Height for this display). */
+     private val size = KeySize.of(resources, ime.activeHeight)
+     private val strip = StripView(context, ime, this, compact)
++    private val actionRow = ActionRowView(context, ime, this)
+     private val keys = KeyPlaneView(context, ime, this, feedback, size)
+     private val menu: SpeechMenu
+     // Hex+ › Review before inserting dictation: full scrollable transcript with Insert, Retry and Discard.
+@@ -73,6 +74,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         }
+         setBackgroundColor(paints.background)
+         addView(strip, LayoutParams(LayoutParams.MATCH_PARENT, strip.stripHeight))
++        addView(actionRow, LayoutParams(LayoutParams.MATCH_PARENT, actionRow.rowHeight))
+         addView(keys, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+         if (compact) keys.visibility = GONE
+         menu = SpeechMenu(context, ime, strip::title, ::closeMenu, paints.stripInk, paints.stripQuiet).apply { visibility = GONE }
+@@ -158,13 +160,17 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     override fun showPage(page: KeyboardPage) {
+         keys.showPage(page)
+         resizeMenu()
++        actionRow.update()
+         // What TalkBack names the keyboard as it appears, as Gboard's "English (US) (QWERTY)".
+         val title = context.getString(R.string.keyboard_pane, page.language.label)
+         if (accessibilityPaneTitle != title) accessibilityPaneTitle = title
+     }
+     override fun shown(slots: List<Suggestion?>) = strip.suggestions(slots)
+     override fun undoDictation(shown: Boolean) = strip.undo(shown)
+-    override fun toolsChanged() = strip.update()
++    override fun toolsChanged() {
++        strip.update()
++        actionRow.update()
++    }
+     fun notice(notice: StripNotice?) = strip.notice(notice)
+     /** The strip's notice showing now, if any. */
+     val shownNotice get() = strip.shownNotice
+@@ -177,13 +183,14 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun openEmoji() {
+         if (compact || strip.recording) return
+         closeMenu(); ime.engine.clearForDictation()
+-        strip.visibility = GONE; keys.openEmoji(strip.stripHeight)
++        val extra = strip.stripHeight + actionRow.currentHeight
++        strip.visibility = GONE; actionRow.setSuppressed(true); keys.openEmoji(extra)
+     }
+     /** Labs › Keyboard › Emoji search is open: Back leaves it. */
+     val searchingEmoji get() = keys.emojiOpen && keys.searching
+     fun closeEmoji() {
+         if (!keys.emojiOpen) return
+-        keys.closeEmoji(); strip.visibility = VISIBLE; strip.update()
++        keys.closeEmoji(); strip.visibility = VISIBLE; actionRow.setSuppressed(false); strip.update()
+     }
+     /** The menu takes the keys' height for the page, the number row included: opening it never resizes. */
+     private fun resizeMenu() {
+@@ -238,6 +245,11 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         if (!PrivateSession.allowsAi(ime.privateSession) || !ime.aiEligible()) return
+         openMenu(); if (menu.visibility == VISIBLE) menu.aiPage(direct = true)
+     }
++    /** Hex+ › Instant layout switcher: the menu's Layout page, which going back closes. */
++    fun openLayoutMenu() {
++        if (!UnfoldedWidth.applies(resources.configuration.smallestScreenWidthDp)) return
++        openMenu(); if (menu.visibility == VISIBLE) menu.layoutPage(direct = true)
++    }
+     fun openAccents(accents: List<String>, from: View) {
+         openMenu(); if (menu.visibility != VISIBLE) return
+         heldAt = IntArray(2).also(from::getLocationInWindow).let { intArrayOf(it[0] + from.width / 2, it[1] + from.height / 2) }
+@@ -270,7 +282,9 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         strip.status(phase, hint, menu.visibility == VISIBLE, note)
+         // Keep the snapshotted paste language visible until this dictation has finished.
+         if (idle) keys.refreshSpace()
++        actionRow.setRecording(!idle)
+         strip.update()
++        actionRow.update()
+     }
+     /** iPhone Hex's light tap as dictation starts; as the microphone closes (done, cancelled or failed), a
+      * lighter tick that iPhone Hex doesn't have, so someone using TalkBack, which is quiet while Hex records,
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index dca467dfa..5d14d2fac 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -63,7 +63,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+     fun back() {
+         when {
+             page == Page.CropScreenshot -> { croppingShot = null; show(Page.Clipboard) }
+-            page == Page.Home || page == Page.Accents || (page == Page.Clipboard || page == Page.Ai) && direct -> close()
++            page == Page.Home || page == Page.Accents || (page == Page.Clipboard || page == Page.Ai || page == Page.Layout) && direct -> close()
+             else -> home()
+         }
+     }
+@@ -74,6 +74,10 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+     fun aiPage(direct: Boolean) {
+         this.direct = direct; show(Page.Ai)
+     }
++    /** Hex+ › Instant layout switcher opened directly from the action row. */
++    fun layoutPage(direct: Boolean) {
++        this.direct = direct; show(Page.Layout)
++    }
+ 
+     private fun show(next: Page) {
+         // The Clipboard page redraws in place after a hold, Pin or Clear: it keeps its scroll.
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 12b943f2a..22ceca689 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -755,8 +755,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         }
+         val hideStatusForTools = !splitStrip && tools.isNotEmpty()
+         statusText.visibility = if (idle && !compactReview && !literalActive && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null && queueNext == null) VISIBLE else GONE
+-        literalKey.visibility = if (idle && !choosing && !reviewActive && !literalActive && !show && !chips && !undo && !noted && !compact && ime.engine.literalEligible && StripTool.Literal !in tools) VISIBLE else GONE
+-        aiKey.visibility = if (idle && !choosing && !reviewActive && !chips && !compact && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
++        val hideLiteralForActionRow = ActionRow.suppressesStripButton(ime.activeActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.Literal)
++        val hideAiForActionRow = ActionRow.suppressesStripButton(ime.activeActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.AiQuickFix)
++        literalKey.visibility = if (idle && !choosing && !reviewActive && !literalActive && !show && !chips && !undo && !noted && !compact && !hideLiteralForActionRow && ime.engine.literalEligible && StripTool.Literal !in tools) VISIBLE else GONE
++        aiKey.visibility = if (idle && !choosing && !reviewActive && !chips && !compact && !hideAiForActionRow && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
+         menuKey.visibility = if (compact || reviewActive) GONE else VISIBLE
+         menuKey.text = context.getString(when {
+             choosing -> R.string.keyboard_menu_done
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index e0c1b5495..808f35059 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -5,6 +5,8 @@ import android.content.SharedPreferences
+ import java.security.MessageDigest
+ import java.util.Base64
+ import java.util.Locale
++import ly.anoma.hex.keyboard.ActionRow
++import ly.anoma.hex.keyboard.ActionRowItem
+ import ly.anoma.hex.keyboard.HeldDeleteWords
+ import ly.anoma.hex.keyboard.HoldDelay
+ import ly.anoma.hex.keyboard.KeyClick
+@@ -307,6 +309,14 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var screenshotsInClipboard: Boolean
+         get() = prefs.getBoolean(SCREENSHOTS_IN_CLIPBOARD, false)
+         set(value) { prefs.edit().putBoolean(SCREENSHOTS_IN_CLIPBOARD, value).apply() }
++    /** Hex+ › Action row: customizable tonal row of shortcuts above the keys. Off by default. */
++    var actionRow: Boolean
++        get() = prefs.getBoolean(ACTION_ROW, false)
++        set(value) { prefs.edit().putBoolean(ACTION_ROW, value).apply() }
++    /** Hex+ › Action row shortcuts, in user-chosen order. */
++    var actionRowItems: List<ActionRowItem>
++        get() = ActionRow.decode(prefs.getString(ACTION_ROW_ITEMS, null))
++        set(value) { prefs.edit().putString(ACTION_ROW_ITEMS, ActionRow.encode(value)).apply() }
+     /** Hex+ › AI Quick Fix & Rewrite: shows the AI button in the strip on eligible fields. On by default. */
+     var aiQuickFix: Boolean
+         get() = prefs.getBoolean(AI_QUICK_FIX, true)
+@@ -383,6 +393,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val FLICK_DOWN_SYMBOLS = "hexPlusFlickDownSymbols"
+         const val SUBTLE_HAPTICS = "hexPlusSubtleHaptics"
+         const val SCREENSHOTS_IN_CLIPBOARD = "hexPlusScreenshots"
++        const val ACTION_ROW = "hexPlusActionRow"
++        const val ACTION_ROW_ITEMS = "hexPlusActionRowItems"
+         const val AI_QUICK_FIX = "hexPlusAiQuickFix"
+         const val AI_GEMINI_FALLBACK = "hexPlusAiGeminiFallback"
+         const val AI_GEMINI_API_KEY = "hexPlusAiGeminiApiKey"
+diff --git a/android/app/src/main/res/drawable/ic_layout.xml b/android/app/src/main/res/drawable/ic_layout.xml
+new file mode 100644
+index 000000000..af6c94a66
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_layout.xml
+@@ -0,0 +1,25 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:pathData="M4.5,6L19.5,6A1.5,1.5 0,0 1,21 7.5L21,16.5A1.5,1.5 0,0 1,19.5 18L4.5,18A1.5,1.5 0,0 1,3 16.5L3,7.5A1.5,1.5 0,0 1,4.5 6Z"
++        android:strokeColor="#FF000000"
++        android:strokeWidth="2"
++        android:strokeLineCap="round"
++        android:strokeLineJoin="round"
++        android:fillColor="@android:color/transparent" />
++    <path
++        android:pathData="M12,6L12,18"
++        android:strokeColor="#FF000000"
++        android:strokeWidth="2"
++        android:strokeLineCap="round"
++        android:fillColor="@android:color/transparent" />
++    <path
++        android:pathData="M6.5,10L8.5,10M6.5,14L8.5,14M15.5,10L17.5,10M15.5,14L17.5,14"
++        android:strokeColor="#FF000000"
++        android:strokeWidth="1.8"
++        android:strokeLineCap="round"
++        android:fillColor="@android:color/transparent" />
++</vector>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index f1348f1b2..0792dcb88 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -174,6 +174,32 @@
+     <string name="hexplus_private_badge" translatable="false">Private</string>
+     <string name="hexplus_private_session_hint" translatable="false">Learning, clipboard &amp; AI paused</string>
+     <string name="hexplus_private_session_indicator" translatable="false">Private typing session active. Tap to open menu</string>
++    <string name="hexplus_action_row" translatable="false">Action row</string>
++    <string name="hexplus_action_row_detail" translatable="false">Show a customizable row of shortcuts above the keys</string>
++    <string name="hexplus_action_row_customize" translatable="false">Customize shortcuts</string>
++    <string name="hexplus_action_row_customize_intro" translatable="false">Pick which shortcuts appear above the keys and arrange their order. Tap AI Quick Fix to fix text, or hold it for Rewrite.</string>
++    <string name="hexplus_action_row_active_section" translatable="false">Shown on action row</string>
++    <string name="hexplus_action_row_available_section" translatable="false">Available shortcuts</string>
++    <string name="hexplus_action_row_none" translatable="false">No shortcuts selected</string>
++    <string name="hexplus_action_row_reset" translatable="false">Reset to defaults</string>
++    <string name="hexplus_action_ai_quick_fix" translatable="false">AI Quick Fix</string>
++    <string name="hexplus_action_ai_quick_fix_detail" translatable="false">Tap to fix spelling and grammar; hold for Rewrite</string>
++    <string name="hexplus_action_clipboard" translatable="false">Clipboard</string>
++    <string name="hexplus_action_clipboard_detail" translatable="false">Open clipboard history or paste</string>
++    <string name="hexplus_action_layout" translatable="false">Layout</string>
++    <string name="hexplus_action_layout_detail" translatable="false">Switch unfolded layout on wide screens</string>
++    <string name="hexplus_action_paste" translatable="false">Paste</string>
++    <string name="hexplus_action_paste_detail" translatable="false">Paste clipboard or next queued item</string>
++    <string name="hexplus_action_literal" translatable="false">Literal next word</string>
++    <string name="hexplus_action_literal_detail" translatable="false">Skip autocorrect for the next word</string>
++    <string name="hexplus_action_emoji" translatable="false">Emoji</string>
++    <string name="hexplus_action_emoji_detail" translatable="false">Open the emoji picker</string>
++    <string name="hexplus_action_undo" translatable="false">Undo</string>
++    <string name="hexplus_action_undo_detail" translatable="false">Revert the last autocorrection</string>
++    <string name="hexplus_action_private" translatable="false">Private session</string>
++    <string name="hexplus_action_private_detail" translatable="false">Pause learning, clipboard and AI</string>
++    <string name="hexplus_action_settings" translatable="false">Settings</string>
++    <string name="hexplus_action_settings_detail" translatable="false">Open Hex+ keyboard settings</string>
+     <string name="hexplus_ai" translatable="false">AI tools</string>
+     <string name="hexplus_ai_title" translatable="false">AI</string>
+     <string name="hexplus_ai_button" translatable="false">AI Quick Fix &amp; Rewrite</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt
+new file mode 100644
+index 000000000..f2549de41
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt
+@@ -0,0 +1,98 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class ActionRowTest {
++    @Test
++    fun decodeNullReturnsDefaultsAndEmptyReturnsEmpty() {
++        assertEquals(ActionRow.DEFAULT_ITEMS, ActionRow.decode(null))
++        assertEquals(emptyList<ActionRowItem>(), ActionRow.decode(""))
++        assertEquals(emptyList<ActionRowItem>(), ActionRow.decode("   "))
++    }
++
++    @Test
++    fun encodeDecodeRoundTripDropsUnknownAndDuplicates() {
++        val raw = "clipboard,unknown_action,ai_quick_fix,clipboard,layout"
++        assertEquals(
++            listOf(ActionRowItem.Clipboard, ActionRowItem.AiQuickFix, ActionRowItem.Layout),
++            ActionRow.decode(raw),
++        )
++        val encoded = ActionRow.encode(
++            listOf(ActionRowItem.Settings, ActionRowItem.Private, ActionRowItem.Settings),
++        )
++        assertEquals("settings,private", encoded)
++        assertEquals(
++            listOf(ActionRowItem.Settings, ActionRowItem.Private),
++            ActionRow.decode(encoded),
++        )
++    }
++
++    @Test
++    fun toggleAndReorderRespectBounds() {
++        val start = listOf(ActionRowItem.AiQuickFix, ActionRowItem.Clipboard, ActionRowItem.Layout)
++        assertEquals(listOf(ActionRowItem.Clipboard, ActionRowItem.Layout), ActionRow.toggle(start, ActionRowItem.AiQuickFix))
++        assertEquals(start + ActionRowItem.Private, ActionRow.toggle(start, ActionRowItem.Private))
++
++        assertEquals(start, ActionRow.moveUp(start, ActionRowItem.AiQuickFix))
++        assertEquals(
++            listOf(ActionRowItem.Clipboard, ActionRowItem.AiQuickFix, ActionRowItem.Layout),
++            ActionRow.moveUp(start, ActionRowItem.Clipboard),
++        )
++        assertEquals(start, ActionRow.moveDown(start, ActionRowItem.Layout))
++        assertEquals(
++            listOf(ActionRowItem.AiQuickFix, ActionRowItem.Layout, ActionRowItem.Clipboard),
++            ActionRow.moveDown(start, ActionRowItem.Clipboard),
++        )
++    }
++
++    @Test
++    fun visibleItemsFiltersByScreenAndFieldContext() {
++        val all = ActionRowItem.entries
++        assertEquals(
++            emptyList<ActionRowItem>(),
++            ActionRow.visibleItems(
++                enabled = false, compact = false, items = all, secure = false, wideScreen = true,
++                aiEligible = true, clipboardHistory = true, clipboardPreviewAllowed = true,
++                hasClipboardOrQueue = true, emojiAvailable = true, literalEligible = true, canUndo = true,
++            ),
++        )
++        assertEquals(
++            emptyList<ActionRowItem>(),
++            ActionRow.visibleItems(
++                enabled = true, compact = true, items = all, secure = false, wideScreen = true,
++                aiEligible = true, clipboardHistory = true, clipboardPreviewAllowed = true,
++                hasClipboardOrQueue = true, emojiAvailable = true, literalEligible = true, canUndo = true,
++            ),
++        )
++        val narrowNormal = ActionRow.visibleItems(
++            enabled = true, compact = false, items = all, secure = false, wideScreen = false,
++            aiEligible = true, clipboardHistory = false, clipboardPreviewAllowed = true,
++            hasClipboardOrQueue = false, emojiAvailable = true, literalEligible = true, canUndo = false,
++        )
++        assertEquals(
++            listOf(ActionRowItem.AiQuickFix, ActionRowItem.Literal, ActionRowItem.Emoji, ActionRowItem.Private, ActionRowItem.Settings),
++            narrowNormal,
++        )
++        val secureWide = ActionRow.visibleItems(
++            enabled = true, compact = false, items = all, secure = true, wideScreen = true,
++            aiEligible = true, clipboardHistory = true, clipboardPreviewAllowed = true,
++            hasClipboardOrQueue = true, emojiAvailable = true, literalEligible = true, canUndo = true,
++        )
++        assertEquals(
++            listOf(ActionRowItem.Layout, ActionRowItem.Private, ActionRowItem.Settings),
++            secureWide,
++        )
++    }
++
++    @Test
++    fun suppressesRedundantStripButtonsWhenOnActionRow() {
++        val items = listOf(ActionRowItem.AiQuickFix, ActionRowItem.Clipboard)
++        assertTrue(ActionRow.suppressesStripButton(true, false, items, ActionRowItem.AiQuickFix))
++        assertFalse(ActionRow.suppressesStripButton(true, false, items, ActionRowItem.Literal))
++        assertFalse(ActionRow.suppressesStripButton(false, false, items, ActionRowItem.AiQuickFix))
++        assertFalse(ActionRow.suppressesStripButton(true, true, items, ActionRowItem.AiQuickFix))
++    }
++}

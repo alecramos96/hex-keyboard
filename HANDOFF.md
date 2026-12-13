@@ -47,6 +47,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 
 ## Changelog (newest first)
 
+- 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `38-action-row`. Opt-in Action row setting (off by default) under Keyboard settings showing a customizable tonal row of shortcuts above the keys (AI Quick Fix, Clipboard, Layout switcher, Paste, Literal next word, Emoji, Undo, Private session, Settings) with add, remove and reorder controls and strip de-duplication.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `37-private-session`. Private session toggle in the Hex menu: pauses typing, dictation and emoji learning, clipboard history capture and previews, and both on-device Nano and Gemini API key cloud AI until turned off, with a persistent lock badge indicator in the strip.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `36-literal-next-word`. One-tap Literal next word button in the strip and keyboard tools that suppresses autocorrect, nearby-key substitution, text replacements, smart quotes and double-space period for the next token only, showing an active Literal pill until the word ends or is tapped to cancel.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `35-dictation-review`. Opt-in Review before inserting toggle under Dictation settings: pauses after dictation completes to show the transcript with Insert, Retry and Discard (full scrollable panel on the keyboard, compact strip bar on hardware keyboard).
