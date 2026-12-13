@@ -1,0 +1,117 @@
+name: Build Hex+
+
+# Every day: take the newest Hex Android code from anomalyco/hex (dev), apply this repo's changes,
+# build a signed APK and publish it as a release. Skips the build when neither upstream nor this repo changed.
+on:
+  schedule:
+    - cron: "0 13 * * *"   # 5 AM Pacific
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Build even if nothing changed"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ["patches/**", "scripts/**", ".github/workflows/**"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: https://github.com/anomalyco/hex
+  CHANNEL_URL: https://raw.githubusercontent.com/${{ github.repository }}/channel/latest.json
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: me }
+
+      - name: Decide whether to build
+        id: check
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          upstream=$(git ls-remote "$UPSTREAM" refs/heads/dev | cut -f1)
+          mine=$(git -C me rev-parse HEAD)
+          last=$(gh api "repos/${{ github.repository }}/contents/latest.json?ref=channel" -H 'Accept: application/vnd.github.raw' 2>/dev/null || echo '{}')
+          last_up=$(echo "$last" | jq -r '.upstream // ""'); last_me=$(echo "$last" | jq -r '.overlay // ""')
+          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"; echo "mine=$mine" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.force }}" = "true" ] || [ "$upstream" != "$last_up" ] || [ "$mine" != "$last_me" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing changed since the last build."; echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Get upstream Hex
+        if: steps.check.outputs.build == 'true'
+        run: |
+          git init -q hex && cd hex
+          git fetch -q --depth 1 "$UPSTREAM" ${{ steps.check.outputs.upstream }}
+          git checkout -q FETCH_HEAD
+          git config user.email build@localhost; git config user.name build
+
+      - name: Apply Hex+ changes
+        if: steps.check.outputs.build == 'true'
+        run: me/scripts/customize.sh "$PWD/hex" "$PWD/me"
+
+      - uses: actions/setup-java@v4
+        if: steps.check.outputs.build == 'true'
+        with: { distribution: temurin, java-version: "21" }
+
+      - name: Android SDK pieces
+        if: steps.check.outputs.build == 'true'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.check.outputs.build == 'true'
+
+      - name: Build
+        if: steps.check.outputs.build == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "::error::Add the KEYSTORE_B64 and KEYSTORE_PASSWORD secrets first"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/key"
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/key/hexplus.jks"
+          printf 'storeFile=hexplus.jks\nkeyAlias=hexplus\nstorePassword=%s\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > "$RUNNER_TEMP/key/keystore.properties"
+          export HEX_ANDROID_PREVIEW_KEYSTORE_PROPERTIES="$RUNNER_TEMP/key/keystore.properties"
+          cd hex/android
+          ./gradlew --no-daemon assemblePreview -PhexPreviewBuild=${{ github.run_number }} -PhexPreviewChannel="$CHANNEL_URL"
+          rm -rf "$RUNNER_TEMP/key"
+
+      - name: Publish release
+        if: steps.check.outputs.build == 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          apk_src=$(ls hex/android/app/build/outputs/apk/preview/*.apk | head -1)
+          build=${{ github.run_number }}
+          version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' hex/android/app/build.gradle.kts | head -1)
+          name="$version-plus.$build"
+          apk="HexPlus-$name.apk"; cp "$apk_src" "$apk"
+          tag="hexplus-$build"
+          up=${{ steps.check.outputs.upstream }}
+          notes="Hex+ $name, built from anomalyco/hex dev ${up:0:10} plus this repo ${{ steps.check.outputs.mine }}."
+          gh release create "$tag" "$apk" --repo "${{ github.repository }}" --title "Hex+ $name" --notes "$notes" --target "${{ steps.check.outputs.mine }}"
+          url="https://github.com/${{ github.repository }}/releases/download/$tag/$apk"
+          size=$(stat -c %s "$apk"); sha=$(sha256sum "$apk" | cut -d' ' -f1)
+          jq -n --argjson code "$build" --arg name "$name" --arg version "$version" --arg url "$url" \
+            --argjson size "$size" --arg sha "$sha" --arg up "$up" --arg me "${{ steps.check.outputs.mine }}" \
+            --arg date "$(date -u +%Y-%m-%d)" --arg note "Upstream ${up:0:10}" \
+            '{versionCode:$code, versionName:$name, version:$version, minSdk:31, published:$date, notes:[$note],
+              apk:{url:$url, size:$size, sha256:$sha}, upstream:$up, overlay:$me}' > latest.json
+          git init -q ch && cd ch
+          git config user.email build@localhost; git config user.name "Hex+ build"
+          git checkout -q -b channel
+          cp ../latest.json .
+          git add latest.json && git commit -qm "Hex+ $name"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}" channel
