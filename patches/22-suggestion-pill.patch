@@ -1,0 +1,209 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index ce2dd403b..905ca3303 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -140,6 +140,10 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     val pressed = set?.keyPressedFill ?: context.getColor(R.color.pressed)
+     val ink = set?.ink ?: context.getColor(R.color.ink)
+     val quiet = set?.quiet ?: context.getColor(R.color.quiet)
++    /** Hex+ › Strip tonal surface and pressed states: follow Dynamic color on its tinted background, else Automatic. */
++    val stripTonal = if (color == KeyColor.Dynamic) modifier else context.getColor(R.color.modifier)
++    val stripPressed = if (color == KeyColor.Dynamic) pressed else context.getColor(R.color.pressed)
++    val stripInk = if (color == KeyColor.Dynamic) ink else context.getColor(R.color.ink)
+     val popup = set?.bubbleFill ?: context.getColor(R.color.sheet)
+     val popupRim = set?.functionHeldFill ?: context.getColor(R.color.modifier)
+     /** A held key's chosen option: Automatic inverts it; a theme puts it on its selection colour. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripText.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripText.kt
+index a7008658c..12e5a60d1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripText.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripText.kt
+@@ -1,5 +1,7 @@
+ package ly.anoma.hex.keyboard
+ 
++import ly.anoma.hex.typing.Suggestion
++
+ /** How the strip's words are sized: [SIZE] when they fit, shrinking towards [MIN] so a long
+  * candidate reads in full before the strip ellipsizes it. */
+ internal object StripText {
+@@ -7,6 +9,22 @@ internal object StripText {
+     const val MIN = 12f
+ }
+ 
++/** Hex+ › Visual pill style for one suggestion slot: automatic corrections get a filled tonal pill,
++ * alternatives stay transparent with a pressed pill background, and empty slots draw nothing. */
++internal enum class SuggestionStyle {
++    Empty,
++    Correction,
++    Alternative;
++
++    companion object {
++        fun of(slot: Suggestion?): SuggestionStyle = when {
++            slot == null || slot.text.isEmpty() -> Empty
++            slot.kind == Suggestion.Kind.Fix -> Correction
++            else -> Alternative
++        }
++    }
++}
++
+ /** [size] when a word [width] wide at a given size fits [available], else the largest size down to
+  * [min] that does. [width] measures a word at a size, so the result is the largest that fits. */
+ internal fun fitTextSize(available: Float, size: Float, min: Float, width: (Float) -> Float): Float {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 97bcfea3d..6624629d2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -44,9 +44,11 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private fun dp(value: Int) = (value * density).roundToInt()
+     private fun px(value: Float) = (value * density).roundToInt()
+     private fun color(id: Int) = context.getColor(id)
+-    private val ink = color(R.color.ink)
++    private val ink = host.paints.stripInk
+     private val quiet = color(R.color.quiet)
+     private val key = color(R.color.key)
++    private val stripTonal = host.paints.stripTonal
++    private val stripPressed = host.paints.stripPressed
+     private val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+     val stripHeight = px(if (landscape) KeyboardMetrics.STRIP_LANDSCAPE else KeyboardMetrics.STRIP)
+     private val centre = px(if (landscape) KeyboardMetrics.STRIP_CENTER_LANDSCAPE else KeyboardMetrics.STRIP_CENTER)
+@@ -67,8 +69,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val inlinePinned = LinearLayout(context)
+     private val slotViews = List(3) { FrameLayout(context) }
+     private val words = List(3) { Word(context) }
++    private val slotStyles = Array(3) { SuggestionStyle.Empty }
+     private val measurePaint = TextPaint()
+-    private val dividers = List(2) { View(context) }
+     private var offered = arrayOfNulls<String>(3)
+     // Hex+ › AI Quick Fix & Rewrite: opens the AI action menu on eligible fields.
+     private val aiKey = toolButton(R.drawable.ic_ai, R.string.hexplus_ai) { host.openAi() }
+@@ -167,17 +169,18 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         noticeRow.visibility = GONE
+         idleRow.addView(noticeRow, LinearLayout.LayoutParams(0, -1, 1f))
+         for (i in 0..2) {
+-            if (i > 0) slotRow.addView(dividers[i - 1].apply { setBackgroundColor(color(R.color.rule)) },
+-                LinearLayout.LayoutParams(maxOf(1, dp(1) / 2 + 1), dp(20)).apply { gravity = Gravity.CENTER_VERTICAL })
+             words[i].apply {
+                 useInter(HexWeights.SUGGESTION); gravity = Gravity.CENTER; setTextColor(ink); setTextSize(TypedValue.COMPLEX_UNIT_DIP, StripText.SIZE)
+                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END; includeFontPadding = false
+-                setPadding(dp(10), 0, dp(10), 0); importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
++                setPadding(dp(12), 0, dp(12), 0); isDuplicateParentStateEnabled = true
++                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+             }
+             slotViews[i].apply {
+                 isFocusable = true
+                 setOnClickListener { host.flushRollover(); offered[i]?.let(ime.engine::pickSuggestion) }
+-                addView(words[i], LayoutParams(LayoutParams.WRAP_CONTENT, dp(30), Gravity.CENTER))
++                addView(words[i], LayoutParams(LayoutParams.WRAP_CONTENT, dp(30), Gravity.CENTER).apply {
++                    marginStart = dp(2); marginEnd = dp(2)
++                })
+             }
+             slotRow.addView(slotViews[i], LinearLayout.LayoutParams(0, -1, 1f))
+         }
+@@ -348,17 +351,23 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         // New suggestions (a letter typed, a word picked, another field) bring them back from the tools key's swap.
+         if (!next.contentEquals(offered)) toolsPinned = false
+         offered = next
+-        var chip = -1
+         for (i in 0..2) {
+             val slot = shown[i]
+             val s = slot?.text.orEmpty()
+             val typed = slot?.kind == Suggestion.Kind.Typed
+             val fix = slot?.kind == Suggestion.Kind.Fix
+             val emoji = slot?.kind == Suggestion.Kind.Emoji
+-            if (fix) chip = i
++            val style = SuggestionStyle.of(slot)
+             this.words[i].text = if (typed) context.getString(R.string.keyboard_literal, s) else s
+             this.words[i].useInter(HexWeights.forSuggestion(fix))
+-            this.words[i].background = if (fix) shape(key, dp(15).toFloat()) else null
++            if (slotStyles[i] != style) {
++                slotStyles[i] = style
++                this.words[i].background = when (style) {
++                    SuggestionStyle.Correction -> pillPressable(stripTonal)
++                    SuggestionStyle.Alternative -> pillPressable(android.graphics.Color.TRANSPARENT)
++                    SuggestionStyle.Empty -> null
++                }
++            }
+             slotViews[i].contentDescription = when {
+                 s.isEmpty() -> null
+                 typed -> context.getString(R.string.keyboard_keep, s)
+@@ -368,10 +377,6 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             }
+             slotViews[i].isEnabled = s.isNotEmpty()
+         }
+-        // A divider only between two filled slots, and never beside the chip.
+-        val filled = (0..2).map { words[it].text.isNotEmpty() }
+-        dividers[0].visibility = if (chip == 0 || chip == 1 || !filled[0] || !filled[1]) INVISIBLE else VISIBLE
+-        dividers[1].visibility = if (chip == 1 || chip == 2 || !filled[1] || !filled[2]) INVISIBLE else VISIBLE
+         weigh()
+         update()
+     }
+@@ -615,8 +620,12 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     }
+     private fun icon(res: Int) = ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(ink) }
+     private fun shape(fill: Int, radius: Float) = GradientDrawable().apply { setColor(fill); cornerRadius = radius }
++    private fun pillPressable(fill: Int, radius: Float = dp(15).toFloat()) = android.graphics.drawable.StateListDrawable().apply {
++        addState(intArrayOf(android.R.attr.state_pressed), shape(stripPressed, radius))
++        addState(intArrayOf(), shape(fill, radius))
++    }
+     private fun pressable(fill: Int) = android.graphics.drawable.StateListDrawable().apply {
+-        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color(R.color.pressed)) })
++        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(stripPressed) })
+         addState(intArrayOf(), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) })
+     }
+ }
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/SuggestionStyleTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/SuggestionStyleTest.kt
+new file mode 100644
+index 000000000..c2881090a
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/SuggestionStyleTest.kt
+@@ -0,0 +1,51 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.typing.Suggestion
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class SuggestionStyleTest {
++    @Test
++    fun automaticCorrectionGetsFilledPillStyle() {
++        assertEquals(SuggestionStyle.Correction, SuggestionStyle.of(Suggestion("the", Suggestion.Kind.Fix)))
++    }
++
++    @Test
++    fun alternativesStayTransparentWithPressedStyle() {
++        assertEquals(SuggestionStyle.Alternative, SuggestionStyle.of(Suggestion("teh", Suggestion.Kind.Typed)))
++        assertEquals(SuggestionStyle.Alternative, SuggestionStyle.of(Suggestion("they", Suggestion.Kind.Word)))
++        assertEquals(SuggestionStyle.Alternative, SuggestionStyle.of(Suggestion("next", Suggestion.Kind.Next)))
++        assertEquals(SuggestionStyle.Alternative, SuggestionStyle.of(Suggestion("\uD83D\uDE00", Suggestion.Kind.Emoji)))
++    }
++
++    @Test
++    fun emptyAndNullSlotsDrawNoPill() {
++        assertEquals(SuggestionStyle.Empty, SuggestionStyle.of(null))
++        assertEquals(SuggestionStyle.Empty, SuggestionStyle.of(Suggestion("", Suggestion.Kind.Fix)))
++        assertEquals(SuggestionStyle.Empty, SuggestionStyle.of(Suggestion("", Suggestion.Kind.Word)))
++    }
++
++    @Test
++    fun steadyStripPositionsStayStableAcrossCorrectionUpdates() {
++        val strip = SteadyStrip()
++        val first = strip.arrange(
++            "teh",
++            listOf(Suggestion("they", Suggestion.Kind.Word), Suggestion("the", Suggestion.Kind.Word)),
++            typed = Suggestion("teh", Suggestion.Kind.Typed),
++            early = true,
++        )
++        val second = strip.arrange(
++            "teh",
++            listOf(
++                Suggestion("teh", Suggestion.Kind.Typed),
++                Suggestion("the", Suggestion.Kind.Fix),
++                Suggestion("they", Suggestion.Kind.Word),
++            ),
++        )
++        assertEquals(listOf("teh", "the", "they"), second.map { it?.text })
++        assertEquals(first[2]?.text, second[2]?.text)
++        assertEquals(SuggestionStyle.Correction, SuggestionStyle.of(second[1]))
++        assertEquals(SuggestionStyle.Alternative, SuggestionStyle.of(second[0]))
++        assertEquals(SuggestionStyle.Alternative, SuggestionStyle.of(second[2]))
++    }
++}
