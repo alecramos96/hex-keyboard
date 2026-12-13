@@ -1,0 +1,95 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index ea4748d80..522401603 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -47,7 +47,6 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private fun color(id: Int) = context.getColor(id)
+     private val ink = host.paints.stripInk
+     private val quiet = host.paints.stripQuiet
+-    private val key = host.paints.stripKey
+     private val stripTonal = host.paints.stripTonal
+     private val stripPressed = host.paints.stripPressed
+     private val hexAccent = host.paints.hexAccent
+@@ -293,7 +292,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             undoChip.apply {
+                 text = context.getString(R.string.keyboard_undo_dictation); useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
+                 gravity = Gravity.CENTER; includeFontPadding = false; isFocusable = true
+-                background = shape(key, dp(15).toFloat()); setPadding(dp(12), 0, dp(14), 0)
++                background = pillPressable(stripTonal); setPadding(dp(12), 0, dp(14), 0)
+                 compoundDrawablePadding = dp(6)
+                 setCompoundDrawablesRelativeWithIntrinsicBounds(context.getDrawable(R.drawable.ic_undo)?.mutate()?.apply {
+                     setTint(ink); setBounds(0, 0, dp(16), dp(16))
+@@ -308,7 +307,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
+             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+             gravity = Gravity.CENTER_VERTICAL; includeFontPadding = false; isFocusable = true
+-            background = shape(key, dp(15).toFloat()); setPadding(dp(12), 0, dp(14), 0)
++            background = pillPressable(stripTonal); setPadding(dp(12), 0, dp(14), 0)
+             compoundDrawablePadding = dp(6)
+             setCompoundDrawablesRelativeWithIntrinsicBounds(context.getDrawable(R.drawable.ic_clipboard)?.mutate()?.apply {
+                 setTint(ink); setBounds(0, 0, dp(16), dp(16))
+@@ -987,9 +986,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         cornerRadius = radius
+         if (stroke != null) setStroke(maxOf(1, dp(1)), stroke)
+     }
++    /** Hex+ › Strip chip polish: every strip pill presses to a darker step of its own fill (the accent's pressed
++     * colour for accent chips, the strip's pressed colour otherwise) and tonal pills carry the theme's 1 dp outline
++     * on Frosted and High contrast, so chips read the same in every state and theme. */
+     private fun pillPressable(fill: Int, radius: Float = dp(15).toFloat()) = android.graphics.drawable.StateListDrawable().apply {
+-        addState(intArrayOf(android.R.attr.state_pressed), shape(stripPressed, radius))
+-        addState(intArrayOf(), shape(fill, radius))
++        val stroke = StripChipStyle.outline(fill, stripTonal, host.paints.keyStroke)
++        addState(intArrayOf(android.R.attr.state_pressed), shape(StripChipStyle.pressed(fill, hexAccent, stripPressed), radius, stroke))
++        addState(intArrayOf(), shape(fill, radius, stroke))
+     }
+     private fun pressable(fill: Int, pressedFill: Int = stripPressed) = android.graphics.drawable.StateListDrawable().apply {
+         addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pressedFill) })
+@@ -1006,3 +1009,12 @@ private fun dpToPx(size: Float, metrics: DisplayMetrics): Float =
+  * ↶ alone and the note may take two lines; otherwise the chip says "Undo dictation" and the line is one. */
+ internal data class UndoLook(val label: Boolean, val noteLines: Int)
+ internal fun undoLook(shared: Boolean) = if (shared) UndoLook(label = false, noteLines = 2) else UndoLook(label = true, noteLines = 1)
++
++/** Hex+ › Strip chip polish: which outline and pressed colour a strip pill takes. */
++internal object StripChipStyle {
++    /** The theme's outline for a tonal pill ([fill] is the strip's tonal surface), none for accent or clear pills. */
++    fun outline(fill: Int, tonal: Int, stroke: Int?): Int? = stroke?.takeIf { fill == tonal }
++
++    /** An accent pill presses to the accent's own pressed colour; every other pill to the strip's pressed colour. */
++    fun pressed(fill: Int, accent: AccentColors, stripPressed: Int): Int = if (fill == accent.fill) accent.pressed else stripPressed
++}
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/StripChipStyleTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/StripChipStyleTest.kt
+new file mode 100644
+index 000000000..e70223cdf
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/StripChipStyleTest.kt
+@@ -0,0 +1,30 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++
++class StripChipStyleTest {
++    private val tonal = 0xFF303134.toInt()
++    private val accent = AccentColors(fill = 0xFF2563EB.toInt(), pressed = 0xFF1D4ED8.toInt(), ink = 0xFFFFFFFF.toInt())
++    private val stripPressed = 0xFF3C4043.toInt()
++
++    @Test
++    fun tonalPillsTakeTheThemeOutline() {
++        assertEquals(0xFFE5E5E5.toInt(), StripChipStyle.outline(tonal, tonal, 0xFFE5E5E5.toInt()))
++    }
++
++    @Test
++    fun accentClearAndUnoutlinedPillsDrawNoOutline() {
++        assertNull(StripChipStyle.outline(accent.fill, tonal, 0xFFE5E5E5.toInt()))
++        assertNull(StripChipStyle.outline(0, tonal, 0xFFE5E5E5.toInt()))
++        assertNull(StripChipStyle.outline(tonal, tonal, null))
++    }
++
++    @Test
++    fun accentPillsPressToTheAccentsPressedColour() {
++        assertEquals(accent.pressed, StripChipStyle.pressed(accent.fill, accent, stripPressed))
++        assertEquals(stripPressed, StripChipStyle.pressed(tonal, accent, stripPressed))
++        assertEquals(stripPressed, StripChipStyle.pressed(0, accent, stripPressed))
++    }
++}
