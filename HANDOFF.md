@@ -48,6 +48,9 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 
 ## Changelog (newest first)
 
+- 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `14-ai-quick-fix`. Strip AI button (Quick Fix,
+  Shorter, More formal, Friendlier) using on-device Gemini Nano via ML Kit GenAI Proofreading/Rewriting, hidden in
+  password and no-learning fields, with atomic undo and a Keyboard settings toggle.
 - 2026-12-13, Claude: `13-hold-space-lift-finishes`. Fixes an upstream bug: with Labs › Hold space = Dictation,
   letting go of space didn't end the dictation (the hold had already taken space out of the rollover). Installed as build 7
   (0.2.3-preview.7) on 2026-12-13; launches with no crash. Alec hasn't confirmed the fix by hand yet.

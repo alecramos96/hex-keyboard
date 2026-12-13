@@ -1,0 +1,770 @@
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 8055a98..ef87b37 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -243,5 +243,9 @@ dependencies {
+     implementation("androidx.compose.material3:material3")
+     // The keyboard's emoji panel (Apache 2.0): categories, recents and skin tones, all kept on the device.
+     implementation("androidx.emoji2:emoji2-emojipicker:1.7.0")
++    // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano via ML Kit GenAI (AICore).
++    implementation("com.google.mlkit:genai-proofreading:1.0.0-beta1")
++    implementation("com.google.mlkit:genai-rewriting:1.0.0-beta1")
++    implementation("com.google.guava:guava:32.0.1-android")
+     testImplementation("junit:junit:4.13.2")
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 2b1e116..5408db5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -274,6 +274,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val letterSymbols = remember(revision) { typing.letterSymbols }
+     val numberRow = remember(revision) { typing.numberRow }
+     var unfoldedWidth by remember(revision) { mutableStateOf(typing.unfoldedWidth) }
++    val aiQuickFix = remember(revision) { typing.aiQuickFix }
+     val localCurrency = remember(revision) { typing.localCurrency }
+     var copied by remember(transcript) { mutableStateOf(false) }
+     fun open(next: Page) {
+@@ -462,6 +463,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             // Hex+ › Unfolded width: each tap moves to the next place (Full, Left, Centre, Right).
+                             Rule(); Entry(stringResource(R.string.hexplus_unfolded_width), stringResource(R.string.hexplus_unfolded_width_detail),
+                                 value = stringResource(unfoldedWidth.label), action = { typing.unfoldedWidth = unfoldedWidth.next(); unfoldedWidth = typing.unfoldedWidth })
++                            // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano button in the strip.
++                            Rule(); Toggle(stringResource(R.string.hexplus_ai_button), stringResource(R.string.hexplus_ai_button_detail),
++                                aiQuickFix) { typing.aiQuickFix = it }
+                             Rule(); Toggle(stringResource(R.string.settings_auto_capitalisation), stringResource(R.string.settings_auto_capitalisation_detail),
+                                 autoCapitalize) { typing.autoCapitalize = it }
+                             Rule(); Toggle(stringResource(R.string.settings_autocorrect), stringResource(R.string.settings_autocorrect_detail), autocorrect) { typing.autocorrect = it }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AiText.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AiText.kt
+new file mode 100644
+index 0000000..3f82494
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AiText.kt
+@@ -0,0 +1,109 @@
++package ly.anoma.hex.keyboard
++
++import android.view.inputmethod.EditorInfo
++
++/** Hex+ › AI Quick Fix & Rewrite actions offered in the strip's AI menu. */
++internal enum class AiAction { QuickFix, Shorter, Formal, Friendly }
++
++/** Outcome of an AI proofreading or rewriting call. */
++internal sealed interface AiResult {
++    data class Success(val text: String) : AiResult
++    data object Downloading : AiResult
++    data class Unavailable(val reason: String? = null) : AiResult
++    data class Error(val message: String? = null) : AiResult
++}
++
++/** What [AiText.extractTarget] found in the current field. */
++internal sealed interface AiExtraction {
++    /** [original] is the exact slice in the editor to replace (either the selection or the suffix before the cursor);
++     * [core] is the trimmed text sent to the model, with [leading] and [trailing] whitespace preserved on commit. */
++    data class Ready(
++        val original: String,
++        val core: String,
++        val leading: String,
++        val trailing: String,
++        val fromSelection: Boolean,
++    ) : AiExtraction {
++        fun buildReplacement(rewritten: String): String = leading + rewritten.trim() + trailing
++    }
++    data object Empty : AiExtraction
++    data object TooLong : AiExtraction
++}
++
++/** Pure logic for Hex+ › AI Quick Fix & Rewrite: field eligibility and safe text-range selection. */
++internal object AiText {
++    /** Maximum characters sent to the model in one tap. */
++    const val MAX_CHARS = 1000
++    /** How many characters before the cursor to read so paragraph/sentence boundaries are visible. */
++    const val READ_BEFORE = MAX_CHARS + 200
++
++    /** Whether the AI button and actions are allowed in a field with [inputType] and [imeOptions].
++     * Never allowed in password fields (text or number passwords), fields with IME_FLAG_NO_PERSONALIZED_LEARNING,
++     * or TYPE_NULL key-event editors where surrounding text cannot be read or replaced. */
++    fun eligible(inputType: Int, imeOptions: Int): Boolean {
++        val field = FieldTyping.of(inputType, imeOptions)
++        return !field.secure && field.learns && !field.keyEvents
++    }
++
++    fun eligible(editor: EditorInfo?): Boolean =
++        editor != null && eligible(editor.inputType, editor.imeOptions)
++
++    /** Picks the text to proofread or rewrite: the current selection if any, otherwise the current paragraph before the
++     * cursor (capped to [MAX_CHARS] on a sentence or word boundary so a word is never split in half). */
++    fun extractTarget(selected: String?, before: String?): AiExtraction {
++        if (!selected.isNullOrEmpty()) {
++            if (selected.isBlank()) return AiExtraction.Empty
++            if (selected.length > MAX_CHARS) return AiExtraction.TooLong
++            return slice(selected, fromSelection = true)
++        }
++        val raw = before ?: return AiExtraction.Empty
++        val paragraph = raw.substringAfterLast('\n')
++        if (paragraph.isBlank()) return AiExtraction.Empty
++        val bounded = if (paragraph.length <= MAX_CHARS) paragraph else tailWithinLimit(paragraph, MAX_CHARS)
++        if (bounded.isBlank()) return AiExtraction.Empty
++        return slice(bounded, fromSelection = false)
++    }
++
++    private fun slice(original: String, fromSelection: Boolean): AiExtraction.Ready {
++        val start = original.indexOfFirst { !it.isWhitespace() }
++        val end = original.indexOfLast { !it.isWhitespace() } + 1
++        return AiExtraction.Ready(
++            original = original,
++            core = original.substring(start, end),
++            leading = original.substring(0, start),
++            trailing = original.substring(end),
++            fromSelection = fromSelection,
++        )
++    }
++
++    /** Takes a suffix of [paragraph] of at most [limit] characters, preferring a sentence boundary and falling back to
++     * a whitespace boundary so a word is never cut in two. */
++    private fun tailWithinLimit(paragraph: String, limit: Int): String {
++        val minStart = paragraph.length - limit
++        val tail = paragraph.substring(minStart)
++        val sentenceCut = findBoundaryAfterSentence(tail)
++        if (sentenceCut != null && tail.substring(sentenceCut).isNotBlank()) return tail.substring(sentenceCut)
++        val spaceCut = tail.indexOfFirst { it.isWhitespace() }
++        if (spaceCut >= 0) {
++            val nextWord = tail.indexOfFirstAfter(spaceCut) { !it.isWhitespace() }
++            if (nextWord >= 0) return tail.substring(nextWord)
++        }
++        return tail
++    }
++
++    private fun findBoundaryAfterSentence(text: String): Int? {
++        for (i in 0 until text.length - 1) {
++            val c = text[i]
++            if ((c == '.' || c == '!' || c == '?') && text[i + 1].isWhitespace()) {
++                val next = text.indexOfFirstAfter(i + 1) { !it.isWhitespace() }
++                if (next >= 0) return next
++            }
++        }
++        return null
++    }
++
++    private inline fun String.indexOfFirstAfter(from: Int, predicate: (Char) -> Boolean): Int {
++        for (i in from until length) if (predicate(this[i])) return i
++        return -1
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index cf47cd5..10e5025 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -183,7 +183,8 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.HEX_KEY_LEFT) view?.hexKeySideChanged()
+         if (key == TypingPreferences.USE_IMPORTED_WORDS || key == TypingPreferences.IMPORTED_WORDS) engine.personalWordsChanged()
+         if (key == TypingPreferences.CLIPBOARD_HISTORY) clipKeeper.sync()
+-        if (key == TypingPreferences.OFFER_COPIED || key == TypingPreferences.CLIPBOARD_HISTORY) view?.toolsChanged()
++        if (key == TypingPreferences.OFFER_COPIED || key == TypingPreferences.CLIPBOARD_HISTORY ||
++            key == TypingPreferences.AI_QUICK_FIX) view?.toolsChanged()
+     }
+     // The strip's Paste tool comes and goes with the clipboard (Labs › Keyboard › Keyboard tools): the
+     // listener exists only while the lab is on and the input view is shown.
+@@ -268,6 +269,128 @@ class HexKeyboard : InputMethodService() {
+         if (currentInputConnection?.commitText(text, 1) == true) engine.pasted()
+     }
+ 
++    // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano on tap only, never in password or no-learning fields.
++    private val aiWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(),
++        { Thread(it, "Hex AI") }, ThreadPoolExecutor.DiscardPolicy())
++    private val nanoAi by lazy { NanoAi(this) }
++    private var aiGeneration = 0
++    internal var aiBusy = false
++        private set
++
++    internal fun aiEligible(): Boolean =
++        !engine.secure && engine.learnsTyping && AiText.eligible(currentInputEditorInfo)
++
++    internal fun cancelAi() {
++        aiGeneration++
++        if (aiBusy) {
++            aiBusy = false
++            view?.toolsChanged()
++        }
++        nanoAi.cancel()
++    }
++
++    internal fun runAi(action: AiAction) {
++        if (!aiEligible()) return
++        val ic = currentInputConnection ?: return
++        val selected = runCatching { ic.getSelectedText(0)?.toString() }.getOrNull()
++        val before = if (selected.isNullOrEmpty()) runCatching { ic.getTextBeforeCursor(AiText.READ_BEFORE, 0)?.toString() }.getOrNull() else null
++        val target = when (val extracted = AiText.extractTarget(selected, before)) {
++            AiExtraction.Empty -> { showAiNote(getString(R.string.hexplus_ai_empty), AI_NOTE_MS); return }
++            AiExtraction.TooLong -> { showAiNote(getString(R.string.hexplus_ai_too_long), AI_NOTE_MS); return }
++            is AiExtraction.Ready -> extracted
++        }
++        val gen = ++aiGeneration
++        aiBusy = true
++        val language = layoutLanguage.layoutCode
++        showAiProgress(getString(if (action == AiAction.QuickFix) R.string.hexplus_ai_fixing else R.string.hexplus_ai_rewriting))
++        view?.toolsChanged()
++        aiWorker.execute {
++            val result = executeAi(action, target.core, language, gen)
++            main.post { finishAi(gen, action, target, result) }
++        }
++    }
++
++    private fun executeAi(action: AiAction, text: String, language: String?, gen: Int): AiResult =
++        nanoAi.run(action, text, language) {
++            main.post { if (gen == aiGeneration) showAiProgress(getString(R.string.hexplus_ai_downloading)) }
++        }
++
++    private fun finishAi(gen: Int, action: AiAction, target: AiExtraction.Ready, result: AiResult) {
++        if (gen != aiGeneration) return
++        aiBusy = false
++        view?.notice(null)
++        when (result) {
++            is AiResult.Success -> {
++                val replacement = target.buildReplacement(result.text)
++                if (replacement == target.original) {
++                    showAiNote(getString(R.string.hexplus_ai_no_change), AI_NOTE_MS)
++                } else if (applyAiReplacement(target, replacement)) {
++                    val label = getString(if (action == AiAction.QuickFix) R.string.hexplus_ai_fixed_undo else R.string.hexplus_ai_rewritten_undo)
++                    showAiNote(label, AI_UNDO_MS) { undoAiReplacement(target.original, replacement) }
++                } else {
++                    showAiNote(getString(R.string.hexplus_ai_changed), AI_NOTE_MS)
++                }
++            }
++            AiResult.Downloading -> showAiNote(getString(R.string.hexplus_ai_downloading_wait), AI_LONG_NOTE_MS)
++            is AiResult.Unavailable -> showAiNote(getString(R.string.hexplus_ai_unavailable), AI_LONG_NOTE_MS)
++            is AiResult.Error -> if (result.message != "cancelled") showAiNote(getString(R.string.hexplus_ai_failed), AI_NOTE_MS)
++        }
++        view?.toolsChanged()
++    }
++
++    private fun applyAiReplacement(target: AiExtraction.Ready, replacement: String): Boolean {
++        if (!aiEligible()) return false
++        val ic = currentInputConnection ?: return false
++        runCatching { ic.finishComposingText() }
++        ic.beginBatchEdit()
++        val ok = try {
++            if (target.fromSelection) {
++                if (ic.getSelectedText(0)?.toString() != target.original) false
++                else ic.commitText(replacement, 1)
++            } else {
++                val selected = ic.getSelectedText(0)?.toString()
++                val before = ic.getTextBeforeCursor(target.original.length, 0)?.toString()
++                if (!selected.isNullOrEmpty() || before != target.original) false
++                else ic.deleteSurroundingText(target.original.length, 0) && ic.commitText(replacement, 1)
++            }
++        } catch (_: Throwable) {
++            false
++        } finally {
++            runCatching { ic.endBatchEdit() }
++        }
++        if (ok) engine.pasted()
++        return ok
++    }
++
++    private fun undoAiReplacement(original: String, replacement: String) {
++        if (!aiEligible()) return
++        val ic = currentInputConnection ?: return
++        runCatching { ic.finishComposingText() }
++        ic.beginBatchEdit()
++        val ok = try {
++            val selected = ic.getSelectedText(0)?.toString()
++            val before = ic.getTextBeforeCursor(replacement.length, 0)?.toString()
++            if (!selected.isNullOrEmpty() || before != replacement) false
++            else ic.deleteSurroundingText(replacement.length, 0) && ic.commitText(original, 1)
++        } catch (_: Throwable) {
++            false
++        } finally {
++            runCatching { ic.endBatchEdit() }
++        }
++        if (ok) engine.pasted()
++    }
++
++    private fun showAiProgress(text: String) {
++        view?.notice(StripNotice(text, getString(R.string.keyboard_note_dismiss), tap = {}, dismiss = { cancelAi() }))
++    }
++
++    private fun showAiNote(text: String, durationMs: Long, onTap: () -> Unit = {}) {
++        val strip = view ?: return
++        val note = StripNotice(text, getString(R.string.keyboard_note_dismiss), tap = onTap, dismiss = {})
++        strip.notice(note)
++        main.postDelayed({ if (view?.shownNotice === note) view?.notice(null) }, durationMs)
++    }
++
+     override fun onCreate() {
+         setTheme(R.style.HexIme)
+         super.onCreate()
+@@ -416,7 +539,7 @@ class HexKeyboard : InputMethodService() {
+             (attribute.fieldId > 0 || (attribute.initialSelStart == engine.selectionStart && attribute.initialSelEnd == engine.selectionEnd))
+         fieldPackage = attribute.packageName
+         fieldId = attribute.fieldId
+-        if (!sameEditor) nextEnglish = null
++        if (!sameEditor) { nextEnglish = null; cancelAi() }
+         // Another field never receives an old result: its dictation is kept to offer. An in-place restart on the
+         // exact same editor while dictating (Compose recomposition, window resize) preserves the active dictation.
+         field.started(attribute.packageName, sameField = sameEditor)
+@@ -774,7 +897,7 @@ class HexKeyboard : InputMethodService() {
+         bar?.removeCallbacks(pendingLeave)
+         viewing = false; watchClipboard()
+         taken.clear()
+-        clearInline(); view?.reset(); view?.cancelGestures(); engine.leave(); nextEnglish = null
++        clearInline(); view?.reset(); view?.cancelGestures(); engine.leave(); nextEnglish = null; cancelAi()
+         if (fieldGone) capture.leave() else finishSpeech()
+         if (kept?.offered == true) { dropKept(); view?.notice(null) }
+     }
+@@ -853,6 +976,7 @@ class HexKeyboard : InputMethodService() {
+         dropKept()
+         getSharedPreferences("typing", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(typingChanged)
+         contentResolver.unregisterContentObserver(dictionaryChanged); words.shutdownNow()
++        cancelAi(); nanoAi.close(); aiWorker.shutdownNow()
+         viewing = false; watchClipboard()
+         clipKeeper.stop()
+         ClipboardHistory.changed = null; expiry.removeCallbacks(expire); awaitExpiry(false)
+@@ -867,5 +991,9 @@ class HexKeyboard : InputMethodService() {
+         const val KEPT_MS = 120_000L
+         /** Labs › Keyboard › Learn new words' line gives the strip back after this long. */
+         const val LEARNED_NOTICE_MS = 4_000L
++        /** Hex+ › AI strip status and undo notice durations. */
++        const val AI_NOTE_MS = 3_500L
++        const val AI_LONG_NOTE_MS = 5_000L
++        const val AI_UNDO_MS = 8_000L
+     }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index cb18c80..909a1a4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -122,6 +122,8 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun openLanguageMenu() { openMenu(); menu.language() }
+     /** The strip's Clipboard tool: the menu's Clipboard page, which going back closes. */
+     fun openClipboard() { openMenu(); if (menu.visibility == VISIBLE) menu.clipboardPage(direct = true) }
++    /** Hex+ › AI Quick Fix & Rewrite: the menu's AI page, which going back closes. */
++    fun openAi() { openMenu(); if (menu.visibility == VISIBLE) menu.aiPage(direct = true) }
+     fun openAccents(accents: List<String>, from: View) {
+         openMenu(); if (menu.visibility != VISIBLE) return
+         heldAt = IntArray(2).also(from::getLocationInWindow).let { intArrayOf(it[0] + from.width / 2, it[1] + from.height / 2) }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/NanoAi.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/NanoAi.kt
+new file mode 100644
+index 0000000..83caa8f
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/NanoAi.kt
+@@ -0,0 +1,211 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import com.google.common.util.concurrent.ListenableFuture
++import com.google.mlkit.genai.common.DownloadCallback
++import com.google.mlkit.genai.common.FeatureStatus
++import com.google.mlkit.genai.common.GenAiException
++import com.google.mlkit.genai.proofreading.ProofreaderOptions
++import com.google.mlkit.genai.proofreading.Proofreading
++import com.google.mlkit.genai.proofreading.ProofreadingRequest
++import com.google.mlkit.genai.rewriting.RewriterOptions
++import com.google.mlkit.genai.rewriting.Rewriting
++import com.google.mlkit.genai.rewriting.RewritingRequest
++import java.util.concurrent.CancellationException
++import java.util.concurrent.ExecutionException
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.TimeoutException
++
++/** Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano via ML Kit GenAI Proofreading & Rewriting APIs.
++ * Only ever invoked when the user taps an action in the AI menu; catches all failures so the keyboard never crashes
++ * if AICore rejects an IME or is unavailable on the device. */
++internal class NanoAi(private val context: Context) {
++    private val lock = Any()
++    private var openClose: (() -> Unit)? = null
++    private var inFlight: ListenableFuture<*>? = null
++
++    fun cancel() {
++        synchronized(lock) {
++            inFlight?.cancel(true)
++            inFlight = null
++        }
++    }
++
++    fun close() {
++        val closer = synchronized(lock) {
++            inFlight?.cancel(true)
++            inFlight = null
++            val current = openClose
++            openClose = null
++            current
++        }
++        runCatching { closer?.invoke() }
++    }
++
++    /** Runs [action] on [text] synchronously (call from a background thread). [onDownloading] is notified if a model
++     * download starts. */
++    fun run(action: AiAction, text: String, languageCode: String?, onDownloading: () -> Unit = {}): AiResult =
++        try {
++            if (action == AiAction.QuickFix) runProofread(text, languageCode, onDownloading)
++            else runRewrite(action, text, languageCode, onDownloading)
++        } catch (_: CancellationException) {
++            AiResult.Error("cancelled")
++        } catch (_: InterruptedException) {
++            Thread.currentThread().interrupt()
++            AiResult.Error("cancelled")
++        } catch (t: Throwable) {
++            classifyFailure(t)
++        }
++
++    private fun runProofread(text: String, languageCode: String?, onDownloading: () -> Unit): AiResult {
++        val options = ProofreaderOptions.builder(context.applicationContext)
++            .setInputType(ProofreaderOptions.InputType.KEYBOARD)
++            .setLanguage(proofreaderLanguage(languageCode))
++            .build()
++        val client = Proofreading.getClient(options)
++        val closer = { client.close() }
++        replaceClient(closer)
++        var keepOpenForDownload = false
++        try {
++            val status = await(client.checkFeatureStatus(), STATUS_TIMEOUT_SEC) ?: FeatureStatus.UNAVAILABLE
++            when (status) {
++                FeatureStatus.UNAVAILABLE -> return AiResult.Unavailable("status_unavailable")
++                FeatureStatus.DOWNLOADING -> return AiResult.Downloading
++                FeatureStatus.DOWNLOADABLE -> {
++                    onDownloading()
++                    val downloaded = download(client::downloadFeature)
++                    if (downloaded != null) {
++                        keepOpenForDownload = downloaded == AiResult.Downloading
++                        return downloaded
++                    }
++                }
++                FeatureStatus.AVAILABLE -> Unit
++                else -> return AiResult.Unavailable("status_$status")
++            }
++            val result = await(client.runInference(ProofreadingRequest.builder(text).build()), INFERENCE_TIMEOUT_SEC)
++            val best = result?.results?.firstOrNull()?.text?.trim()
++            return if (best.isNullOrEmpty()) AiResult.Error("empty") else AiResult.Success(best)
++        } finally {
++            if (!keepOpenForDownload) closeClient(closer)
++        }
++    }
++
++    private fun runRewrite(action: AiAction, text: String, languageCode: String?, onDownloading: () -> Unit): AiResult {
++        val outputType = when (action) {
++            AiAction.Shorter -> RewriterOptions.OutputType.SHORTEN
++            AiAction.Formal -> RewriterOptions.OutputType.PROFESSIONAL
++            AiAction.Friendly -> RewriterOptions.OutputType.FRIENDLY
++            AiAction.QuickFix -> RewriterOptions.OutputType.REPHRASE
++        }
++        val options = RewriterOptions.builder(context.applicationContext)
++            .setOutputType(outputType)
++            .setLanguage(rewriterLanguage(languageCode))
++            .build()
++        val client = Rewriting.getClient(options)
++        val closer = { client.close() }
++        replaceClient(closer)
++        var keepOpenForDownload = false
++        try {
++            val status = await(client.checkFeatureStatus(), STATUS_TIMEOUT_SEC) ?: FeatureStatus.UNAVAILABLE
++            when (status) {
++                FeatureStatus.UNAVAILABLE -> return AiResult.Unavailable("status_unavailable")
++                FeatureStatus.DOWNLOADING -> return AiResult.Downloading
++                FeatureStatus.DOWNLOADABLE -> {
++                    onDownloading()
++                    val downloaded = download(client::downloadFeature)
++                    if (downloaded != null) {
++                        keepOpenForDownload = downloaded == AiResult.Downloading
++                        return downloaded
++                    }
++                }
++                FeatureStatus.AVAILABLE -> Unit
++                else -> return AiResult.Unavailable("status_$status")
++            }
++            val result = await(client.runInference(RewritingRequest.builder(text).build()), INFERENCE_TIMEOUT_SEC)
++            val best = result?.results?.firstOrNull()?.text?.trim()
++            return if (best.isNullOrEmpty()) AiResult.Error("empty") else AiResult.Success(best)
++        } finally {
++            if (!keepOpenForDownload) closeClient(closer)
++        }
++    }
++
++    /** Triggers an on-device model download. Returns null when ready to run inference immediately,
++     * [AiResult.Downloading] if the download is still running past our wait window, or an error/unavailable result. */
++    private fun download(start: (DownloadCallback) -> ListenableFuture<Void>): AiResult? {
++        var failed: GenAiException? = null
++        val callback = object : DownloadCallback {
++            override fun onDownloadStarted(bytesToDownload: Long) = Unit
++            override fun onDownloadProgress(totalBytesDownloaded: Long) = Unit
++            override fun onDownloadCompleted() = Unit
++            override fun onDownloadFailed(e: GenAiException) { failed = e }
++        }
++        return try {
++            await(start(callback), DOWNLOAD_WAIT_SEC)
++            failed?.let(::classifyFailure)
++        } catch (_: TimeoutException) {
++            // Keep AICore downloading in the background; let the user know to try again shortly.
++            AiResult.Downloading
++        }
++    }
++
++    private fun <T> await(future: ListenableFuture<T>, timeoutSec: Long): T? {
++        synchronized(lock) { inFlight = future }
++        return try {
++            future.get(timeoutSec, TimeUnit.SECONDS)
++        } finally {
++            synchronized(lock) { if (inFlight === future) inFlight = null }
++        }
++    }
++
++    private fun replaceClient(next: () -> Unit) {
++        val previous = synchronized(lock) {
++            val old = openClose
++            openClose = next
++            old
++        }
++        if (previous != null && previous !== next) runCatching { previous() }
++    }
++
++    private fun closeClient(closer: () -> Unit) {
++        synchronized(lock) { if (openClose === closer) openClose = null }
++        runCatching { closer() }
++    }
++
++    private fun classifyFailure(t: Throwable): AiResult {
++        val root = if (t is ExecutionException && t.cause != null) t.cause!! else t
++        return when (root) {
++            is CancellationException, is InterruptedException -> AiResult.Error("cancelled")
++            is TimeoutException -> AiResult.Error("timeout")
++            is GenAiException -> AiResult.Unavailable("genai_${root.errorCode}")
++            is SecurityException, is IllegalStateException, is UnsupportedOperationException, is LinkageError ->
++                AiResult.Unavailable(root.javaClass.simpleName)
++            else -> AiResult.Unavailable(root.javaClass.simpleName)
++        }
++    }
++
++    private fun proofreaderLanguage(code: String?): Int = when (code?.lowercase()) {
++        "de" -> ProofreaderOptions.Language.GERMAN
++        "es" -> ProofreaderOptions.Language.SPANISH
++        "fr" -> ProofreaderOptions.Language.FRENCH
++        "it" -> ProofreaderOptions.Language.ITALIAN
++        "ja" -> ProofreaderOptions.Language.JAPANESE
++        "ko" -> ProofreaderOptions.Language.KOREAN
++        else -> ProofreaderOptions.Language.ENGLISH
++    }
++
++    private fun rewriterLanguage(code: String?): Int = when (code?.lowercase()) {
++        "de" -> RewriterOptions.Language.GERMAN
++        "es" -> RewriterOptions.Language.SPANISH
++        "fr" -> RewriterOptions.Language.FRENCH
++        "it" -> RewriterOptions.Language.ITALIAN
++        "ja" -> RewriterOptions.Language.JAPANESE
++        "ko" -> RewriterOptions.Language.KOREAN
++        else -> RewriterOptions.Language.ENGLISH
++    }
++
++    private companion object {
++        const val STATUS_TIMEOUT_SEC = 10L
++        const val DOWNLOAD_WAIT_SEC = 20L
++        const val INFERENCE_TIMEOUT_SEC = 30L
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 9937893..4261c5f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -22,6 +22,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+         Home(R.string.keyboard_menu), Style(R.string.keyboard_menu_style), Language(R.string.keyboard_menu_language),
+         NextDictation(R.string.keyboard_menu_next_dictation), Feedback(R.string.keyboard_menu_feedback),
+         Accents(R.string.keyboard_menu_accents), Clipboard(R.string.keyboard_menu_clipboard),
++        Ai(R.string.hexplus_ai_title),
+     }
+     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+     private var page = Page.Home
+@@ -52,10 +53,14 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+         return s(R.string.keyboard_menu_automatic) + if (choices) " · " + among.joinToString(s(R.string.language_list_separator)) { it.label } else ""
+     }
+     /** More characters came from a key, so going back leaves the menu. */
+-    fun back() { if (page == Page.Home || page == Page.Accents || page == Page.Clipboard && direct) close() else home() }
++    fun back() { if (page == Page.Home || page == Page.Accents || (page == Page.Clipboard || page == Page.Ai) && direct) close() else home() }
+     fun clipboardPage(direct: Boolean) {
+         this.direct = direct; clipboard.holding = null; clipboard.clearing = false; show(Page.Clipboard)
+     }
++    /** Hex+ › AI Quick Fix & Rewrite page: Quick Fix plus rewrite tones. */
++    fun aiPage(direct: Boolean) {
++        this.direct = direct; show(Page.Ai)
++    }
+ 
+     private fun show(next: Page) {
+         // The Clipboard page redraws in place after a hold, Pin or Clear: it keeps its scroll.
+@@ -120,6 +125,12 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+             }
+             Page.Accents -> Unit
+             Page.Clipboard -> clipboard.fill()
++            Page.Ai -> {
++                row(s(R.string.hexplus_ai_quick_fix), s(R.string.hexplus_ai_quick_fix_detail)) { close(); ime.runAi(AiAction.QuickFix) }
++                row(s(R.string.hexplus_ai_shorter), s(R.string.hexplus_ai_rewrite)) { close(); ime.runAi(AiAction.Shorter) }
++                row(s(R.string.hexplus_ai_formal), s(R.string.hexplus_ai_rewrite)) { close(); ime.runAi(AiAction.Formal) }
++                row(s(R.string.hexplus_ai_friendly), s(R.string.hexplus_ai_rewrite)) { close(); ime.runAi(AiAction.Friendly) }
++            }
+         }
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 775bcf7..6fafbca 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -69,6 +69,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val measurePaint = TextPaint()
+     private val dividers = List(2) { View(context) }
+     private var offered = arrayOfNulls<String>(3)
++    // Hex+ › AI Quick Fix & Rewrite: opens the AI action menu on eligible fields.
++    private val aiKey = toolButton(R.drawable.ic_ai, R.string.hexplus_ai) { host.openAi() }
+     private val menuKey = TextView(context)
+     // The tools in the hint's place while the strip has nothing else to show (Labs › Keyboard ›
+     // Keyboard tools): emoji, paste, Hex's Keyboard settings and undo of the last autocorrection.
+@@ -233,6 +235,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         copyRow.addView(copyClose, LinearLayout.LayoutParams(dp(40), -1))
+         copyRow.visibility = GONE
+         idleRow.addView(copyRow, LinearLayout.LayoutParams(0, -1, 1f))
++        aiKey.visibility = GONE
++        idleRow.addView(aiKey, LinearLayout.LayoutParams(dp(38), -1))
+         menuKey.apply {
+             useInter(550); gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
+             setOnClickListener { host.flushRollover(); if (choosing) host.closeMenu() else host.openMenu() }
+@@ -484,6 +488,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolClipboard.visibility = if (StripTool.Clipboard in tools) VISIBLE else GONE
+         toolUndo.visibility = if (StripTool.Undo in tools) VISIBLE else GONE
+         statusText.visibility = if (idle && !show && !chips && (!undo || spoken) && !noted && tools.isEmpty() && fresh == null) VISIBLE else GONE
++        aiKey.visibility = if (idle && !choosing && !chips && !compact && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
+         menuKey.text = context.getString(when {
+             choosing -> R.string.keyboard_menu_done
+             show || shared || chips -> R.string.keyboard_menu_more
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 977015a..fe088ea 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -279,6 +279,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var screenshotsInClipboard: Boolean
+         get() = prefs.getBoolean(SCREENSHOTS_IN_CLIPBOARD, false)
+         set(value) { prefs.edit().putBoolean(SCREENSHOTS_IN_CLIPBOARD, value).apply() }
++    /** Hex+ › AI Quick Fix & Rewrite: shows the AI button in the strip on eligible fields. On by default. */
++    var aiQuickFix: Boolean
++        get() = prefs.getBoolean(AI_QUICK_FIX, true)
++        set(value) { prefs.edit().putBoolean(AI_QUICK_FIX, value).apply() }
+     /** Settings › Keyboard › Height: Normal until another step is chosen. */
+     var height: KeyboardHeight
+         get() = KeyboardHeight.of(prefs.getString(HEIGHT, null))
+@@ -328,6 +332,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val NUMBER_ROW = "numberRow"
+         const val UNFOLDED_WIDTH = "hexPlusUnfoldedWidth"
+         const val SCREENSHOTS_IN_CLIPBOARD = "hexPlusScreenshots"
++        const val AI_QUICK_FIX = "hexPlusAiQuickFix"
+         const val LOCAL_CURRENCY = "localCurrency"
+         const val EMOJI_SUGGESTIONS = "emojiSuggestions"
+         const val EMOJI_SEARCH = "emojiSearch"
+diff --git a/android/app/src/main/res/drawable/ic_ai.xml b/android/app/src/main/res/drawable/ic_ai.xml
+new file mode 100644
+index 0000000..98974e9
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_ai.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M10.5,3.5 L12.1,8.9 L17.5,10.5 L12.1,12.1 L10.5,17.5 L8.9,12.1 L3.5,10.5 L8.9,8.9 Z M18,14 L18.8,16.2 L21,17 L18.8,17.8 L18,20 L17.2,17.8 L15,17 L17.2,16.2 Z" android:strokeColor="#FFFFFF" android:strokeWidth="1.7" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index b229102..807c65a 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -125,6 +125,28 @@
+     <string name="hexplus_screenshots_detail" translatable="false">The Clipboard page shows screenshots from the last hour. Tap one to paste it. Needs access to your photos</string>
+     <string name="hexplus_screenshot" translatable="false">Screenshot</string>
+     <string name="hexplus_screenshot_copied" translatable="false">This app doesn\'t take images here. Screenshot copied: hold the field to paste</string>
++    <string name="hexplus_ai" translatable="false">AI tools</string>
++    <string name="hexplus_ai_title" translatable="false">AI</string>
++    <string name="hexplus_ai_button" translatable="false">AI Quick Fix &amp; Rewrite</string>
++    <string name="hexplus_ai_button_detail" translatable="false">Show the AI button in the strip for on-device Quick Fix and Rewrite</string>
++    <string name="hexplus_ai_quick_fix" translatable="false">Quick Fix</string>
++    <string name="hexplus_ai_quick_fix_detail" translatable="false">Spelling &amp; grammar</string>
++    <string name="hexplus_ai_shorter" translatable="false">Shorter</string>
++    <string name="hexplus_ai_formal" translatable="false">More formal</string>
++    <string name="hexplus_ai_friendly" translatable="false">Friendlier</string>
++    <string name="hexplus_ai_rewrite" translatable="false">Rewrite</string>
++    <string name="hexplus_ai_fixing" translatable="false">Fixing…</string>
++    <string name="hexplus_ai_rewriting" translatable="false">Rewriting…</string>
++    <string name="hexplus_ai_downloading" translatable="false">Downloading on-device AI…</string>
++    <string name="hexplus_ai_downloading_wait" translatable="false">On-device AI is downloading. Try again soon</string>
++    <string name="hexplus_ai_unavailable" translatable="false">On-device AI isn\'t available here</string>
++    <string name="hexplus_ai_empty" translatable="false">Nothing to fix here</string>
++    <string name="hexplus_ai_too_long" translatable="false">Select up to 1,000 characters</string>
++    <string name="hexplus_ai_no_change" translatable="false">Looks good already</string>
++    <string name="hexplus_ai_fixed_undo" translatable="false">Fixed · Tap to undo</string>
++    <string name="hexplus_ai_rewritten_undo" translatable="false">Rewritten · Tap to undo</string>
++    <string name="hexplus_ai_changed" translatable="false">Text changed, skipped</string>
++    <string name="hexplus_ai_failed" translatable="false">AI couldn\'t run. Try again</string>
+     <string name="keyboard_height_extra_short">Extra short</string>
+     <string name="keyboard_height_short">Short</string>
+     <string name="keyboard_height_mid_short">Mid-short</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/AiTextTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/AiTextTest.kt
+new file mode 100644
+index 0000000..1de6b49
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/AiTextTest.kt
+@@ -0,0 +1,68 @@
++package ly.anoma.hex.keyboard
++
++import android.text.InputType
++import android.view.inputmethod.EditorInfo
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class AiTextTest {
++    @Test fun passwordAndNoLearningFieldsAreNeverEligible() {
++        val text = InputType.TYPE_CLASS_TEXT
++        assertTrue(AiText.eligible(text, 0))
++        assertTrue(AiText.eligible(text or InputType.TYPE_TEXT_FLAG_MULTI_LINE, 0))
++        assertFalse(AiText.eligible(text or InputType.TYPE_TEXT_VARIATION_PASSWORD, 0))
++        assertFalse(AiText.eligible(text or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, 0))
++        assertFalse(AiText.eligible(text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD, 0))
++        assertFalse(AiText.eligible(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD, 0))
++        assertFalse(AiText.eligible(text, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
++        assertFalse(AiText.eligible(InputType.TYPE_NULL, 0))
++    }
++
++    @Test fun selectionWinsOverBeforeCursorAndPreservesWhitespace() {
++        val extracted = AiText.extractTarget("  teh quick fox ", "ignored before cursor")
++        assertTrue(extracted is AiExtraction.Ready)
++        val ready = extracted as AiExtraction.Ready
++        assertTrue(ready.fromSelection)
++        assertEquals("  teh quick fox ", ready.original)
++        assertEquals("teh quick fox", ready.core)
++        assertEquals("  The quick fox. ", ready.buildReplacement("The quick fox."))
++    }
++
++    @Test fun oversizedSelectionFailsSoft() {
++        val huge = "a".repeat(AiText.MAX_CHARS + 1)
++        assertEquals(AiExtraction.TooLong, AiText.extractTarget(huge, "short"))
++    }
++
++    @Test fun extractsCurrentParagraphBeforeCursor() {
++        val extracted = AiText.extractTarget(null, "First paragraph.\nSecond teh sentnce ")
++        assertTrue(extracted is AiExtraction.Ready)
++        val ready = extracted as AiExtraction.Ready
++        assertFalse(ready.fromSelection)
++        assertEquals("Second teh sentnce ", ready.original)
++        assertEquals("Second teh sentnce", ready.core)
++        assertEquals("Second the sentence. ", ready.buildReplacement("  Second the sentence.  "))
++    }
++
++    @Test fun blankSelectionOrNewlineReturnsEmpty() {
++        assertEquals(AiExtraction.Empty, AiText.extractTarget("   ", "hello"))
++        assertEquals(AiExtraction.Empty, AiText.extractTarget(null, "first line\n"))
++        assertEquals(AiExtraction.Empty, AiText.extractTarget(null, "   "))
++        assertEquals(AiExtraction.Empty, AiText.extractTarget(null, null))
++    }
++
++    @Test fun longParagraphCapsAtLimitOnSentenceBoundary() {
++        val first = "A".repeat(400) + ". "
++        val second = "Second sentence with a typo here."
++        val filler = "word ".repeat(140) // 700 chars
++        val paragraph = first + filler + second
++        assertTrue(paragraph.length > AiText.MAX_CHARS)
++        val extracted = AiText.extractTarget(null, paragraph) as AiExtraction.Ready
++        assertTrue(extracted.original.length <= AiText.MAX_CHARS)
++        assertTrue(extracted.original.endsWith(second))
++        assertTrue(paragraph.endsWith(extracted.original))
++        // Should not split the word "word" in half.
++        assertTrue(extracted.core.startsWith("word "))
++    }
++}
