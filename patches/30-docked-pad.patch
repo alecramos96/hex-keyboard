@@ -1,0 +1,186 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPads.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPads.kt
+index e25d5ffa5..b4b7e0a11 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPads.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPads.kt
+@@ -2,6 +2,7 @@ package ly.anoma.hex.keyboard
+ 
+ import android.text.InputType
+ import ly.anoma.hex.R
++import ly.anoma.hex.typing.UnfoldedWidth
+ 
+ /** Gboard's pads (black box, Pixel 8 emulator, API 36): number fields, PINs, phone numbers and their
+  * symbols, dates and times, and the number pad Gboard's symbol page opens with its 1234 key. */
+@@ -100,3 +101,50 @@ internal object KeyPads {
+         }
+     }
+ }
++
++/** Hex+ › Docked pad geometry on wide screens: docks numeric, phone and date pads to one edge
++ * (following the unfolded layout and thumb-side preference) instead of stretching across the full width. */
++internal object PadDock {
++    /** Comfortable thumb-side width for 4-column numeric, PIN, phone and date/time pads, in dp. */
++    const val FOUR_COL_DP = 360
++    /** Comfortable width for the 10-cell symbol number pad, matching a phone keyboard's width, in dp. */
++    const val SYMBOLS_PAD_DP = UnfoldedWidth.KEYS_DP
++
++    enum class Side { None, Left, Right }
++
++    /** Which edge a pad docks to inside KeyPlaneView on a wide screen.
++     * Left, Right and Center are already constrained to phone width by KeyboardView; Split and Full
++     * span the full display width, so pads dock to the dominant thumb edge (following hexKeyLeft). */
++    fun side(unfolded: UnfoldedWidth, smallestScreenWidthDp: Int, hexKeyLeft: Boolean): Side {
++        if (!UnfoldedWidth.applies(smallestScreenWidthDp)) return Side.None
++        return when (unfolded) {
++            UnfoldedWidth.Full, UnfoldedWidth.Split -> if (hexKeyLeft) Side.Left else Side.Right
++            UnfoldedWidth.Left, UnfoldedWidth.Right, UnfoldedWidth.Center -> Side.None
++        }
++    }
++
++    /** Desired docked width for [pad] in dp. */
++    fun widthDp(pad: Pad): Int = if (pad == Pad.Symbols) SYMBOLS_PAD_DP else FOUR_COL_DP
++
++    /** Left and right padding in pixels to apply to the pad rows inside a container of [availableWidthPx]. */
++    fun paddingPx(
++        pad: Pad?,
++        unfolded: UnfoldedWidth,
++        smallestScreenWidthDp: Int,
++        hexKeyLeft: Boolean,
++        availableWidthPx: Int,
++        density: Float,
++    ): Pair<Int, Int> {
++        if (pad == null || availableWidthPx <= 0) return 0 to 0
++        val dockSide = side(unfolded, smallestScreenWidthDp, hexKeyLeft)
++        if (dockSide == Side.None) return 0 to 0
++        val targetPx = (widthDp(pad) * density).toInt()
++        val spare = (availableWidthPx - targetPx).coerceAtLeast(0)
++        if (spare == 0) return 0 to 0
++        return when (dockSide) {
++            Side.Left -> 0 to spare
++            Side.Right -> spare to 0
++            Side.None -> 0 to 0
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 207c41f35..e35677635 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -468,6 +468,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         clearCallout(); endSlide(); cancelSwipe(); grid = null; letters.clear(); caseKeys.clear(); slides.clear(); shiftIcon = null
+         rows.removeAllViews()
+         page.pad?.let { showPad(page, it); return }
++        applyPadDock(null, width)
+         bottom.visibility = VISIBLE
+         layBottom(page)
+         val symbols = page.symbols
+@@ -638,6 +639,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+      * and the number pad of its symbol page): its keys 53.3 dp tall on the letters' rows. */
+     private fun showPad(page: KeyboardPage, pad: Pad) {
+         bottom.visibility = GONE
++        applyPadDock(pad, width)
+         val cells = KeyPads.cells(pad)
+         // With the number row on, the symbol pad's three rows take the number row's height too ([bands]).
+         val steps = bands(page).map { it.pitch }
+@@ -1304,6 +1306,30 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         return TouchPlane(signature, keys.map { it.key }.toCharArray(), caps.toTypedArray(), cells.toTypedArray(),
+             keys.map { (c, _) -> lines.indexOfFirst { c in it } }.toIntArray(), pitchX, pitchY)
+     }
++    /** Hex+ › Docked pad: docks numeric, phone and date pads to the thumb edge on wide screens. */
++    private fun applyPadDock(pad: Pad?, availableWidthPx: Int) {
++        val (left, right) = PadDock.paddingPx(
++            pad = pad,
++            unfolded = host.unfolded,
++            smallestScreenWidthDp = resources.configuration.smallestScreenWidthDp,
++            hexKeyLeft = ime.feedback.hexKeyLeft,
++            availableWidthPx = availableWidthPx,
++            density = density,
++        )
++        if (rows.paddingLeft != left || rows.paddingRight != right) {
++            rows.setPadding(left, 0, right, 0)
++        }
++    }
++
++    /** Labs › Keyboard › Hex key on the left changed: flip a docked pad to the new dominant edge. */
++    fun padSideChanged() = applyPadDock(current?.pad, width)
++
++    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
++        val available = MeasureSpec.getSize(widthMeasureSpec)
++        if (available > 0) applyPadDock(current?.pad, available)
++        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
++    }
++
+     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+         super.onLayout(changed, l, t, r, b)
+         if (changed) grid = null
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index b71098f71..611b69e9e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -180,8 +180,11 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         }
+         tap(context, ime.feedback.haptics, cue)
+     }
+-    /** Labs › Keyboard › Hex key on the left changed: the strip moves its Hex key to that end. */
+-    fun hexKeySideChanged() = strip.placeHexKey()
++    /** Labs › Keyboard › Hex key on the left changed: the strip moves its Hex key and any docked pad follows. */
++    fun hexKeySideChanged() {
++        strip.placeHexKey()
++        keys.padSideChanged()
++    }
+     fun setLevel(value: Float) = strip.setLevel(value)
+     fun flushRollover() = keys.flushRollover()
+     fun cancelGestures() { strip.cancelGestures(); keys.cancelGestures() }
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/PadDockTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/PadDockTest.kt
+new file mode 100644
+index 000000000..54647211e
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/PadDockTest.kt
+@@ -0,0 +1,48 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.typing.UnfoldedWidth
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class PadDockTest {
++    @Test
++    fun narrowScreenNeverDocksPads() {
++        for (mode in UnfoldedWidth.entries) {
++            assertEquals(PadDock.Side.None, PadDock.side(mode, 411, hexKeyLeft = false))
++            assertEquals(PadDock.Side.None, PadDock.side(mode, 411, hexKeyLeft = true))
++            assertEquals(0 to 0, PadDock.paddingPx(Pad.Number, mode, 411, false, 1080, 2.5f))
++        }
++    }
++
++    @Test
++    fun splitAndFullDockToDominantThumbEdgeOnWideScreens() {
++        assertEquals(PadDock.Side.Right, PadDock.side(UnfoldedWidth.Split, 700, hexKeyLeft = false))
++        assertEquals(PadDock.Side.Left, PadDock.side(UnfoldedWidth.Split, 700, hexKeyLeft = true))
++        assertEquals(PadDock.Side.Right, PadDock.side(UnfoldedWidth.Full, 700, hexKeyLeft = false))
++        assertEquals(PadDock.Side.Left, PadDock.side(UnfoldedWidth.Full, 700, hexKeyLeft = true))
++
++        // Left, Center and Right are already constrained to phone width by KeyboardView.
++        assertEquals(PadDock.Side.None, PadDock.side(UnfoldedWidth.Left, 700, hexKeyLeft = false))
++        assertEquals(PadDock.Side.None, PadDock.side(UnfoldedWidth.Center, 700, hexKeyLeft = false))
++        assertEquals(PadDock.Side.None, PadDock.side(UnfoldedWidth.Right, 700, hexKeyLeft = false))
++    }
++
++    @Test
++    fun paddingPxDocksNumericPhoneAndDatePadsWithoutStretching() {
++        // 840 dp screen at density 2.0 = 1680 px.
++        val density = 2f
++        val widthPx = 1680
++        val fourColSpare = widthPx - (PadDock.FOUR_COL_DP * density).toInt()
++        val symbolsSpare = widthPx - (PadDock.SYMBOLS_PAD_DP * density).toInt()
++
++        for (pad in listOf(Pad.Number, Pad.Pin, Pad.Phone, Pad.PhoneSymbols, Pad.Date, Pad.Time, Pad.DateTime)) {
++            assertEquals(fourColSpare to 0, PadDock.paddingPx(pad, UnfoldedWidth.Split, 700, hexKeyLeft = false, widthPx, density))
++            assertEquals(0 to fourColSpare, PadDock.paddingPx(pad, UnfoldedWidth.Split, 700, hexKeyLeft = true, widthPx, density))
++            assertEquals(fourColSpare to 0, PadDock.paddingPx(pad, UnfoldedWidth.Full, 700, hexKeyLeft = false, widthPx, density))
++        }
++
++        assertEquals(symbolsSpare to 0, PadDock.paddingPx(Pad.Symbols, UnfoldedWidth.Split, 700, hexKeyLeft = false, widthPx, density))
++        assertEquals(0 to symbolsSpare, PadDock.paddingPx(Pad.Symbols, UnfoldedWidth.Split, 700, hexKeyLeft = true, widthPx, density))
++        assertEquals(0 to 0, PadDock.paddingPx(null, UnfoldedWidth.Split, 700, hexKeyLeft = false, widthPx, density))
++    }
++}

@@ -47,6 +47,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 
 ## Changelog (newest first)
 
+- 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `30-docked-pad`. Dock numeric, PIN, phone, date/time and symbol number pads to the dominant thumb edge on wide unfolded screens (following Unfolded width and Hex key side) instead of stretching across the full width.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `29-per-screen-size`. Separate cover and inner screen keyboard height and number-row preferences remembered per display (600 dp+ wide detection), with Unfolded height under Keyboard settings and Unfolded number row under Labs › Keyboard.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `28-layout-picker`. Replace the cycling Unfolded width entry in Keyboard settings with illustrated layout choices (Full, Split, Left, Centre, Right) drawn in miniature screen previews with a highlighted selected-state border and checkmark indicator.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `27-unfolded-strip`. In Split mode on wide screens, place suggestions above the dominant thumb half (following Hex key side) and tools above the other half, while keeping dictation recording controls centred and capped at 480 dp.
