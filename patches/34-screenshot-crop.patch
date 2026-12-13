@@ -1,0 +1,712 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
+index 8227942c7..498b1aab6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
+@@ -22,7 +22,8 @@ import kotlin.math.roundToInt
+ internal class ClipboardPage(private val context: Context, private val body: LinearLayout,
+                              private val paste: (String) -> Unit, private val redraw: () -> Unit,
+                              private val pasteShot: (android.net.Uri) -> Unit = {}, private val shots: () -> Boolean = { false },
+-                             private val queue: PasteQueue = PasteQueue(), private val doneQueue: () -> Unit = {}) {
++                             private val queue: PasteQueue = PasteQueue(), private val doneQueue: () -> Unit = {},
++                             private val cropShot: (android.net.Uri) -> Unit = {}) {
+     /** The text held for Pin and Delete, whether Clear is asking, and whether Queue selection mode is active. */
+     var holding: String? = null
+     var clearing = false
+@@ -46,7 +47,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+         body.addView(View(context), LinearLayout.LayoutParams(-1, dp(KeyboardMetrics.GAP)))
+     }
+ 
+-    /** Hex+ › Screenshots in clipboard: the last hour's screenshots in a row above the texts; a tap pastes one. */
++    /** Hex+ › Screenshots in clipboard: the last hour's screenshots in a row above the texts; tap pastes, hold crops locally. */
+     private fun screenshots() {
+         if (!shots()) return
+         val found = RecentScreenshots.latest(context)
+@@ -57,8 +58,13 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+             val image = android.widget.ImageView(context).apply {
+                 scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                 clipToOutline = true; background = keyShape(false)
+-                contentDescription = s(R.string.hexplus_screenshot)
+-                isFocusable = true; setOnClickListener { pasteShot(uri) }
++                contentDescription = s(R.string.hexplus_screenshot_hint)
++                isFocusable = true
++                setOnClickListener { pasteShot(uri) }
++                setOnLongClickListener { cropShot(uri); true }
++                ViewCompat.addAccessibilityAction(this, s(R.string.hexplus_screenshot_crop)) { _, _ ->
++                    cropShot(uri); true
++                }
+             }
+             row.addView(image, LinearLayout.LayoutParams(size, size).apply { marginEnd = dp(KeyboardMetrics.GAP) })
+             Thread { RecentScreenshots.thumbnail(context, uri, size)?.let { b -> image.post { image.setImageBitmap(b) } } }.start()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 0cf3b0ed0..1fde1213a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -290,6 +290,12 @@ class HexKeyboard : InputMethodService() {
+         if (!RecentScreenshots.paste(this, shot, currentInputEditorInfo, currentInputConnection))
+             android.widget.Toast.makeText(this, R.string.hexplus_screenshot_copied, android.widget.Toast.LENGTH_SHORT).show()
+     }
++    /** Hex+ › Crop screenshot locally: inserts an already-cropped FileProvider screenshot into the field. */
++    internal fun pastePreparedScreenshot(shared: android.net.Uri, mime: String) {
++        if (engine.secure) return
++        if (!RecentScreenshots.pastePrepared(this, shared, mime, currentInputEditorInfo, currentInputConnection))
++            android.widget.Toast.makeText(this, R.string.hexplus_screenshot_copied, android.widget.Toast.LENGTH_SHORT).show()
++    }
+     internal fun pasteCopied(text: String) {
+         if (engine.secure) return
+         if (currentInputConnection?.commitText(text, 1) == true) engine.pasted()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt
+index a767c7e8b..eb2b23540 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt
+@@ -7,6 +7,7 @@ import android.content.ContentUris
+ import android.content.Context
+ import android.content.pm.PackageManager
+ import android.graphics.Bitmap
++import android.graphics.ImageDecoder
+ import android.net.Uri
+ import android.provider.MediaStore
+ import android.util.Size
+@@ -26,6 +27,8 @@ internal object RecentScreenshots {
+     const val WINDOW_MS = 60 * 60 * 1000L
+     const val SHOWN = 3
+     private const val SHARED = "shots-out"
++    private const val PREVIEW_MAX_DIM = 1024
++    private const val EXPORT_MAX_DIM = 4096
+ 
+     fun permitted(context: Context) =
+         context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+@@ -51,11 +54,55 @@ internal object RecentScreenshots {
+     fun thumbnail(context: Context, uri: Uri, px: Int): Bitmap? =
+         runCatching { context.contentResolver.loadThumbnail(uri, Size(px, px), null) }.getOrNull()
+ 
++    /** Hex+ › Crop screenshot locally: decodes a bounded preview bitmap on device with software allocation. */
++    fun decodePreview(context: Context, uri: Uri, maxDim: Int = PREVIEW_MAX_DIM): Bitmap? = runCatching {
++        val source = ImageDecoder.createSource(context.contentResolver, uri)
++        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
++            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
++            val sample = CropRect.sampleSizeFor(info.size.width, info.size.height, maxDim)
++            if (sample > 1) decoder.setTargetSampleSize(sample)
++        }
++    }.getOrNull()
++
++    /** Hex+ › Crop screenshot locally: crops [shot] to [rect] into Hex's private cache, ready for [pastePrepared].
++     * All decoding and encoding happen locally on device; nothing is uploaded. */
++    fun prepareCropped(context: Context, shot: Uri, rect: CropRect): Pair<Uri, String>? = runCatching {
++        if (rect.isFull) {
++            val mime = runCatching { context.contentResolver.getType(shot) }.getOrNull() ?: "image/png"
++            return@runCatching share(context, shot, mime)?.let { it to mime }
++        }
++        val source = ImageDecoder.createSource(context.contentResolver, shot)
++        val full = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
++            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
++            val sample = CropRect.sampleSizeFor(info.size.width, info.size.height, EXPORT_MAX_DIM)
++            if (sample > 1) decoder.setTargetSampleSize(sample)
++        }
++        try {
++            val b = rect.pixelBounds(full.width, full.height)
++            val cropped = Bitmap.createBitmap(full, b.x, b.y, b.width, b.height)
++            try {
++                val dir = File(context.cacheDir, SHARED).apply { mkdirs(); listFiles()?.forEach(File::delete) }
++                val out = File(dir, "screenshot-crop-${System.currentTimeMillis()}.png")
++                out.outputStream().use { cropped.compress(Bitmap.CompressFormat.PNG, 100, it) }
++                FileProvider.getUriForFile(context, context.packageName + ".words", out) to "image/png"
++            } finally {
++                if (cropped !== full && !cropped.isRecycled) cropped.recycle()
++            }
++        } finally {
++            if (!full.isRecycled) full.recycle()
++        }
++    }.getOrNull()
++
+     /** Puts [shot] in the field: as an image where the editor takes one (messaging apps), else on Android's clipboard so
+      * a long press pastes it. Returns whether it went into the field. */
+     fun paste(context: Context, shot: Uri, editor: EditorInfo?, connection: InputConnection?): Boolean {
+         val mime = runCatching { context.contentResolver.getType(shot) }.getOrNull() ?: "image/png"
+         val shared = share(context, shot, mime) ?: return false
++        return pastePrepared(context, shared, mime, editor, connection)
++    }
++
++    /** Inserts a locally prepared FileProvider screenshot [shared] into the active editor or copies it to clipboard. */
++    fun pastePrepared(context: Context, shared: Uri, mime: String, editor: EditorInfo?, connection: InputConnection?): Boolean {
+         val takes = editor != null &&
+             EditorInfoCompat.getContentMimeTypes(editor).any { android.content.ClipDescription.compareMimeTypes(mime, it) }
+         if (takes && connection != null) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ScreenshotCrop.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ScreenshotCrop.kt
+new file mode 100644
+index 000000000..02d04eb48
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ScreenshotCrop.kt
+@@ -0,0 +1,161 @@
++package ly.anoma.hex.keyboard
++
++import kotlin.math.abs
++import kotlin.math.hypot
++import kotlin.math.roundToInt
++
++/** Hex+ › Local screenshot cropping geometry (pure math, normalized [0..1] image coordinates). */
++internal data class CropRect(
++    val left: Float,
++    val top: Float,
++    val right: Float,
++    val bottom: Float,
++) {
++    val width: Float get() = right - left
++    val height: Float get() = bottom - top
++
++    val isFull: Boolean
++        get() = left <= FULL_EPS && top <= FULL_EPS && right >= 1f - FULL_EPS && bottom >= 1f - FULL_EPS
++
++    fun clamped(minSpan: Float = MIN_SPAN): CropRect {
++        val span = minSpan.coerceIn(0.01f, 1f)
++        var l = left.coerceIn(0f, 1f - span)
++        var t = top.coerceIn(0f, 1f - span)
++        var r = right.coerceIn(l + span, 1f)
++        var b = bottom.coerceIn(t + span, 1f)
++        if (r - l < span) l = (r - span).coerceAtLeast(0f)
++        if (b - t < span) t = (b - span).coerceAtLeast(0f)
++        return CropRect(l, t, r, b)
++    }
++
++    /** Applies a normalized drag delta for [handle], preserving bounds and minimum crop size. */
++    fun drag(handle: CropHandle, dx: Float, dy: Float, minSpan: Float = MIN_SPAN): CropRect {
++        val span = minSpan.coerceIn(0.01f, 1f)
++        return when (handle) {
++            CropHandle.Move -> {
++                val w = width.coerceIn(span, 1f)
++                val h = height.coerceIn(span, 1f)
++                val nl = (left + dx).coerceIn(0f, 1f - w)
++                val nt = (top + dy).coerceIn(0f, 1f - h)
++                CropRect(nl, nt, nl + w, nt + h)
++            }
++            CropHandle.TopLeft -> CropRect(
++                left = (left + dx).coerceIn(0f, right - span),
++                top = (top + dy).coerceIn(0f, bottom - span),
++                right = right,
++                bottom = bottom,
++            )
++            CropHandle.TopRight -> CropRect(
++                left = left,
++                top = (top + dy).coerceIn(0f, bottom - span),
++                right = (right + dx).coerceIn(left + span, 1f),
++                bottom = bottom,
++            )
++            CropHandle.BottomLeft -> CropRect(
++                left = (left + dx).coerceIn(0f, right - span),
++                top = top,
++                right = right,
++                bottom = (bottom + dy).coerceIn(top + span, 1f),
++            )
++            CropHandle.BottomRight -> CropRect(
++                left = left,
++                top = top,
++                right = (right + dx).coerceIn(left + span, 1f),
++                bottom = (bottom + dy).coerceIn(top + span, 1f),
++            )
++            CropHandle.Left -> copy(left = (left + dx).coerceIn(0f, right - span))
++            CropHandle.Right -> copy(right = (right + dx).coerceIn(left + span, 1f))
++            CropHandle.Top -> copy(top = (top + dy).coerceIn(0f, bottom - span))
++            CropHandle.Bottom -> copy(bottom = (bottom + dy).coerceIn(top + span, 1f))
++        }
++    }
++
++    /** Maps this normalized rectangle onto integer pixel bounds for a bitmap of [imageWidth] x [imageHeight]. */
++    fun pixelBounds(imageWidth: Int, imageHeight: Int): PixelCrop {
++        val w = imageWidth.coerceAtLeast(1)
++        val h = imageHeight.coerceAtLeast(1)
++        val c = clamped()
++        val x = (c.left * w).roundToInt().coerceIn(0, w - 1)
++        val y = (c.top * h).roundToInt().coerceIn(0, h - 1)
++        val x2 = (c.right * w).roundToInt().coerceIn(x + 1, w)
++        val y2 = (c.bottom * h).roundToInt().coerceIn(y + 1, h)
++        return PixelCrop(x = x, y = y, width = x2 - x, height = y2 - y)
++    }
++
++    companion object {
++        const val MIN_SPAN = 0.08f
++        private const val FULL_EPS = 0.002f
++        val FULL = CropRect(0f, 0f, 1f, 1f)
++
++        /** Chooses which handle (corner, edge, or interior) a touch at ([x], [y]) grabs. */
++        fun hitTest(
++            x: Float,
++            y: Float,
++            left: Float,
++            top: Float,
++            right: Float,
++            bottom: Float,
++            slop: Float,
++        ): CropHandle? {
++            val corners = listOf(
++                CropHandle.TopLeft to hypot(x - left, y - top),
++                CropHandle.TopRight to hypot(x - right, y - top),
++                CropHandle.BottomLeft to hypot(x - left, y - bottom),
++                CropHandle.BottomRight to hypot(x - right, y - bottom),
++            )
++            val bestCorner = corners.minByOrNull { it.second }
++            if (bestCorner != null && bestCorner.second <= slop) return bestCorner.first
++
++            val inY = y in (top - slop)..(bottom + slop)
++            val inX = x in (left - slop)..(right + slop)
++            val edges = buildList {
++                if (inY && abs(x - left) <= slop) add(CropHandle.Left to abs(x - left))
++                if (inY && abs(x - right) <= slop) add(CropHandle.Right to abs(x - right))
++                if (inX && abs(y - top) <= slop) add(CropHandle.Top to abs(y - top))
++                if (inX && abs(y - bottom) <= slop) add(CropHandle.Bottom to abs(y - bottom))
++            }
++            val bestEdge = edges.minByOrNull { it.second }
++            if (bestEdge != null) return bestEdge.first
++
++            return if (x in left..right && y in top..bottom) CropHandle.Move else null
++        }
++
++        /** Computes centered aspect-preserving display bounds inside ([viewW], [viewH]) with [pad] inset. */
++        fun fitBounds(viewW: Float, viewH: Float, imgW: Int, imgH: Int, pad: Float): FloatBounds {
++            val availW = (viewW - 2f * pad).coerceAtLeast(0f)
++            val availH = (viewH - 2f * pad).coerceAtLeast(0f)
++            if (availW <= 0f || availH <= 0f || imgW <= 0 || imgH <= 0) {
++                return FloatBounds(pad, pad, pad, pad)
++            }
++            val scale = minOf(availW / imgW, availH / imgH)
++            val drawW = imgW * scale
++            val drawH = imgH * scale
++            val l = (viewW - drawW) / 2f
++            val t = (viewH - drawH) / 2f
++            return FloatBounds(l, t, l + drawW, t + drawH)
++        }
++
++        /** Returns an integer sample size >= 1 so the decoded dimension stays within [maxDim]. */
++        fun sampleSizeFor(srcW: Int, srcH: Int, maxDim: Int): Int {
++            if (srcW <= 0 || srcH <= 0 || maxDim <= 0) return 1
++            val longest = maxOf(srcW, srcH)
++            var sample = 1
++            while (longest / (sample * 2) >= maxDim) sample *= 2
++            if (longest / sample > maxDim) sample *= 2
++            return sample.coerceAtLeast(1)
++        }
++    }
++}
++
++internal enum class CropHandle {
++    TopLeft, TopRight, BottomLeft, BottomRight,
++    Left, Top, Right, Bottom,
++    Move,
++}
++
++internal data class PixelCrop(val x: Int, val y: Int, val width: Int, val height: Int)
++
++internal data class FloatBounds(val left: Float, val top: Float, val right: Float, val bottom: Float) {
++    val width: Float get() = right - left
++    val height: Float get() = bottom - top
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ScreenshotCropView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ScreenshotCropView.kt
+new file mode 100644
+index 000000000..c14fad2b1
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ScreenshotCropView.kt
+@@ -0,0 +1,177 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import android.graphics.Bitmap
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.Paint
++import android.graphics.RectF
++import android.view.MotionEvent
++import android.view.View
++
++/** Hex+ › Interactive on-device screenshot cropper rendered inside the IME menu. */
++internal class ScreenshotCropView(context: Context) : View(context) {
++    private val density = resources.displayMetrics.density
++    private val padPx = 10f * density
++    private val hitSlopPx = 28f * density
++    private val armPx = 16f * density
++
++    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
++    private val scrimPaint = Paint().apply { color = Color.argb(150, 0, 0, 0) }
++    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        color = Color.WHITE
++        style = Paint.Style.STROKE
++        strokeWidth = 1.5f * density
++    }
++    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        color = Color.argb(115, 255, 255, 255)
++        style = Paint.Style.STROKE
++        strokeWidth = 1f * density
++    }
++    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        color = Color.WHITE
++        style = Paint.Style.STROKE
++        strokeWidth = 3.5f * density
++        strokeCap = Paint.Cap.ROUND
++    }
++
++    private var preview: Bitmap? = null
++    private var imageBounds = FloatBounds(0f, 0f, 0f, 0f)
++    private val dstRect = RectF()
++    private var dragging: CropHandle? = null
++    private var lastX = 0f
++    private var lastY = 0f
++
++    var crop: CropRect = CropRect.FULL
++        private set
++
++    fun setBitmap(bitmap: Bitmap?) {
++        val old = preview
++        preview = bitmap
++        crop = CropRect.FULL
++        dragging = null
++        updateImageBounds()
++        invalidate()
++        if (old != null && old !== bitmap && !old.isRecycled) old.recycle()
++    }
++
++    fun resetCrop() {
++        crop = CropRect.FULL
++        invalidate()
++    }
++
++    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
++        super.onSizeChanged(w, h, oldw, oldh)
++        updateImageBounds()
++    }
++
++    private fun updateImageBounds() {
++        val bmp = preview
++        if (bmp == null || bmp.isRecycled || width <= 0 || height <= 0) {
++            imageBounds = FloatBounds(0f, 0f, 0f, 0f)
++            return
++        }
++        imageBounds = CropRect.fitBounds(width.toFloat(), height.toFloat(), bmp.width, bmp.height, padPx)
++        dstRect.set(imageBounds.left, imageBounds.top, imageBounds.right, imageBounds.bottom)
++    }
++
++    private fun cropScreenRect(): FloatBounds {
++        val b = imageBounds
++        return FloatBounds(
++            left = b.left + crop.left * b.width,
++            top = b.top + crop.top * b.height,
++            right = b.left + crop.right * b.width,
++            bottom = b.top + crop.bottom * b.height,
++        )
++    }
++
++    override fun onDraw(canvas: Canvas) {
++        super.onDraw(canvas)
++        val bmp = preview ?: return
++        if (bmp.isRecycled || imageBounds.width <= 0f || imageBounds.height <= 0f) return
++
++        canvas.drawBitmap(bmp, null, dstRect, bitmapPaint)
++
++        val c = cropScreenRect()
++        val b = imageBounds
++        // Dim the area outside the crop selection.
++        canvas.drawRect(b.left, b.top, b.right, c.top, scrimPaint)
++        canvas.drawRect(b.left, c.bottom, b.right, b.bottom, scrimPaint)
++        canvas.drawRect(b.left, c.top, c.left, c.bottom, scrimPaint)
++        canvas.drawRect(c.right, c.top, b.right, c.bottom, scrimPaint)
++
++        // Subtle rule-of-thirds grid while adjusting.
++        if (dragging != null) {
++            val thirdW = c.width / 3f
++            val thirdH = c.height / 3f
++            canvas.drawLine(c.left + thirdW, c.top, c.left + thirdW, c.bottom, gridPaint)
++            canvas.drawLine(c.left + 2f * thirdW, c.top, c.left + 2f * thirdW, c.bottom, gridPaint)
++            canvas.drawLine(c.left, c.top + thirdH, c.right, c.top + thirdH, gridPaint)
++            canvas.drawLine(c.left, c.top + 2f * thirdH, c.right, c.top + 2f * thirdH, gridPaint)
++        }
++
++        // Crop border.
++        canvas.drawRect(c.left, c.top, c.right, c.bottom, borderPaint)
++
++        // Corner L-brackets.
++        val arm = minOf(armPx, c.width / 3f, c.height / 3f).coerceAtLeast(4f * density)
++        // Top-left
++        canvas.drawLine(c.left, c.top, c.left + arm, c.top, handlePaint)
++        canvas.drawLine(c.left, c.top, c.left, c.top + arm, handlePaint)
++        // Top-right
++        canvas.drawLine(c.right - arm, c.top, c.right, c.top, handlePaint)
++        canvas.drawLine(c.right, c.top, c.right, c.top + arm, handlePaint)
++        // Bottom-left
++        canvas.drawLine(c.left, c.bottom, c.left + arm, c.bottom, handlePaint)
++        canvas.drawLine(c.left, c.bottom - arm, c.left, c.bottom, handlePaint)
++        // Bottom-right
++        canvas.drawLine(c.right - arm, c.bottom, c.right, c.bottom, handlePaint)
++        canvas.drawLine(c.right, c.bottom - arm, c.right, c.bottom, handlePaint)
++    }
++
++    override fun onTouchEvent(event: MotionEvent): Boolean {
++        if (preview == null || imageBounds.width <= 0f || imageBounds.height <= 0f) return false
++        when (event.actionMasked) {
++            MotionEvent.ACTION_DOWN -> {
++                val c = cropScreenRect()
++                val hit = CropRect.hitTest(event.x, event.y, c.left, c.top, c.right, c.bottom, hitSlopPx)
++                if (hit != null) {
++                    dragging = hit
++                    lastX = event.x
++                    lastY = event.y
++                    parent?.requestDisallowInterceptTouchEvent(true)
++                    invalidate()
++                    return true
++                }
++                return false
++            }
++            MotionEvent.ACTION_MOVE -> {
++                val handle = dragging ?: return false
++                val dx = (event.x - lastX) / imageBounds.width
++                val dy = (event.y - lastY) / imageBounds.height
++                crop = crop.drag(handle, dx, dy)
++                lastX = event.x
++                lastY = event.y
++                invalidate()
++                return true
++            }
++            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
++                if (dragging != null) {
++                    dragging = null
++                    parent?.requestDisallowInterceptTouchEvent(false)
++                    invalidate()
++                    return true
++                }
++                return false
++            }
++        }
++        return super.onTouchEvent(event)
++    }
++
++    override fun onDetachedFromWindow() {
++        val old = preview
++        preview = null
++        if (old != null && !old.isRecycled) old.recycle()
++        super.onDetachedFromWindow()
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 9421f6e53..7969e45d4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -25,14 +25,17 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+         Home(R.string.keyboard_menu), Style(R.string.keyboard_menu_style), Language(R.string.keyboard_menu_language),
+         NextDictation(R.string.keyboard_menu_next_dictation), Feedback(R.string.keyboard_menu_feedback),
+         Accents(R.string.keyboard_menu_accents), Clipboard(R.string.keyboard_menu_clipboard),
++        CropScreenshot(R.string.hexplus_crop_title),
+         Ai(R.string.hexplus_ai_title), Layout(R.string.hexplus_layout_menu),
+     }
+     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+     private var page = Page.Home
++    private var croppingShot: android.net.Uri? = null
+     /** Labs › Keyboard › Clipboard history's page; [direct]: opened from the strip's tool, so going back leaves the menu. */
+     private val clipboard = ClipboardPage(context, body, paste = { close(); ime.pasteCopied(it) }, redraw = { show(Page.Clipboard) },
+         pasteShot = { close(); ime.pasteScreenshot(it) }, shots = { ime.feedback.screenshotsInClipboard },
+-        queue = ime.pasteQueue, doneQueue = { close() })
++        queue = ime.pasteQueue, doneQueue = { close() },
++        cropShot = { uri -> croppingShot = uri; show(Page.CropScreenshot) })
+     private var direct = false
+     private val prefs get() = ime.preferences
+     init { addView(body); isFillViewport = true }
+@@ -57,7 +60,13 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+         return s(R.string.keyboard_menu_automatic) + if (choices) " · " + among.joinToString(s(R.string.language_list_separator)) { it.label } else ""
+     }
+     /** More characters came from a key, so going back leaves the menu. */
+-    fun back() { if (page == Page.Home || page == Page.Accents || (page == Page.Clipboard || page == Page.Ai) && direct) close() else home() }
++    fun back() {
++        when {
++            page == Page.CropScreenshot -> { croppingShot = null; show(Page.Clipboard) }
++            page == Page.Home || page == Page.Accents || (page == Page.Clipboard || page == Page.Ai) && direct -> close()
++            else -> home()
++        }
++    }
+     fun clipboardPage(direct: Boolean) {
+         this.direct = direct; clipboard.holding = null; clipboard.clearing = false; clipboard.queuing = false; show(Page.Clipboard)
+     }
+@@ -133,6 +142,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+             }
+             Page.Accents -> Unit
+             Page.Clipboard -> clipboard.fill()
++            Page.CropScreenshot -> fillCropScreenshot()
+             Page.Ai -> {
+                 row(s(R.string.hexplus_ai_quick_fix), s(R.string.hexplus_ai_quick_fix_detail)) { close(); ime.runAi(AiAction.QuickFix) }
+                 row(s(R.string.hexplus_ai_shorter), s(R.string.hexplus_ai_rewrite)) { close(); ime.runAi(AiAction.Shorter) }
+@@ -152,6 +162,83 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+         }
+     }
+ 
++    /** Hex+ › Crop screenshot locally before pasting: interactive crop overlay with Cancel, Reset and Paste. */
++    private fun fillCropScreenshot() {
++        val uri = croppingShot ?: run { show(Page.Clipboard); return }
++        val cropView = ScreenshotCropView(context).apply {
++            contentDescription = s(R.string.hexplus_crop_hint)
++            minimumHeight = dp(160)
++        }
++        body.addView(cropView, LinearLayout.LayoutParams(-1, 0, 1f))
++
++        var working = false
++        val bar = LinearLayout(context).apply {
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(8), 0, dp(8), 0)
++        }
++        fun barButton(label: String, weight: Int, click: () -> Unit) = TextView(context).apply {
++            text = label
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f)
++            useInter(weight)
++            includeFontPadding = false
++            setTextColor(inkColor)
++            gravity = Gravity.CENTER
++            minWidth = dp(48)
++            minHeight = dp(44)
++            setPadding(dp(12), 0, dp(12), 0)
++            isFocusable = true
++            setOnClickListener { click() }
++        }
++        val cancelBtn = barButton(s(R.string.keyboard_clipboard_cancel), 500) {
++            if (!working) { croppingShot = null; show(Page.Clipboard) }
++        }
++        val resetBtn = barButton(s(R.string.hexplus_crop_reset), 500) {
++            if (!working) cropView.resetCrop()
++        }
++        lateinit var pasteBtn: TextView
++        pasteBtn = barButton(s(R.string.hexplus_crop_paste), 600) {
++            if (working) return@barButton
++            working = true
++            pasteBtn.text = s(R.string.hexplus_crop_working)
++            val rect = cropView.crop
++            Thread {
++                val prepared = RecentScreenshots.prepareCropped(context, uri, rect)
++                post {
++                    working = false
++                    if (prepared != null && isAttachedToWindow && visibility == VISIBLE && page == Page.CropScreenshot) {
++                        croppingShot = null
++                        close()
++                        ime.pastePreparedScreenshot(prepared.first, prepared.second)
++                    } else if (isAttachedToWindow && page == Page.CropScreenshot) {
++                        pasteBtn.text = s(R.string.hexplus_crop_paste)
++                        android.widget.Toast.makeText(context, R.string.hexplus_crop_failed, android.widget.Toast.LENGTH_SHORT).show()
++                    }
++                }
++            }.start()
++        }
++        bar.addView(cancelBtn, LinearLayout.LayoutParams(0, dp(44), 1f))
++        bar.addView(resetBtn, LinearLayout.LayoutParams(0, dp(44), 1f))
++        bar.addView(pasteBtn, LinearLayout.LayoutParams(0, dp(44), 1f))
++        body.addView(bar, LinearLayout.LayoutParams(-1, dp(44)))
++
++        Thread {
++            val preview = RecentScreenshots.decodePreview(context, uri)
++            post {
++                if (preview != null) {
++                    if (isAttachedToWindow && page == Page.CropScreenshot && croppingShot == uri) {
++                        cropView.setBitmap(preview)
++                    } else if (!preview.isRecycled) {
++                        preview.recycle()
++                    }
++                } else if (isAttachedToWindow && page == Page.CropScreenshot && croppingShot == uri) {
++                    croppingShot = null
++                    show(Page.Clipboard)
++                    android.widget.Toast.makeText(context, R.string.hexplus_crop_failed, android.widget.Toast.LENGTH_SHORT).show()
++                }
++            }
++        }.start()
++    }
++
+     /** Android chooses the stream (media while something plays, else its default), as a volume key would; ADJUST_SAME
+      * changes nothing, so it needs no permission or Do Not Disturb access. */
+     private fun showVolumePanel() {
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index e00a16070..0053faeac 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -141,6 +141,14 @@
+     <string name="hexplus_screenshots" translatable="false">Screenshots in clipboard</string>
+     <string name="hexplus_screenshots_detail" translatable="false">The Clipboard page shows screenshots from the last hour. Tap one to paste it. Needs access to your photos</string>
+     <string name="hexplus_screenshot" translatable="false">Screenshot</string>
++    <string name="hexplus_screenshot_hint" translatable="false">Screenshot. Tap to paste, hold to crop</string>
++    <string name="hexplus_screenshot_crop" translatable="false">Crop screenshot</string>
++    <string name="hexplus_crop_title" translatable="false">Crop screenshot</string>
++    <string name="hexplus_crop_hint" translatable="false">Drag corners or edges to crop screenshot</string>
++    <string name="hexplus_crop_reset" translatable="false">Reset</string>
++    <string name="hexplus_crop_paste" translatable="false">Paste</string>
++    <string name="hexplus_crop_working" translatable="false">Cropping…</string>
++    <string name="hexplus_crop_failed" translatable="false">Couldn\'t crop screenshot</string>
+     <string name="hexplus_screenshot_copied" translatable="false">This app doesn\'t take images here. Screenshot copied: hold the field to paste</string>
+     <string name="hexplus_paste_queue" translatable="false">Queue</string>
+     <string name="hexplus_paste_queue_button_count" translatable="false">Queue (%1$d)</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/ScreenshotCropTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/ScreenshotCropTest.kt
+new file mode 100644
+index 000000000..b55b6bada
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/ScreenshotCropTest.kt
+@@ -0,0 +1,74 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class ScreenshotCropTest {
++    @Test
++    fun fullRectMapsToWholeImage() {
++        assertTrue(CropRect.FULL.isFull)
++        val px = CropRect.FULL.pixelBounds(1080, 2400)
++        assertEquals(PixelCrop(0, 0, 1080, 2400), px)
++    }
++
++    @Test
++    fun cornerAndEdgeDragsRespectBoundsAndMinSpan() {
++        val inset = CropRect.FULL.drag(CropHandle.TopLeft, 0.2f, 0.1f)
++        assertFalse(inset.isFull)
++        assertEquals(0.2f, inset.left, 0.0001f)
++        assertEquals(0.1f, inset.top, 0.0001f)
++        assertEquals(1f, inset.right, 0.0001f)
++        assertEquals(1f, inset.bottom, 0.0001f)
++
++        // Pulling past opposite edge stops at MIN_SPAN.
++        val squeezed = inset.drag(CropHandle.TopLeft, 2.0f, 2.0f)
++        assertEquals(1f - CropRect.MIN_SPAN, squeezed.left, 0.0001f)
++        assertEquals(1f - CropRect.MIN_SPAN, squeezed.top, 0.0001f)
++
++        // Pulling outside image bounds clamps to [0..1].
++        val out = inset.drag(CropHandle.BottomRight, 0.5f, 0.5f)
++        assertEquals(1f, out.right, 0.0001f)
++        assertEquals(1f, out.bottom, 0.0001f)
++    }
++
++    @Test
++    fun movePreservesSizeAndClampsToImageEdges() {
++        val box = CropRect(0.2f, 0.2f, 0.6f, 0.5f)
++        val moved = box.drag(CropHandle.Move, 0.5f, -0.5f)
++        assertEquals(0.6f, moved.left, 0.0001f)
++        assertEquals(1.0f, moved.right, 0.0001f)
++        assertEquals(0.0f, moved.top, 0.0001f)
++        assertEquals(0.3f, moved.bottom, 0.0001f)
++        assertEquals(0.4f, moved.width, 0.0001f)
++        assertEquals(0.3f, moved.height, 0.0001f)
++    }
++
++    @Test
++    fun hitTestPrefersCornersThenEdgesThenMove() {
++        assertEquals(CropHandle.TopLeft, CropRect.hitTest(105f, 105f, 100f, 100f, 300f, 300f, 24f))
++        assertEquals(CropHandle.BottomRight, CropRect.hitTest(295f, 298f, 100f, 100f, 300f, 300f, 24f))
++        assertEquals(CropHandle.Left, CropRect.hitTest(102f, 200f, 100f, 100f, 300f, 300f, 24f))
++        assertEquals(CropHandle.Bottom, CropRect.hitTest(200f, 296f, 100f, 100f, 300f, 300f, 24f))
++        assertEquals(CropHandle.Move, CropRect.hitTest(200f, 200f, 100f, 100f, 300f, 300f, 24f))
++        assertNull(CropRect.hitTest(20f, 20f, 100f, 100f, 300f, 300f, 24f))
++    }
++
++    @Test
++    fun pixelBoundsAndFitBoundsStayValid() {
++        val crop = CropRect(0.25f, 0.5f, 0.75f, 1.0f)
++        assertEquals(PixelCrop(250, 1000, 500, 1000), crop.pixelBounds(1000, 2000))
++
++        val fit = CropRect.fitBounds(400f, 200f, 1000, 1000, 10f)
++        assertEquals(180f, fit.width, 0.01f)
++        assertEquals(180f, fit.height, 0.01f)
++        assertEquals(110f, fit.left, 0.01f)
++        assertEquals(10f, fit.top, 0.01f)
++
++        assertEquals(1, CropRect.sampleSizeFor(800, 600, 1024))
++        assertEquals(2, CropRect.sampleSizeFor(2000, 1000, 1024))
++        assertEquals(4, CropRect.sampleSizeFor(4000, 2000, 1024))
++    }
++}

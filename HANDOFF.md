@@ -47,6 +47,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 
 ## Changelog (newest first)
 
+- 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `34-screenshot-crop`. Hold a screenshot thumbnail on the Clipboard page to open an on-device cropper (drag corners, edges or interior) with Cancel, Reset and Paste; all decoding and cropping run locally on device.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `33-paste-queue`. In-memory clipboard paste queue: tap Queue on the Clipboard page to select items in order (with numbered badges), then tap the strip paste queue chip or Paste tool to insert each queued item sequentially across fields.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `32-two-thumb-select`. While sliding the space bar to move the cursor, touching Shift with the other thumb anchors and extends the text selection (with Shift+arrow fallback for non-readable fields) without disrupting Shift typing or rollover.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `31-flick-down-symbols`. Opt-in Flick down for symbols setting under Keyboard settings: pull down on a letter key to type its secondary number or symbol without breaking swipe typing or long press, with visual keycap feedback respecting disabled animations.
