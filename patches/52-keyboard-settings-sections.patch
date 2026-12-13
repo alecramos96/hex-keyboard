@@ -1,0 +1,313 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 8bb10a176..432bdcda9 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -163,6 +163,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     }
+     var licence by rememberSaveable { mutableStateOf("") }
+     var hotkeyLetter by rememberSaveable { mutableStateOf('a') }
++    // Hex+ › Keyboard settings sections: Key colors opens from Keyboard › Look as well as Labs, and goes back there.
++    var keyColorsFrom by rememberSaveable { mutableStateOf(Page.Labs) }
+     var practice by remember { mutableStateOf("") }
+     val context = LocalContext.current
+     // The activity and the IME write the same preferences.
+@@ -315,7 +317,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+         if (page == Page.Feedback && next != Page.Feedback) { if (Feedback.sending) return; Feedback.close() }
+         if (phase != SpeechPhase.Idle) cancel(); page = next
+     }
+-    BackHandler(page != Page.Home) { open(page.parent) }
++    fun parentOf(p: Page) = if (p == Page.KeyColors) keyColorsFrom else p.parent
++    BackHandler(page != Page.Home) { open(parentOf(page)) }
+     // Home's dictation result, painted over in the form's picture of Hex: a transcript never leaves the phone.
+     var transcriptCard by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+     var transcriptCut by remember { mutableStateOf(false) }
+@@ -350,7 +353,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                     Row(Modifier.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                         if (page == Page.Home) Image(painterResource(R.drawable.hex_mark), null, Modifier.size(27.dp),
+                             colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
+-                        else Box(Modifier.size(44.dp).clickable(role = Role.Button) { open(page.parent) },
++                        else Box(Modifier.size(44.dp).clickable(role = Role.Button) { open(parentOf(page)) },
+                             contentAlignment = Alignment.CenterStart) {
+                             Image(painterResource(R.drawable.ic_back), stringResource(R.string.back), Modifier.size(24.dp),
+                                 colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
+@@ -495,111 +498,149 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                         }
+                     }
+                     Page.Keyboard -> {
+-                        Card {
+-                            Entry(stringResource(R.string.settings_keyboard_layout),
+-                                if (selectedLayout == null) stringResource(R.string.settings_layout_follows, automatic.label) else null,
+-                                selectedLayout?.label ?: stringResource(R.string.settings_automatic), { open(Page.Layout) })
+-                            Rule(); Entry(stringResource(R.string.settings_keyboard_height),
+-                                stringResource(if (!wideScreen) R.string.hexplus_cover_screen_active else R.string.hexplus_cover_screen_detail),
+-                                value = stringResource(height.label), action = { open(Page.Height) })
+-                            // Hex+ › Unfolded height: separate height remembered for wide inner displays (600 dp+).
+-                            Rule(); Entry(stringResource(R.string.hexplus_unfolded_height),
+-                                stringResource(if (wideScreen) R.string.hexplus_inner_screen_active else R.string.hexplus_inner_screen_detail),
+-                                value = stringResource(unfoldedHeight.label), action = { open(Page.UnfoldedHeight) })
+-                            // Hex+ › Unfolded width: illustrated layout picker (Full, Split, Left, Centre, Right).
+-                            Rule(); UnfoldedLayoutPicker(unfoldedWidth) { typing.unfoldedWidth = it; unfoldedWidth = it }
+-                            // Hex+ › Split half width: width of each half in Split layout (240, 260, 280 or 300 dp).
+-                            Rule(); Entry(stringResource(R.string.hexplus_split_width), stringResource(R.string.hexplus_split_width_detail),
+-                                value = stringResource(R.string.hexplus_split_width_dp, splitHalfDp), action = { open(Page.SplitWidth) })
+-                            // Hex+ › Expressive key shapes: 10 dp letters, 14 dp modifiers, pill Space and Enter (drawn faces only).
+-                            Rule(); Toggle(stringResource(R.string.hexplus_expressive_shapes), stringResource(R.string.hexplus_expressive_shapes_detail),
+-                                expressiveShapes) { typing.expressiveShapes = it }
+-                            // Hex+ › Refined key spacing: 4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal portrait keys.
+-                            Rule(); Toggle(stringResource(R.string.hexplus_refined_spacing), stringResource(R.string.hexplus_refined_spacing_detail),
+-                                refinedSpacing) { typing.refinedSpacing = it }
+-                            // Hex+ › Action row: opt-in customizable row of shortcuts above the keys.
+-                            Rule(); Toggle(stringResource(R.string.hexplus_action_row), stringResource(R.string.hexplus_action_row_detail),
+-                                actionRow) { typing.actionRow = it }
+-                            if (actionRow) {
++                        // Hex+ › Keyboard settings sections: one long card split into labelled groups, as Labs groups its rows.
++                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                            Label(stringResource(R.string.hexplus_section_layout), muted = true, size = 14,
++                                mod = Modifier.padding(start = 16.dp).semantics { heading() })
++                            Card {
++                                Entry(stringResource(R.string.settings_keyboard_layout),
++                                    if (selectedLayout == null) stringResource(R.string.settings_layout_follows, automatic.label) else null,
++                                    selectedLayout?.label ?: stringResource(R.string.settings_automatic), { open(Page.Layout) })
++                                Rule(); Entry(stringResource(R.string.settings_keyboard_height),
++                                    stringResource(if (!wideScreen) R.string.hexplus_cover_screen_active else R.string.hexplus_cover_screen_detail),
++                                    value = stringResource(height.label), action = { open(Page.Height) })
++                                // Hex+ › Unfolded height: separate height remembered for wide inner displays (600 dp+).
++                                Rule(); Entry(stringResource(R.string.hexplus_unfolded_height),
++                                    stringResource(if (wideScreen) R.string.hexplus_inner_screen_active else R.string.hexplus_inner_screen_detail),
++                                    value = stringResource(unfoldedHeight.label), action = { open(Page.UnfoldedHeight) })
++                                // Hex+ › Unfolded width: illustrated layout picker (Full, Split, Left, Centre, Right).
++                                Rule(); UnfoldedLayoutPicker(unfoldedWidth) { typing.unfoldedWidth = it; unfoldedWidth = it }
++                                // Hex+ › Split half width: width of each half in Split layout (240, 260, 280 or 300 dp).
++                                Rule(); Entry(stringResource(R.string.hexplus_split_width), stringResource(R.string.hexplus_split_width_detail),
++                                    value = stringResource(R.string.hexplus_split_width_dp, splitHalfDp), action = { open(Page.SplitWidth) })
++                            }
++                        }
++                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                            Label(stringResource(R.string.hexplus_section_look), muted = true, size = 14,
++                                mod = Modifier.padding(start = 16.dp).semantics { heading() })
++                            Card {
++                                // Hex+ › Expressive key shapes: 10 dp letters, 14 dp modifiers, pill Space and Enter (drawn faces only).
++                                Toggle(stringResource(R.string.hexplus_expressive_shapes), stringResource(R.string.hexplus_expressive_shapes_detail),
++                                    expressiveShapes) { typing.expressiveShapes = it }
++                                // Hex+ › Refined key spacing: 4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal portrait keys.
++                                Rule(); Toggle(stringResource(R.string.hexplus_refined_spacing), stringResource(R.string.hexplus_refined_spacing_detail),
++                                    refinedSpacing) { typing.refinedSpacing = it }
++                                // Hex+ › Keyboard settings sections: the themes, also under Labs › Keyboard, are part of the look.
++                                Rule(); Entry(stringResource(R.string.key_color), value = stringResource(keyColor.label),
++                                    action = { keyColorsFrom = Page.Keyboard; open(Page.KeyColors) })
++                            }
++                        }
++                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                            Label(stringResource(R.string.hexplus_section_shortcuts), muted = true, size = 14,
++                                mod = Modifier.padding(start = 16.dp).semantics { heading() })
++                            Card {
++                                // Hex+ › Action row: opt-in customizable row of shortcuts above the keys.
++                                Toggle(stringResource(R.string.hexplus_action_row), stringResource(R.string.hexplus_action_row_detail),
++                                    actionRow) { typing.actionRow = it }
++                                if (actionRow) {
++                                    Rule(); Entry(
++                                        stringResource(R.string.hexplus_action_row_customize),
++                                        if (actionRowItems.isEmpty()) stringResource(R.string.hexplus_action_row_none)
++                                        else actionRowItems.joinToString(", ") { context.getString(it.label) },
++                                        action = { open(Page.ActionRow) },
++                                    )
++                                }
++                                // Hex+ › Text snippets: reusable snippets with optional space-triggered keywords (stored only on device).
+                                 Rule(); Entry(
+-                                    stringResource(R.string.hexplus_action_row_customize),
+-                                    if (actionRowItems.isEmpty()) stringResource(R.string.hexplus_action_row_none)
+-                                    else actionRowItems.joinToString(", ") { context.getString(it.label) },
+-                                    action = { open(Page.ActionRow) },
++                                    stringResource(R.string.hexplus_snippets),
++                                    if (snippetsCount == 0) stringResource(R.string.hexplus_snippets_detail)
++                                    else stringResource(R.string.hexplus_snippets_count, snippetsCount),
++                                    action = { open(Page.Snippets) },
++                                )
++                                // Hex+ › Letter hotkeys: opt-in per-letter long-press actions (AI Quick Fix, Rewrite, or snippets).
++                                Rule(); Entry(
++                                    stringResource(R.string.hexplus_letter_hotkeys),
++                                    if (letterHotkeysCount == 0) stringResource(R.string.hexplus_letter_hotkeys_detail)
++                                    else stringResource(R.string.hexplus_letter_hotkeys_count, letterHotkeysCount),
++                                    action = { open(Page.LetterHotkeys) },
++                                )
++                                // Hex+ › Per-app profiles: view and clear layout, height and action row overrides per app.
++                                Rule(); Entry(
++                                    stringResource(R.string.hexplus_app_profiles),
++                                    if (appProfilesCount == 0) stringResource(R.string.hexplus_app_profiles_detail)
++                                    else stringResource(R.string.hexplus_app_profiles_count, appProfilesCount),
++                                    action = { open(Page.AppProfiles) },
+                                 )
+                             }
+-                            // Hex+ › Text snippets: reusable snippets with optional space-triggered keywords (stored only on device).
+-                            Rule(); Entry(
+-                                stringResource(R.string.hexplus_snippets),
+-                                if (snippetsCount == 0) stringResource(R.string.hexplus_snippets_detail)
+-                                else stringResource(R.string.hexplus_snippets_count, snippetsCount),
+-                                action = { open(Page.Snippets) },
+-                            )
+-                            // Hex+ › Letter hotkeys: opt-in per-letter long-press actions (AI Quick Fix, Rewrite, or snippets).
+-                            Rule(); Entry(
+-                                stringResource(R.string.hexplus_letter_hotkeys),
+-                                if (letterHotkeysCount == 0) stringResource(R.string.hexplus_letter_hotkeys_detail)
+-                                else stringResource(R.string.hexplus_letter_hotkeys_count, letterHotkeysCount),
+-                                action = { open(Page.LetterHotkeys) },
+-                            )
+-                            // Hex+ › Per-app profiles: view and clear layout, height and action row overrides per app.
+-                            Rule(); Entry(
+-                                stringResource(R.string.hexplus_app_profiles),
+-                                if (appProfilesCount == 0) stringResource(R.string.hexplus_app_profiles_detail)
+-                                else stringResource(R.string.hexplus_app_profiles_count, appProfilesCount),
+-                                action = { open(Page.AppProfiles) },
+-                            )
+-                            // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano button in the strip.
+-                            Rule(); Toggle(stringResource(R.string.hexplus_ai_button), stringResource(R.string.hexplus_ai_button_detail),
+-                                aiQuickFix) { typing.aiQuickFix = it }
+-                            // Hex+ › Gemini API key fallback: opt-in, off by default; stored only on this phone.
+-                            Rule(); Toggle(stringResource(R.string.hexplus_gemini_fallback), stringResource(R.string.hexplus_gemini_fallback_detail),
+-                                aiGeminiFallback, noteLines = Int.MAX_VALUE) { typing.aiGeminiFallback = it }
+-                            if (aiGeminiFallback) {
+-                                Rule()
+-                                val ink = colorResource(R.color.ink)
+-                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+-                                    verticalAlignment = Alignment.CenterVertically) {
+-                                    BasicTextField(value = geminiKeyDraft, onValueChange = {
+-                                        geminiKeyDraft = it
+-                                        typing.aiGeminiApiKey = it.trim()
+-                                    }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+-                                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+-                                        modifier = Modifier.weight(1f),
+-                                        textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 16.sp),
+-                                        cursorBrush = SolidColor(ink), decorationBox = { field ->
+-                                            Box { if (geminiKeyDraft.isEmpty()) Label(stringResource(R.string.hexplus_gemini_key_hint), muted = true); field() }
+-                                        })
+-                                    if (geminiKeyDraft.isNotEmpty()) {
+-                                        Action(stringResource(R.string.hexplus_gemini_key_clear)) {
+-                                            geminiKeyDraft = ""
+-                                            typing.aiGeminiApiKey = ""
++                        }
++                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                            Label(stringResource(R.string.hexplus_section_ai), muted = true, size = 14,
++                                mod = Modifier.padding(start = 16.dp).semantics { heading() })
++                            Card {
++                                // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano button in the strip.
++                                Toggle(stringResource(R.string.hexplus_ai_button), stringResource(R.string.hexplus_ai_button_detail),
++                                    aiQuickFix) { typing.aiQuickFix = it }
++                                // Hex+ › Gemini API key fallback: opt-in, off by default; stored only on this phone.
++                                Rule(); Toggle(stringResource(R.string.hexplus_gemini_fallback), stringResource(R.string.hexplus_gemini_fallback_detail),
++                                    aiGeminiFallback, noteLines = Int.MAX_VALUE) { typing.aiGeminiFallback = it }
++                                if (aiGeminiFallback) {
++                                    Rule()
++                                    val ink = colorResource(R.color.ink)
++                                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
++                                        verticalAlignment = Alignment.CenterVertically) {
++                                        BasicTextField(value = geminiKeyDraft, onValueChange = {
++                                            geminiKeyDraft = it
++                                            typing.aiGeminiApiKey = it.trim()
++                                        }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
++                                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
++                                            modifier = Modifier.weight(1f),
++                                            textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 16.sp),
++                                            cursorBrush = SolidColor(ink), decorationBox = { field ->
++                                                Box { if (geminiKeyDraft.isEmpty()) Label(stringResource(R.string.hexplus_gemini_key_hint), muted = true); field() }
++                                            })
++                                        if (geminiKeyDraft.isNotEmpty()) {
++                                            Action(stringResource(R.string.hexplus_gemini_key_clear)) {
++                                                geminiKeyDraft = ""
++                                                typing.aiGeminiApiKey = ""
++                                            }
+                                         }
+                                     }
+                                 }
+                             }
+-                            Rule(); Toggle(stringResource(R.string.settings_auto_capitalisation), stringResource(R.string.settings_auto_capitalisation_detail),
+-                                autoCapitalize) { typing.autoCapitalize = it }
+-                            // Hex+ › Tap Shift to recase word: single tap capitalizes the word before the cursor; double-tap makes it ALL CAPS.
+-                            Rule(); Toggle(stringResource(R.string.hexplus_shift_recase), stringResource(R.string.hexplus_shift_recase_detail),
+-                                shiftRecase) { typing.shiftRecase = it }
+-                            Rule(); Toggle(stringResource(R.string.settings_autocorrect), stringResource(R.string.settings_autocorrect_detail), autocorrect) { typing.autocorrect = it }
+-                            // Shown under Autocorrect while it is on, as on iPhone (it was alone on an Experiments page, on by default).
+-                            if (autocorrect) { Rule(); Toggle(stringResource(R.string.settings_spatial), stringResource(R.string.settings_spatial_detail), spatial) { typing.spatial = it } }
+-                            Rule(); Toggle(stringResource(R.string.settings_swipe), stringResource(R.string.settings_swipe_detail), swipe) { typing.swipe = it }
+-                            // Hex+ › Flick down for symbols: pull down on a letter key to type its secondary number or symbol.
+-                            Rule(); Toggle(stringResource(R.string.hexplus_flick_down), stringResource(R.string.hexplus_flick_down_detail),
+-                                flickDownSymbols) { typing.flickDownSymbols = it }
+-                            Rule(); Toggle(stringResource(R.string.settings_swear_words), stringResource(R.string.settings_swear_words_detail), swearWords) { typing.suggestSwearWords = it }
+-                            // The words the keyboard keeps and suggests are Android's own personal dictionary.
+-                            Rule(); Entry(stringResource(R.string.settings_personal_dictionary), stringResource(R.string.settings_personal_dictionary_detail), "↗",
+-                                { try { context.startActivity(Intent(Settings.ACTION_USER_DICTIONARY_SETTINGS)) } catch (_: android.content.ActivityNotFoundException) {} })
+-                            Rule(); Toggle(stringResource(R.string.settings_popups), stringResource(R.string.settings_popups_detail), popups) { typing.popups = it }
+-                            Rule(); Toggle(stringResource(R.string.settings_haptics), stringResource(R.string.settings_haptics_detail), haptics) { typing.haptics = it }
+-                            if (haptics) {
+-                                Rule()
+-                                Toggle(stringResource(R.string.hexplus_subtle_haptics), stringResource(R.string.hexplus_subtle_haptics_detail), subtleHaptics) {
+-                                    typing.subtleHaptics = it
++                        }
++                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                            Label(stringResource(R.string.hexplus_section_typing), muted = true, size = 14,
++                                mod = Modifier.padding(start = 16.dp).semantics { heading() })
++                            Card {
++                                Toggle(stringResource(R.string.settings_auto_capitalisation), stringResource(R.string.settings_auto_capitalisation_detail),
++                                    autoCapitalize) { typing.autoCapitalize = it }
++                                // Hex+ › Tap Shift to recase word: single tap capitalizes the word before the cursor; double-tap makes it ALL CAPS.
++                                Rule(); Toggle(stringResource(R.string.hexplus_shift_recase), stringResource(R.string.hexplus_shift_recase_detail),
++                                    shiftRecase) { typing.shiftRecase = it }
++                                Rule(); Toggle(stringResource(R.string.settings_autocorrect), stringResource(R.string.settings_autocorrect_detail), autocorrect) { typing.autocorrect = it }
++                                // Shown under Autocorrect while it is on, as on iPhone (it was alone on an Experiments page, on by default).
++                                if (autocorrect) { Rule(); Toggle(stringResource(R.string.settings_spatial), stringResource(R.string.settings_spatial_detail), spatial) { typing.spatial = it } }
++                                Rule(); Toggle(stringResource(R.string.settings_swipe), stringResource(R.string.settings_swipe_detail), swipe) { typing.swipe = it }
++                                // Hex+ › Flick down for symbols: pull down on a letter key to type its secondary number or symbol.
++                                Rule(); Toggle(stringResource(R.string.hexplus_flick_down), stringResource(R.string.hexplus_flick_down_detail),
++                                    flickDownSymbols) { typing.flickDownSymbols = it }
++                                Rule(); Toggle(stringResource(R.string.settings_swear_words), stringResource(R.string.settings_swear_words_detail), swearWords) { typing.suggestSwearWords = it }
++                                // The words the keyboard keeps and suggests are Android's own personal dictionary.
++                                Rule(); Entry(stringResource(R.string.settings_personal_dictionary), stringResource(R.string.settings_personal_dictionary_detail), "↗",
++                                    { try { context.startActivity(Intent(Settings.ACTION_USER_DICTIONARY_SETTINGS)) } catch (_: android.content.ActivityNotFoundException) {} })
++                            }
++                        }
++                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                            Label(stringResource(R.string.hexplus_section_feedback), muted = true, size = 14,
++                                mod = Modifier.padding(start = 16.dp).semantics { heading() })
++                            Card {
++                                Toggle(stringResource(R.string.settings_popups), stringResource(R.string.settings_popups_detail), popups) { typing.popups = it }
++                                Rule(); Toggle(stringResource(R.string.settings_haptics), stringResource(R.string.settings_haptics_detail), haptics) { typing.haptics = it }
++                                if (haptics) {
++                                    Rule()
++                                    Toggle(stringResource(R.string.hexplus_subtle_haptics), stringResource(R.string.hexplus_subtle_haptics_detail), subtleHaptics) {
++                                        typing.subtleHaptics = it
++                                    }
+                                 }
+                             }
+                         }
+@@ -975,7 +1016,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 if (keyColors) {
+                                     Rule()
+                                     Entry(stringResource(R.string.key_color), value = stringResource(keyColor.label),
+-                                        action = { open(Page.KeyColors) })
++                                        action = { keyColorsFrom = Page.Labs; open(Page.KeyColors) })
+                                 }
+                                 Rule()
+                                 Toggle(stringResource(R.string.test_keyboard_on_home), stringResource(R.string.test_keyboard_on_home_detail),
+@@ -1040,7 +1081,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 else -> null
+                             }
+                             // Hex+ › Key color swatches: a miniature of each theme before its name.
+-                            KeyColorEntry(it, stringResource(it.label), note, it == keyColor) { typing.keyColor = it; open(Page.Labs) }
++                            KeyColorEntry(it, stringResource(it.label), note, it == keyColor) { typing.keyColor = it; open(keyColorsFrom) }
+                         }
+                     }
+                     Page.HoldDelays -> Card {
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index c6ced0be3..f6c539a05 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -660,4 +660,10 @@
+     <string name="quick_hint">Speak, then tap Finish dictation</string>
+     <string name="quick_copied">Copied. Paste it where you were typing.</string>
+     <string name="quick_close">Close</string>
++    <string name="hexplus_section_layout" translatable="false">Layout and size</string>
++    <string name="hexplus_section_look" translatable="false">Look</string>
++    <string name="hexplus_section_shortcuts" translatable="false">Shortcuts</string>
++    <string name="hexplus_section_ai" translatable="false">AI</string>
++    <string name="hexplus_section_typing" translatable="false">Typing</string>
++    <string name="hexplus_section_feedback" translatable="false">Feedback</string>
+ </resources>
