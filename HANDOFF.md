@@ -47,6 +47,9 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 
 ## Changelog (newest first)
 
+- 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `18-dynamic-color`. Material You Dynamic color
+  theme under Labs › Keyboard › Key colors using wallpaper-derived system colors (API 31+, falls back to Automatic
+  below): neutral keyboard background, tonal keys, secondary-container modifiers and primary action key.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `17-split-width`. Adjustable Split half width
   setting (240, 260, 280 or 300 dp per half, default 280 dp) under Keyboard settings, applied live in Split layout.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `16-layout-switcher`. Instant layout switcher in
