@@ -1,0 +1,524 @@
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index ef87b37fe..fb039a91d 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -243,6 +243,8 @@ dependencies {
+     implementation("androidx.compose.material3:material3")
+     // The keyboard's emoji panel (Apache 2.0): categories, recents and skin tones, all kept on the device.
+     implementation("androidx.emoji2:emoji2-emojipicker:1.7.0")
++    // Hex+ › Tabletop posture: the Fold's hinge (FoldingFeature) so no key sits on the crease.
++    implementation("androidx.window:window:1.4.0")
+     // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano via ML Kit GenAI (AICore).
+     implementation("com.google.mlkit:genai-proofreading:1.0.0-beta1")
+     implementation("com.google.mlkit:genai-rewriting:1.0.0-beta1")
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 432bdcda9..a9f5a7544 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -299,6 +299,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val splitHalfDp = remember(revision) { typing.splitHalfDp }
+     val expressiveShapes = remember(revision) { typing.expressiveShapes }
+     val refinedSpacing = remember(revision) { typing.refinedSpacing }
++    val tabletopPosture = remember(revision) { typing.tabletopPosture }
+     val actionRow = remember(revision) { typing.actionRow }
+     val actionRowItems = remember(revision) { typing.actionRowItems }
+     val snippetsCount = remember(revision) { typing.snippets.size }
+@@ -518,6 +519,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 // Hex+ › Split half width: width of each half in Split layout (240, 260, 280 or 300 dp).
+                                 Rule(); Entry(stringResource(R.string.hexplus_split_width), stringResource(R.string.hexplus_split_width_detail),
+                                     value = stringResource(R.string.hexplus_split_width_dp, splitHalfDp), action = { open(Page.SplitWidth) })
++                                // Hex+ › Tabletop posture: half open with the hinge across the inner screen, no key on the crease.
++                                Rule(); Toggle(stringResource(R.string.hexplus_tabletop_posture), stringResource(R.string.hexplus_tabletop_posture_detail),
++                                    tabletopPosture) { typing.tabletopPosture = it }
+                             }
+                         }
+                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index e1830f1d3..f231fabbf 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -166,8 +166,23 @@ class HexKeyboard : InputMethodService() {
+     internal val activeUnfoldedWidth: UnfoldedWidth
+         get() = AppProfiles.resolveLayout(activePackage, feedback.appProfiles, feedback.unfoldedWidth)
+     /** Hex+ › Per-screen keyboard height for the active display, respecting any per-app override. */
+-    internal val activeHeight: KeyboardHeight
++    internal val profileHeight: KeyboardHeight
+         get() = AppProfiles.resolveHeight(activePackage, feedback.appProfiles, feedback.heightFor(wideScreen))
++    /** The height the keys are built at: [profileHeight], or Hex+ › Tabletop posture's smaller step while it lasts. */
++    internal val activeHeight: KeyboardHeight
++        get() = profileHeight.let { height -> tabletopHeight?.takeIf { it.share < height.share } ?: height }
++    /** Hex+ › Tabletop posture: a smaller Height step while the keys alone would reach the crease. */
++    private var tabletopHeight: KeyboardHeight? = null
++    /** Hex+ › Tabletop posture asks for keys no taller than [step], or null for the setting's own height again. While
++     * the posture lasts the step only gets smaller, so keys built smaller never ask for their old size back. */
++    internal fun tabletopCap(step: KeyboardHeight?) {
++        val current = tabletopHeight
++        if (step == current) return
++        if (step != null && current != null && step.share >= current.share) return
++        tabletopHeight = step
++        // Never inside the view's own layout or its hinge callback: the keys are built again after it.
++        main.post { resize() }
++    }
+     /** Hex+ › Action row enabled state for the active field, respecting any per-app override. */
+     internal val activeActionRow: Boolean
+         get() = AppProfiles.resolveActionRow(activePackage, feedback.appProfiles, feedback.actionRow)
+@@ -251,6 +266,7 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.UNFOLDED_WIDTH || key == TypingPreferences.SPLIT_HALF_DP) relayout()
+         if (key == TypingPreferences.EXPRESSIVE_SHAPES) reshape()
+         if (key == TypingPreferences.REFINED_SPACING) respace()
++        if (key == TypingPreferences.TABLETOP_POSTURE) view?.tabletopChanged()
+         if (key == TypingPreferences.ADAPTIVE_TOUCH) engine.adaptiveTouchChanged()
+         if (key == TypingPreferences.FAST_TAPS) engine.fastTapsChanged()
+         if (key == TypingPreferences.FAST_TAPS_GAIN) engine.fastTapsGainChanged(feedback.fastTapsGain)
+@@ -561,6 +577,8 @@ class HexKeyboard : InputMethodService() {
+     override fun onEvaluateFullscreenMode() = false
+     override fun onConfigurationChanged(newConfig: Configuration) {
+         super.onConfigurationChanged(newConfig)
++        // Hex+ › Tabletop posture's smaller keys were for the inner screen's crease, not the other screen.
++        if (view?.wide != wideScreen) tabletopHeight = null
+         // A keyboard attached or folded away, Android's "Show on-screen keyboard" changed, display folded/unfolded,
+         // or wallpaper/night mode updated a Dynamic color palette: rebuild before matching the navigation bar.
+         if (view != null && (compactShown != hardwareStrip() || view?.colored(feedback.drawnKeyColor) == false ||
+@@ -1204,7 +1222,7 @@ class HexKeyboard : InputMethodService() {
+         clipKeeper.stop()
+         ClipboardHistory.changed = null; expiry.removeCallbacks(expire); awaitExpiry(false)
+         bar?.removeCallbacks(pendingLeave)
+-        view?.cancelGestures(); view = null; bar = null; engine.surface = null; capture.close(); super.onDestroy()
++        view?.stopPosture(); view?.cancelGestures(); view = null; bar = null; engine.surface = null; capture.close(); super.onDestroy()
+     }
+ 
+     private companion object {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 1688782df..146ae2cdf 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -106,6 +106,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     /** The menu's height is the keys' height for the page, the number row included, so opening it
+      * never resizes the keyboard. */
+     val menuHeight get() = upperHeight(current) + rowHeight + bottomExtra + reach
++    /** Hex+ › Tabletop posture: the part of [menuHeight] a smaller Height step does not shrink. */
++    val fixedHeight get() = bottomExtra + reach
+     private val letters = LinkedHashMap<Char, KeyCap>()
+     private var grid: KeyGrid? = null
+     private var pendingAccents: Runnable? = null
+@@ -978,13 +980,15 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+      * thirds turned). One picker for the keys' life, hidden while closed: a new one per opening was never
+      * collected (its emoji are drawn into bitmaps, about 5 MB a panel). Each opening hands it the recents
+      * again, which redraws its Recently used row, and starts it at the top, as a new picker did. */
+-    fun openEmoji(extra: Int) {
++    fun openEmoji(extra: Int, limit: Int = Int.MAX_VALUE) {
+         if (searching) { endSearch(); return }
+         cancelGestures()
+         val keyboard = height + extra // the keys' and the strip's height as they are
+         // Turned, the screen is short: the panel may take up to two thirds of it, with smaller cells.
+         val share = if (landscape) 0.67f else 0.6f
+-        val grow = minOf(px(KeyboardMetrics.EMOJI_GROW), (resources.displayMetrics.heightPixels * share).toInt() - keyboard).coerceAtLeast(0)
++        // Hex+ › Tabletop posture: [limit] is the room below the crease, which the panel never grows past.
++        val grow = minOf(px(KeyboardMetrics.EMOJI_GROW), (resources.displayMetrics.heightPixels * share).toInt() - keyboard,
++            limit - keyboard).coerceAtLeast(0)
+         // With the number row on, the panel takes its place too, so the keyboard keeps its height.
+         val height = upperHeight(current) + reach + extra + grow
+         searchGrow = grow; searchStrip = extra
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index bf29a051c..79630e8ec 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -15,6 +15,15 @@ import android.widget.ScrollView
+ import android.widget.TextView
+ import androidx.core.view.children
+ import androidx.core.view.doOnPreDraw
++import androidx.window.layout.FoldingFeature
++import androidx.window.layout.WindowInfoTracker
++import androidx.window.layout.WindowLayoutInfo
++import androidx.window.layout.WindowMetricsCalculator
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.launch
+ import kotlin.math.roundToInt
+ import ly.anoma.hex.HexWeights
+ import ly.anoma.hex.R
+@@ -53,6 +62,16 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     private var phase = SpeechPhase.Idle
+     /** Where the key held for More characters was, so TalkBack's focus can go back to it. */
+     private var heldAt: IntArray? = null
++    // Hex+ › Tabletop posture: the hinge while these keys are attached, the space that keeps the strip above the fold
++    // and the keys below it, and the room under the crease the emoji panel stays within.
++    private val tabletopGap = View(context).apply { visibility = GONE }
++    private var posture: Job? = null
++    private var hinge: Hinge? = null
++    private var gapPx = 0
++    private var emojiRoom: Int? = null
++    private var emojiStrip = 0
++    private var emojiAboveFold = false
++    private val placeTabletop = Runnable { placeTabletop() }
+ 
+     init {
+         orientation = VERTICAL
+@@ -75,6 +94,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         setBackgroundColor(paints.background)
+         addView(strip, LayoutParams(LayoutParams.MATCH_PARENT, strip.stripHeight))
+         addView(actionRow, LayoutParams(LayoutParams.MATCH_PARENT, actionRow.rowHeight))
++        addView(tabletopGap, LayoutParams(LayoutParams.MATCH_PARENT, 0))
+         addView(keys, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+         if (compact) keys.visibility = GONE
+         menu = SpeechMenu(context, ime, strip::title, ::closeMenu, paints.stripInk, paints.stripQuiet, paints.stripPressed).apply { visibility = GONE }
+@@ -184,13 +204,116 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         if (compact || strip.recording) return
+         closeMenu(); ime.engine.clearForDictation()
+         val extra = strip.stripHeight + actionRow.currentHeight
+-        strip.visibility = GONE; actionRow.setSuppressed(true); keys.openEmoji(extra)
++        strip.visibility = GONE; actionRow.setSuppressed(true)
++        // Hex+ › Tabletop posture: with the strip above the fold, the panel takes only the keys' place below it.
++        emojiStrip = extra; emojiAboveFold = gapPx > 0
++        if (emojiAboveFold) applyGap()
++        keys.openEmoji(if (emojiAboveFold) 0 else extra, emojiRoom ?: Int.MAX_VALUE)
+     }
+     /** Labs › Keyboard › Emoji search is open: Back leaves it. */
+     val searchingEmoji get() = keys.emojiOpen && keys.searching
+     fun closeEmoji() {
+         if (!keys.emojiOpen) return
+         keys.closeEmoji(); strip.visibility = VISIBLE; actionRow.setSuppressed(false); strip.update()
++        emojiStrip = 0
++        if (emojiAboveFold) { emojiAboveFold = false; applyGap() }
++    }
++
++    override fun onAttachedToWindow() {
++        super.onAttachedToWindow()
++        // Hex+ › Tabletop posture: the hinge is watched only while these keys are attached, and never for the
++        // hardware keyboard's strip, which has no keys to move.
++        if (compact || posture != null) return
++        posture = CoroutineScope(Dispatchers.Main.immediate).launch {
++            try {
++                WindowInfoTracker.getOrCreate(ime).windowLayoutInfo(ime).collect { info ->
++                    hinge = hingeOf(info)
++                    placeTabletop()
++                }
++            } catch (e: CancellationException) {
++                throw e
++            } catch (_: RuntimeException) {
++                // No window extensions on this device or for this context: the normal layout.
++                hinge = null
++                placeTabletop()
++            }
++        }
++    }
++    override fun onDetachedFromWindow() {
++        stopPosture()
++        super.onDetachedFromWindow()
++    }
++    /** Stops watching the hinge: the keys left the window, or the keyboard is going away. */
++    fun stopPosture() {
++        posture?.cancel(); posture = null
++        removeCallbacks(placeTabletop)
++    }
++    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
++        super.onLayout(changed, l, t, r, b)
++        // The window's place settles in layout: check the keys against the crease after it, never inside it.
++        if (hinge != null || gapPx != 0) { removeCallbacks(placeTabletop); post(placeTabletop) }
++    }
++    /** Hex+ › Keyboard › Tabletop posture changed: place the keys again. */
++    fun tabletopChanged() = placeTabletop()
++
++    /** The fold as screen pixels: androidx.window reports it in the window's space, which starts at its bounds. */
++    private fun hingeOf(info: WindowLayoutInfo): Hinge? {
++        val fold = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull() ?: return null
++        val window = WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(ime).bounds
++        return Hinge(
++            top = window.top + fold.bounds.top,
++            bottom = window.top + fold.bounds.bottom,
++            halfOpened = fold.state == FoldingFeature.State.HALF_OPENED,
++            horizontal = fold.orientation == FoldingFeature.Orientation.HORIZONTAL,
++            occluding = fold.occlusionType == FoldingFeature.OcclusionType.FULL,
++        )
++    }
++
++    /** Hex+ › Tabletop posture: half open with a horizontal hinge, every key stays below the crease and the strip
++     * sits just above the fold line when it doesn't fit below too; keys too tall for the room take a smaller Height
++     * step until the posture ends. Flat, book posture, the cover screen or the setting off: the normal layout. */
++    private fun placeTabletop() {
++        if (compact) return
++        val hinge = if (ime.feedback.tabletopPosture) hinge else null
++        val tabletop = hinge != null && hinge.halfOpened && hinge.horizontal
++        if (!tabletop) {
++            ime.tabletopCap(null)
++            setTabletop(0, null)
++            return
++        }
++        if (!isAttachedToWindow || height == 0) return
++        val at = IntArray(2).also(::getLocationOnScreen)
++        val contentBottom = at[1] + height - paddingBottom
++        val statusBar = rootWindowInsets?.getInsets(WindowInsets.Type.statusBars())?.top ?: 0
++        val windowTop = maxOf(WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(ime).bounds.top, 0) + statusBar
++        val margin = (TabletopPosture.CREASE_MARGIN_DP * resources.displayMetrics.density).roundToInt()
++        val keysHeight = keys.menuHeight
++        val stripHeight = if (keys.emojiOpen) emojiStrip else strip.stripHeight + actionRow.currentHeight
++        val fixed = keys.fixedHeight
++        val minKeys = fixed + ((keysHeight - fixed) * KeyboardHeight.entries.first().share / size.height.share).roundToInt()
++        val placed = TabletopPosture.place(hinge, windowTop, contentBottom, keysHeight, stripHeight, margin, minKeys)
++        val cap = placed.keysCap
++        if (cap != null) {
++            // Smaller keys come as a new view, which places itself; until then, the strip stays with them.
++            ime.tabletopCap(TabletopPosture.stepFor(size.height, keysHeight, fixed, cap))
++            setTabletop(0, TabletopPosture.roomBelow(hinge, contentBottom, margin))
++        } else {
++            setTabletop(placed.gap, TabletopPosture.roomBelow(hinge, contentBottom, margin))
++        }
++    }
++    private fun setTabletop(gap: Int, room: Int?) {
++        if (gap == gapPx && room == emojiRoom) return
++        // A posture change under the emoji panel: back to the keys, which fit the new place.
++        if (keys.emojiOpen) closeEmoji()
++        gapPx = gap; emojiRoom = room
++        applyGap()
++    }
++    private fun applyGap() {
++        val height = gapPx + if (emojiAboveFold) emojiStrip else 0
++        val params = tabletopGap.layoutParams ?: return
++        if (params.height != height) { params.height = height; tabletopGap.layoutParams = params }
++        val shown = if (height > 0) VISIBLE else GONE
++        if (tabletopGap.visibility != shown) tabletopGap.visibility = shown
+     }
+     /** The menu takes the keys' height for the page, the number row included: opening it never resizes. */
+     private fun resizeMenu() {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 4b8ec2e6f..ebdec4314 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -211,7 +211,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                             ime.updateCurrentAppProfile { it.copy(unfoldedWidth = nextLayout) }
+                         }
+                     }
+-                    val currentHeight = ime.activeHeight
++                    val currentHeight = ime.profileHeight
+                     row(s(R.string.settings_keyboard_height), s(currentHeight.label)) {
+                         val entries = KeyboardHeight.entries
+                         val nextHeight = entries[(currentHeight.ordinal + 1) % entries.size]
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+new file mode 100644
+index 000000000..2bb1ca5f4
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+@@ -0,0 +1,79 @@
++package ly.anoma.hex.keyboard
++
++/** Hex+ › Tabletop posture: the hinge as androidx.window reports it, in screen pixels, free of its types so the
++ * placement below stays pure. [top] and [bottom] are the feature's bounds; a Fold's hinge that hides no pixels
++ * ([occluding] false) reports a thin line there. */
++internal data class Hinge(
++    val top: Int,
++    val bottom: Int,
++    val halfOpened: Boolean,
++    val horizontal: Boolean,
++    val occluding: Boolean,
++)
++
++/** Where the keyboard goes around the hinge. [gap] is the space between the strip (with the Action row) and the
++ * keys, which puts the strip just above the fold line while the keys stay below it; 0 leaves them together.
++ * [keysCap] is the most the keys may measure to stay below the crease, null when they already fit. */
++internal data class TabletopPlacement(val gap: Int, val keysCap: Int?, val stripAboveFold: Boolean) {
++    val normal get() = gap == 0 && keysCap == null
++    companion object {
++        val Normal = TabletopPlacement(0, null, false)
++    }
++}
++
++internal object TabletopPosture {
++    /** Extra room each side of a hinge that hides no pixels: the crease a finger feels is wider than its line. */
++    const val CREASE_MARGIN_DP = 12f
++
++    /** Keeps every key off the crease. All values are px in one screen space. [windowTop] is the highest the
++     * keyboard may reach, [contentBottom] the bottom of the keys (the window's bottom less the system bars under
++     * them), [keysHeight] the keys' natural height and [stripHeight] the strip's plus the Action row's. The keys
++     * always sit below the crease; the strip joins them there when it fits and otherwise sits just above the fold
++     * line, never on it. Keys that would reach the crease on their own are capped, unless that leaves less than
++     * [minKeys], when the layout is left alone. Flat, book (vertical hinge) or no hinge: the normal layout. */
++    fun place(
++        hinge: Hinge?,
++        windowTop: Int,
++        contentBottom: Int,
++        keysHeight: Int,
++        stripHeight: Int,
++        creaseMargin: Int,
++        minKeys: Int,
++    ): TabletopPlacement {
++        if (hinge == null || !hinge.halfOpened || !hinge.horizontal) return TabletopPlacement.Normal
++        val margin = if (hinge.occluding) 0 else creaseMargin
++        val creaseTop = hinge.top - margin
++        val creaseBottom = hinge.bottom + margin
++        val keyboardTop = contentBottom - keysHeight - stripHeight
++        // The hinge is above the whole keyboard, or below its keys: nothing to move.
++        if (creaseBottom <= keyboardTop || creaseTop >= contentBottom) return TabletopPlacement.Normal
++        val below = contentBottom - creaseBottom
++        val stripFitsAbove = creaseTop - stripHeight >= windowTop
++        if (!stripFitsAbove) {
++            // Nowhere above the fold for the strip: strip and keys both below it, the keys shorter.
++            val cap = below - stripHeight
++            return if (cap >= minKeys) TabletopPlacement(0, cap, false) else TabletopPlacement.Normal
++        }
++        val keys = if (keysHeight <= below) keysHeight else below
++        if (keys < minKeys) return TabletopPlacement.Normal
++        val keysTop = contentBottom - keys
++        return TabletopPlacement(keysTop - creaseTop, if (keys < keysHeight) keys else null, true)
++    }
++
++    /** The px between the crease and [contentBottom] in tabletop posture, which the emoji panel stays within as it
++     * grows; null when flat, in book posture or with no hinge. */
++    fun roomBelow(hinge: Hinge?, contentBottom: Int, creaseMargin: Int): Int? {
++        if (hinge == null || !hinge.halfOpened || !hinge.horizontal) return null
++        val creaseBottom = hinge.bottom + if (hinge.occluding) 0 else creaseMargin
++        return (contentBottom - creaseBottom).coerceAtLeast(0)
++    }
++
++    /** The tallest Settings › Keyboard › Height step, no taller than [current], whose keys fit in [cap] px: the rows
++     * scale with the step and [fixed] (the space under the bottom row) does not. Extra short when none fits. */
++    fun stepFor(current: KeyboardHeight, keysHeight: Int, fixed: Int, cap: Int): KeyboardHeight {
++        if (keysHeight <= cap) return current
++        val rows = (keysHeight - fixed).coerceAtLeast(1)
++        return KeyboardHeight.entries.lastOrNull { it.share <= current.share && fixed + rows * it.share / current.share <= cap }
++            ?: KeyboardHeight.entries.first()
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 03d8a03f0..3fee725c1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -316,6 +316,11 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var refinedSpacing: Boolean
+         get() = prefs.getBoolean(REFINED_SPACING, true)
+         set(value) { prefs.edit().putBoolean(REFINED_SPACING, value).apply() }
++    /** Hex+ › Keyboard › Tabletop posture: half open with the hinge across the inner screen, every key stays below
++     * the crease and the strip off it. On by default. */
++    var tabletopPosture: Boolean
++        get() = prefs.getBoolean(TABLETOP_POSTURE, true)
++        set(value) { prefs.edit().putBoolean(TABLETOP_POSTURE, value).apply() }
+     /** Hex+ › Screenshots in clipboard: the Clipboard page shows the last hour's screenshots. Off by default. */
+     var screenshotsInClipboard: Boolean
+         get() = prefs.getBoolean(SCREENSHOTS_IN_CLIPBOARD, false)
+@@ -413,6 +418,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val SPLIT_HALF_DP = "hexPlusSplitHalfDp"
+         const val EXPRESSIVE_SHAPES = "hexPlusExpressiveShapes"
+         const val REFINED_SPACING = "hexPlusRefinedSpacing"
++        const val TABLETOP_POSTURE = "hexPlusTabletopPosture"
+         const val FLICK_DOWN_SYMBOLS = "hexPlusFlickDownSymbols"
+         const val SHIFT_RECASE = "hexPlusShiftRecase"
+         const val SUBTLE_HAPTICS = "hexPlusSubtleHaptics"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index f6c539a05..999c51896 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -134,6 +134,8 @@
+     <string name="hexplus_expressive_shapes_detail" translatable="false">10 dp letters, 14 dp modifiers and pill Space and Enter. Visual only; touch targets stay the same</string>
+     <string name="hexplus_refined_spacing" translatable="false">Refined key spacing</string>
+     <string name="hexplus_refined_spacing_detail" translatable="false">4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal portrait rows. Preserves row pitch and compact layouts</string>
++    <string name="hexplus_tabletop_posture" translatable="false">Tabletop posture</string>
++    <string name="hexplus_tabletop_posture_detail" translatable="false">Half open with the hinge across the inner screen: keeps every key below the crease and the suggestion strip off it. Flat, book posture and the cover screen are unchanged</string>
+     <string name="hexplus_subtle_haptics" translatable="false">Subtle typing haptics</string>
+     <string name="hexplus_subtle_haptics_detail" translatable="false">Lighter ticks while typing with distinct confirmation feedback for Enter and layout changes</string>
+     <string name="hexplus_flick_down" translatable="false">Flick down for symbols</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/TabletopPostureTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/TabletopPostureTest.kt
+new file mode 100644
+index 000000000..dbfbf4c2f
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/TabletopPostureTest.kt
+@@ -0,0 +1,99 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class TabletopPostureTest {
++    // A 2000 px tall inner screen: the fold line at 1000, the keys ending 120 px above the bottom (navigation bar).
++    private val line = Hinge(top = 1000, bottom = 1000, halfOpened = true, horizontal = true, occluding = false)
++    private fun place(hinge: Hinge?, keys: Int = 800, strip: Int = 150, windowTop: Int = 0, minKeys: Int = 300) =
++        TabletopPosture.place(hinge, windowTop, contentBottom = 1880, keysHeight = keys, stripHeight = strip,
++            creaseMargin = 30, minKeys = minKeys)
++
++    @Test
++    fun noFeatureIsNormal() {
++        assertEquals(TabletopPlacement.Normal, place(null))
++    }
++
++    @Test
++    fun flatIsNormal() {
++        assertEquals(TabletopPlacement.Normal, place(line.copy(halfOpened = false)))
++    }
++
++    @Test
++    fun halfOpenedVerticalBookIsNormal() {
++        assertEquals(TabletopPlacement.Normal, place(line.copy(horizontal = false)))
++    }
++
++    @Test
++    fun hingeAboveKeyboardIsNormal() {
++        // Keyboard top 1880 - 700 - 150 = 1030, exactly the crease's bottom (1000 + 30).
++        assertTrue(place(line, keys = 700).normal)
++        assertTrue(place(line, keys = 400).normal)
++    }
++
++    @Test
++    fun hingeBelowKeyboardTopMovesStripAboveFoldAndKeepsKeys() {
++        // Keyboard top 930 is above the crease (970 to 1030): the keys keep their 800 px under it, the strip sits
++        // just above the fold line, and the gap between them covers the crease.
++        val placed = place(line)
++        assertTrue(placed.stripAboveFold)
++        assertNull(placed.keysCap)
++        val keysTop = 1880 - 800
++        assertEquals(keysTop - 970, placed.gap)
++        assertTrue(keysTop >= 1030)
++        assertTrue(keysTop - placed.gap - 150 >= 0)
++    }
++
++    @Test
++    fun keysReachingCreaseAreCapped() {
++        val placed = place(line, keys = 900)
++        assertEquals(850, placed.keysCap)
++        assertTrue(placed.stripAboveFold)
++        assertEquals(1030 - 970, placed.gap)
++    }
++
++    @Test
++    fun occludingHingeUsesItsOwnBounds() {
++        val band = Hinge(top = 980, bottom = 1020, halfOpened = true, horizontal = true, occluding = true)
++        assertEquals(1080 - 980, place(band).gap)
++        // The same bounds without occlusion get the crease margin each side.
++        assertEquals(1080 - 950, place(band.copy(occluding = false)).gap)
++        // A keyboard that only reaches the margin is moved when non-occluding, not when occluding.
++        assertTrue(place(band, keys = 710).normal)
++        assertFalse(place(band.copy(occluding = false), keys = 710).normal)
++    }
++
++    @Test
++    fun stripBelowFoldWhenNoRoomAbove() {
++        val placed = place(line, windowTop = 900)
++        assertFalse(placed.stripAboveFold)
++        assertEquals(0, placed.gap)
++        assertEquals(850 - 150, placed.keysCap)
++    }
++
++    @Test
++    fun tooLittleRoomLeavesLayoutAlone() {
++        assertTrue(place(line, keys = 900, minKeys = 900).normal)
++    }
++
++    @Test
++    fun roomBelowOnlyInTabletop() {
++        assertEquals(1880 - 1030, TabletopPosture.roomBelow(line, 1880, 30))
++        assertEquals(1880 - 1000, TabletopPosture.roomBelow(line.copy(occluding = true), 1880, 30))
++        assertNull(TabletopPosture.roomBelow(line.copy(halfOpened = false), 1880, 30))
++        assertNull(TabletopPosture.roomBelow(line.copy(horizontal = false), 1880, 30))
++        assertNull(TabletopPosture.roomBelow(null, 1880, 30))
++    }
++
++    @Test
++    fun stepForPicksTallestFittingHeight() {
++        assertEquals(KeyboardHeight.Normal, TabletopPosture.stepFor(KeyboardHeight.Normal, 900, 100, 950))
++        // 100 + 800 * share <= 850 needs a share of 0.9375 or less: Mid short (0.92).
++        assertEquals(KeyboardHeight.MidShort, TabletopPosture.stepFor(KeyboardHeight.Normal, 900, 100, 850))
++        assertEquals(KeyboardHeight.ExtraShort, TabletopPosture.stepFor(KeyboardHeight.Tall, 900, 100, 200))
++    }
++}
