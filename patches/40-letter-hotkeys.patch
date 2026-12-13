@@ -1,0 +1,724 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index eb736edfe..e65b086f6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -53,6 +53,7 @@ import ly.anoma.hex.keyboard.VoiceOnly
+ import ly.anoma.hex.keyboard.HoldDelay
+ import ly.anoma.hex.keyboard.HoldSpace
+ import ly.anoma.hex.keyboard.KeyboardHeight
++import ly.anoma.hex.keyboard.LetterHotkeys
+ import ly.anoma.hex.speech.*
+ import ly.anoma.hex.typing.AdaptiveTouchModel
+ import ly.anoma.hex.typing.AdaptiveTouchStore
+@@ -71,6 +72,7 @@ private enum class Page(val title: Int) {
+     Language(R.string.settings_dictation_language), Layout(R.string.settings_keyboard_layout), Height(R.string.settings_keyboard_height),
+     UnfoldedHeight(R.string.hexplus_unfolded_height), SplitWidth(R.string.hexplus_split_width),
+     ActionRow(R.string.hexplus_action_row), Snippets(R.string.hexplus_snippets),
++    LetterHotkeys(R.string.hexplus_letter_hotkeys), LetterHotkeyPick(R.string.hexplus_letter_hotkeys),
+     Styles(R.string.settings_style),
+     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
+     Feedback(R.string.feedback_send_feedback), Diagnostics(R.string.diagnostics),
+@@ -79,7 +81,8 @@ private enum class Page(val title: Int) {
+     val parent get() = when (this) {
+         Diagnostics, KeyColors, HoldDelays, Holds, Sounds -> Labs
+         Language, Styles, Replacements, WordsFile -> Dictation
+-        Layout, Height, UnfoldedHeight, SplitWidth, ActionRow, Snippets -> Keyboard
++        Layout, Height, UnfoldedHeight, SplitWidth, ActionRow, Snippets, LetterHotkeys -> Keyboard
++        LetterHotkeyPick -> LetterHotkeys
+         Policy, Licences -> Privacy
+         Licence -> Licences
+         else -> Home
+@@ -158,6 +161,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+         })
+     }
+     var licence by rememberSaveable { mutableStateOf("") }
++    var hotkeyLetter by rememberSaveable { mutableStateOf('a') }
+     var practice by remember { mutableStateOf("") }
+     val context = LocalContext.current
+     // The activity and the IME write the same preferences.
+@@ -293,6 +297,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val actionRow = remember(revision) { typing.actionRow }
+     val actionRowItems = remember(revision) { typing.actionRowItems }
+     val snippetsCount = remember(revision) { typing.snippets.size }
++    val letterHotkeysCount = remember(revision) {
++        LetterHotkeys.pruneMissingSnippets(typing.letterHotkeys, typing.snippets).size
++    }
+     val aiQuickFix = remember(revision) { typing.aiQuickFix }
+     val aiGeminiFallback = remember(revision) { typing.aiGeminiFallback }
+     var geminiKeyDraft by remember { mutableStateOf(typing.aiGeminiApiKey) }
+@@ -347,6 +354,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                         if (page == Page.Home) Spacer(Modifier.width(10.dp))
+                         Label(when {
+                             page == Page.Licence -> licence
++                            page == Page.LetterHotkeyPick -> stringResource(R.string.hexplus_letter_hotkey_letter, hotkeyLetter.uppercaseChar().toString())
+                             page == Page.Feedback && Feedback.phase is Feedback.Phase.Sent -> stringResource(R.string.feedback_thanks_title)
+                             else -> stringResource(page.title)
+                         }, size = 26, weight = FontWeight.SemiBold,
+@@ -520,6 +528,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 else stringResource(R.string.hexplus_snippets_count, snippetsCount),
+                                 action = { open(Page.Snippets) },
+                             )
++                            // Hex+ › Letter hotkeys: opt-in per-letter long-press actions (AI Quick Fix, Rewrite, or snippets).
++                            Rule(); Entry(
++                                stringResource(R.string.hexplus_letter_hotkeys),
++                                if (letterHotkeysCount == 0) stringResource(R.string.hexplus_letter_hotkeys_detail)
++                                else stringResource(R.string.hexplus_letter_hotkeys_count, letterHotkeysCount),
++                                action = { open(Page.LetterHotkeys) },
++                            )
+                             // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano button in the strip.
+                             Rule(); Toggle(stringResource(R.string.hexplus_ai_button), stringResource(R.string.hexplus_ai_button_detail),
+                                 aiQuickFix) { typing.aiQuickFix = it }
+@@ -983,6 +998,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                     }
+                     Page.ActionRow -> ActionRowPage(typing, revision)
+                     Page.Snippets -> SnippetsPage(typing, revision)
++                    Page.LetterHotkeys -> LetterHotkeysPage(typing, revision) { letter ->
++                        hotkeyLetter = letter
++                        open(Page.LetterHotkeyPick)
++                    }
++                    Page.LetterHotkeyPick -> LetterHotkeyPickPage(hotkeyLetter, typing, revision) {
++                        open(Page.LetterHotkeys)
++                    }
+                     Page.KeyColors -> Card {
+                         KeyColor.entries.forEachIndexed { i, it ->
+                             if (i != 0) Rule()
+diff --git a/android/app/src/main/java/ly/anoma/hex/LetterHotkeysSettings.kt b/android/app/src/main/java/ly/anoma/hex/LetterHotkeysSettings.kt
+new file mode 100644
+index 000000000..df2770fbe
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/LetterHotkeysSettings.kt
+@@ -0,0 +1,187 @@
++package ly.anoma.hex
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.remember
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import java.util.Locale
++import ly.anoma.hex.keyboard.LetterHotkeyAction
++import ly.anoma.hex.keyboard.LetterHotkeys
++import ly.anoma.hex.keyboard.TextSnippet
++import ly.anoma.hex.keyboard.TextSnippets
++import ly.anoma.hex.typing.TypingPreferences
++
++/** Settings › Keyboard › Letter hotkeys: assign optional long-press actions per letter. */
++@Composable
++internal fun LetterHotkeysPage(
++    typing: TypingPreferences,
++    revision: Int,
++    pickLetter: (Char) -> Unit,
++) {
++    val context = LocalContext.current
++    val snippets = remember(revision) { typing.snippets }
++    val hotkeys = remember(revision, snippets) {
++        LetterHotkeys.pruneMissingSnippets(typing.letterHotkeys, snippets)
++    }
++
++    Label(stringResource(R.string.hexplus_letter_hotkeys_intro), muted = true, size = 14, lines = Int.MAX_VALUE)
++
++    if (hotkeys.isNotEmpty()) {
++        Label(
++            stringResource(R.string.hexplus_letter_hotkeys_assigned),
++            muted = true,
++            size = 14,
++            mod = Modifier.padding(start = 16.dp),
++        )
++        Card {
++            hotkeys.entries.sortedBy { it.key }.forEachIndexed { index, (letter, action) ->
++                if (index != 0) Rule()
++                Row(
++                    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 4.dp),
++                    verticalAlignment = Alignment.CenterVertically,
++                    horizontalArrangement = Arrangement.spacedBy(4.dp),
++                ) {
++                    Column(Modifier.weight(1f)) {
++                        Label(
++                            stringResource(R.string.hexplus_letter_hotkey_letter, letter.uppercaseChar().toString()),
++                            weight = FontWeight.Medium,
++                        )
++                        Label(
++                            hotkeyActionLabel(context, action, snippets),
++                            size = 13,
++                            muted = true,
++                            lines = 1,
++                        )
++                    }
++                    Action(stringResource(R.string.hexplus_snippet_edit)) { pickLetter(letter) }
++                    Action(stringResource(R.string.hexplus_gemini_key_clear)) {
++                        typing.letterHotkeys = LetterHotkeys.assign(typing.letterHotkeys, letter, null)
++                    }
++                }
++            }
++        }
++    }
++
++    Label(
++        stringResource(R.string.hexplus_letter_hotkeys_all_letters),
++        muted = true,
++        size = 14,
++        mod = Modifier.padding(start = 16.dp),
++    )
++    Card {
++        LetterHotkeys.SUPPORTED_LETTERS.forEachIndexed { index, letter ->
++            if (index != 0) Rule()
++            val assigned = hotkeys[letter]
++            Entry(
++                title = letter.toString().uppercase(Locale.ROOT),
++                note = assigned?.let { hotkeyActionLabel(context, it, snippets) }
++                    ?: stringResource(R.string.hexplus_letter_hotkey_default),
++                action = { pickLetter(letter) },
++            )
++        }
++    }
++}
++
++/** Settings › Keyboard › Letter hotkeys › <Letter>: choose an action or revert to default symbols/accents. */
++@Composable
++internal fun LetterHotkeyPickPage(
++    letter: Char,
++    typing: TypingPreferences,
++    revision: Int,
++    done: () -> Unit,
++) {
++    val snippets = remember(revision) { typing.snippets }
++    val current = remember(revision, snippets, letter) {
++        LetterHotkeys.pruneMissingSnippets(typing.letterHotkeys, snippets)[LetterHotkeys.normalizeLetter(letter)]
++    }
++
++    fun choose(action: LetterHotkeyAction?) {
++        typing.letterHotkeys = LetterHotkeys.assign(typing.letterHotkeys, letter, action)
++        done()
++    }
++
++    Label(
++        stringResource(R.string.hexplus_letter_hotkey_pick_intro, letter.uppercaseChar().toString()),
++        muted = true,
++        size = 14,
++        lines = Int.MAX_VALUE,
++    )
++
++    Card {
++        Entry(
++            title = stringResource(R.string.hexplus_letter_hotkey_none),
++            note = stringResource(R.string.hexplus_letter_hotkey_default),
++            value = if (current == null) "✓" else "",
++            action = { choose(null) },
++        )
++    }
++
++    Label(stringResource(R.string.hexplus_ai_title), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
++    Card {
++        val aiChoices = listOf(
++            LetterHotkeyAction.AiQuickFix to (R.string.hexplus_ai_quick_fix to R.string.hexplus_ai_quick_fix_detail),
++            LetterHotkeyAction.AiShorter to (R.string.hexplus_ai_shorter to R.string.hexplus_ai_rewrite),
++            LetterHotkeyAction.AiFormal to (R.string.hexplus_ai_formal to R.string.hexplus_ai_rewrite),
++            LetterHotkeyAction.AiFriendly to (R.string.hexplus_ai_friendly to R.string.hexplus_ai_rewrite),
++        )
++        aiChoices.forEachIndexed { index, (action, labels) ->
++            if (index != 0) Rule()
++            Entry(
++                title = stringResource(labels.first),
++                note = stringResource(labels.second),
++                value = if (current == action) "✓" else "",
++                action = { choose(action) },
++            )
++        }
++    }
++
++    Label(stringResource(R.string.hexplus_snippets), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
++    Card {
++        if (snippets.isEmpty()) {
++            Entry(
++                title = stringResource(R.string.hexplus_snippets_empty),
++                value = "",
++            )
++        } else {
++            snippets.forEachIndexed { index, snippet ->
++                if (index != 0) Rule()
++                val action = LetterHotkeyAction.Snippet(snippet.id)
++                Entry(
++                    title = TextSnippets.displayTitle(snippet),
++                    note = TextSnippets.preview(snippet.body, 60),
++                    value = if (current == action) "✓" else "",
++                    action = { choose(action) },
++                )
++            }
++        }
++    }
++}
++
++internal fun hotkeyActionLabel(
++    context: android.content.Context,
++    action: LetterHotkeyAction,
++    snippets: List<TextSnippet>,
++): String = when (action) {
++    LetterHotkeyAction.AiQuickFix -> context.getString(R.string.hexplus_ai_quick_fix)
++    LetterHotkeyAction.AiShorter -> context.getString(R.string.hexplus_letter_hotkey_rewrite, context.getString(R.string.hexplus_ai_shorter))
++    LetterHotkeyAction.AiFormal -> context.getString(R.string.hexplus_letter_hotkey_rewrite, context.getString(R.string.hexplus_ai_formal))
++    LetterHotkeyAction.AiFriendly -> context.getString(R.string.hexplus_letter_hotkey_rewrite, context.getString(R.string.hexplus_ai_friendly))
++    is LetterHotkeyAction.Snippet -> {
++        val snippet = snippets.firstOrNull { it.id == action.snippetId }
++        if (snippet != null) {
++            context.getString(R.string.hexplus_letter_hotkey_snippet, TextSnippets.displayTitle(snippet))
++        } else {
++            context.getString(R.string.hexplus_snippets)
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index b4ac65352..a90eee95c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -182,6 +182,7 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.KEY_COLORS || key == TypingPreferences.KEY_COLOR) recolor()
+         if (key == TypingPreferences.NUMBER_ROW || key == TypingPreferences.UNFOLDED_NUMBER_ROW) engine.numberRowChanged()
+         if (key == TypingPreferences.FLICK_DOWN_SYMBOLS) engine.flickDownChanged()
++        if (key == TypingPreferences.LETTER_HOTKEYS) engine.letterHotkeysChanged()
+         if (key == TypingPreferences.SWIFTKEY_LAYOUT) engine.swiftKeyLayoutChanged()
+         if (key == TypingPreferences.COMPACT_GERMAN) engine.compactGermanChanged()
+         if (key == TypingPreferences.HUNGARIAN_QWERTY) engine.hungarianQwertyChanged()
+@@ -337,6 +338,20 @@ class HexKeyboard : InputMethodService() {
+         engine.pasted()
+         return true
+     }
++    /** Hex+ › Letter hotkeys: resolves and executes a long-press hotkey for a letter key. */
++    internal fun resolveLetterHotkey(c: Char): ResolvedHotkey? = LetterHotkeys.resolve(
++        letter = c,
++        hotkeys = feedback.letterHotkeys,
++        snippets = feedback.snippets,
++        allowSnippets = !engine.secure,
++        allowAi = aiEligible() && !aiBusy,
++    )
++    internal fun runLetterHotkey(hotkey: ResolvedHotkey) {
++        when (hotkey) {
++            is ResolvedHotkey.RunAi -> runAi(hotkey.action)
++            is ResolvedHotkey.InsertSnippet -> insertSnippet(hotkey.snippet)
++        }
++    }
+ 
+     // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano on tap only, never in password or no-learning fields.
+     private val aiWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 275382645..630224626 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -109,6 +109,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private val letters = LinkedHashMap<Char, KeyCap>()
+     private var grid: KeyGrid? = null
+     private var pendingAccents: Runnable? = null
++    private var pendingHotkey: Runnable? = null
+     private val rows = LinearLayout(context)
+     /** Hex+ › Unfolded width › Split on a wide screen: the gap between the keys' two halves, each half [splitHalfDp]
+      * wide; 0 everywhere else. */
+@@ -174,9 +175,10 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private var current: KeyboardPage? = null
+     private val caseKeys = ArrayList<Pair<Char, KeyCap>>()
+     private var shiftIcon: ImageView? = null
+-    // The Labs letter-symbol and Hex+ flick-down settings the keys were drawn with, so a change redraws them.
++    // The Labs letter-symbol, Hex+ flick-down and letter-hotkey settings the keys were drawn with, so a change redraws them.
+     private var letterSymbolsDrawn = false
+     private var flickDownDrawn = false
++    private var hotkeysDrawn: Map<Char, LetterHotkeyAction> = emptyMap()
+     /** The space bar held still, which Labs › Keyboard › Hold space decides ([HoldSpace]): the dictation-language menu,
+      * the trackpad (with a click to say so), or a dictation that goes on while the key is held. */
+     private val holdSpace = Runnable {
+@@ -469,16 +471,17 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         val shown = current
+         val letterSymbols = ime.feedback.letterSymbols
+         val flickDown = ime.feedback.flickDownSymbols
++        val hotkeys = ime.feedback.letterHotkeys
+         // Shift only recases the letters and changes nothing on the symbol pages: neither draws the keys again,
+         // which would drop a key a second finger is already on (typing the first of a sentence turns shift off).
+-        // A changed Labs letter-symbol or flick-down setting draws them again, so the next showing picks it up.
++        // A changed Labs letter-symbol, flick-down or letter-hotkey setting draws them again, so the next showing picks it up.
+         if (shown != null && page.copy(shifted = shown.shifted, locked = shown.locked) == shown &&
+-            letterSymbols == letterSymbolsDrawn && flickDown == flickDownDrawn) {
++            letterSymbols == letterSymbolsDrawn && flickDown == flickDownDrawn && hotkeys == hotkeysDrawn) {
+             current = page; if (!page.symbols) relabel(page); return
+         }
+         // Another kind of field in the same box (the app changed its type): the keys, not the emoji panel over them.
+         if (emojiOpen && !searching) host.closeEmoji()
+-        current = page; letterSymbolsDrawn = letterSymbols; flickDownDrawn = flickDown
++        current = page; letterSymbolsDrawn = letterSymbols; flickDownDrawn = flickDown; hotkeysDrawn = hotkeys
+         clearCallout(); endSlide(); cancelSwipe(); grid = null; letters.clear(); caseKeys.clear(); slides.clear(); shiftIcon = null
+         shiftDown = false; shiftSelecting = false
+         rows.removeAllViews()
+@@ -589,7 +592,22 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                 fun holds() = if (symbols) LetterFeedback.symbolHolds(c, currency)
+                     else LetterFeedback.holds(cased(c).single(), page.letterLayout, digit, letterHolds,
+                         topRow = index == 0, currency = currency, swiftKey = swift)
+-                if (holds().isNotEmpty()) {
++                val hasLetterHotkey = !symbols && c.isLetter() && LetterHotkeys.normalizeLetter(c)?.let { it in hotkeys } == true
++                if (hasLetterHotkey) {
++                    k.setOnLongClickListener {
++                        val resolved = ime.resolveLetterHotkey(c)
++                        if (resolved != null) {
++                            ime.runLetterHotkey(resolved)
++                            true
++                        } else if (holds().isNotEmpty()) {
++                            host.openAccents(holds(), it)
++                            true
++                        } else {
++                            false
++                        }
++                    }
++                    k.longClickLabel = context.getString(R.string.hexplus_letter_hotkey_action_desc)
++                } else if (holds().isNotEmpty()) {
+                     k.setOnLongClickListener { host.openAccents(holds(), it); true }
+                     k.longClickLabel = context.getString(R.string.keyboard_more_characters)
+                 }
+@@ -599,6 +617,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                 }
+                 typesOnLift(k, preview = { if (tab) null else cased(c) }, holds = { listOf(holds()) }, swipes = !symbols && c.isLetter(),
+                     flickDown = { flickTarget },
++                    hotkey = { if (!symbols && c.isLetter() && !searching) ime.resolveLetterHotkey(c) else null },
++                    runHotkey = { resolved -> ime.runLetterHotkey(resolved) },
+                     down = { e ->
+                         downText = cased(c)
+                         touch = KeyPoint((k.left + e.getX(e.actionIndex)).toDouble(), (row.top + e.getY(e.actionIndex)).toDouble())
+@@ -1005,7 +1025,9 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private fun typesOnLift(k: KeyCap, preview: () -> String?, holds: () -> List<List<String>>, default: () -> Int = { 0 },
+                             swipes: Boolean = false, down: (MotionEvent) -> Unit = {}, type: (String?) -> Unit, done: () -> Unit = {},
+                             ordered: () -> Boolean = { false }, flicks: () -> Boolean = { false }, talks: () -> Boolean = { false },
+-                            flickDown: () -> String? = { null }) {
++                            flickDown: () -> String? = { null },
++                            hotkey: () -> ResolvedHotkey? = { null },
++                            runHotkey: (ResolvedHotkey) -> Unit = {}) {
+         var activePointer = MotionEvent.INVALID_POINTER_ID
+         var downX = 0f
+         var downY = 0f
+@@ -1068,6 +1090,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                     val shown = preview()
+                     if (shown != null && ime.feedback.popups && ime.previewAllowed) feedback.present(k.face, listOf(shown))
+                     val options = holds()
++                    val assignedHotkey = if (e.actionMasked == MotionEvent.ACTION_DOWN) hotkey() else null
+                     if (e.actionMasked == MotionEvent.ACTION_DOWN && talks()) {
+                         // The hold starts a dictation; the key leaves the rollover, so other keys type around it.
+                         pendingTalk = Runnable {
+@@ -1075,6 +1098,21 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                             if (v.isPressed && ime.beginSpeech()) { talkingKey = k; roll.up(k); clearCallout() }
+                         }
+                         postDelayed(pendingTalk!!, KeyboardMetrics.TALK_HOLD_MS)
++                    } else if (assignedHotkey != null) {
++                        // Hex+ › Letter hotkey: still hold fires the assigned action without affecting flick-down or swipe.
++                        pendingHotkey = Runnable {
++                            pendingHotkey = null
++                            if (!v.isPressed || swipe != null || searching || (flickGesture?.progress ?: 0f) > 0f) return@Runnable
++                            if (strokeKey === k) forgetStroke()
++                            clearFlick()
++                            roll.up(k)
++                            v.isPressed = false
++                            clearCallout()
++                            done()
++                            tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics, role = HapticRole.Layout)
++                            runHotkey(assignedHotkey)
++                        }
++                        postDelayed(pendingHotkey!!, ime.feedback.holdDelay.millis)
+                     } else if (options.firstOrNull().isNullOrEmpty().not()) {
+                         pendingAccents = Runnable {
+                             if (!v.isPressed) return@Runnable
+@@ -1094,6 +1132,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                     if (!feedback.choosing && Math.hypot((x - downX).toDouble(), (y - downY).toDouble()) > slop) {
+                         pendingAccents?.let(::removeCallbacks); pendingAccents = null
+                         pendingTalk?.let(::removeCallbacks); pendingTalk = null
++                        pendingHotkey?.let(::removeCallbacks); pendingHotkey = null
+                     }
+                     val fg = flickGesture
+                     val flickState = if (fg != null && v.isPressed && swipe == null) fg.move(x, y, feedback.choosing)
+@@ -1425,6 +1464,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     fun clearCallout() {
+         pendingAccents?.let(::removeCallbacks); pendingAccents = null
+         pendingTalk?.let(::removeCallbacks); pendingTalk = null
++        pendingHotkey?.let(::removeCallbacks); pendingHotkey = null
+         feedback.clear()
+     }
+     fun refreshSpace() {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 026fe07c4..00e65e96e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -384,6 +384,9 @@ internal class KeyboardEngine(
+     /** Hex+ › Flick down for symbols changed: the letter keys redraw their secondary hints at once. */
+     fun flickDownChanged() { showPlane() }
+ 
++    /** Hex+ › Letter hotkeys changed: the letter keys rebind their long-press handlers at once. */
++    fun letterHotkeysChanged() { showPlane() }
++
+     /** Labs › Keyboard › SwiftKey layout changed: the keys redraw with it, or without it, at once. */
+     fun swiftKeyLayoutChanged() { showPlane() }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/LetterHotkeys.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/LetterHotkeys.kt
+new file mode 100644
+index 000000000..0d2bf6c1c
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/LetterHotkeys.kt
+@@ -0,0 +1,118 @@
++package ly.anoma.hex.keyboard
++
++/** Hex+ › Action assignable to long-pressing a letter key (opt-in per letter). */
++internal sealed class LetterHotkeyAction {
++    data object AiQuickFix : LetterHotkeyAction()
++    data object AiShorter : LetterHotkeyAction()
++    data object AiFormal : LetterHotkeyAction()
++    data object AiFriendly : LetterHotkeyAction()
++    data class Snippet(val snippetId: String) : LetterHotkeyAction()
++}
++
++/** Resolved executable hotkey for the current field and saved snippets. */
++internal sealed class ResolvedHotkey {
++    data class RunAi(val action: AiAction) : ResolvedHotkey()
++    data class InsertSnippet(val snippet: TextSnippet) : ResolvedHotkey()
++}
++
++/** Pure logic for per-letter hotkey persistence, assignment and field-aware resolution. */
++internal object LetterHotkeys {
++    val SUPPORTED_LETTERS: List<Char> = ('a'..'z').toList()
++
++    private const val PREFIX_SNIPPET = "snippet:"
++    private const val KEY_AI_QUICK_FIX = "ai:quick_fix"
++    private const val KEY_AI_SHORTER = "ai:shorter"
++    private const val KEY_AI_FORMAL = "ai:formal"
++    private const val KEY_AI_FRIENDLY = "ai:friendly"
++
++    fun normalizeLetter(c: Char): Char? {
++        val lower = c.lowercaseChar()
++        return if (lower in 'a'..'z') lower else null
++    }
++
++    fun encodeAction(action: LetterHotkeyAction): String = when (action) {
++        LetterHotkeyAction.AiQuickFix -> KEY_AI_QUICK_FIX
++        LetterHotkeyAction.AiShorter -> KEY_AI_SHORTER
++        LetterHotkeyAction.AiFormal -> KEY_AI_FORMAL
++        LetterHotkeyAction.AiFriendly -> KEY_AI_FRIENDLY
++        is LetterHotkeyAction.Snippet -> PREFIX_SNIPPET + action.snippetId
++    }
++
++    fun decodeAction(raw: String): LetterHotkeyAction? = when {
++        raw == KEY_AI_QUICK_FIX -> LetterHotkeyAction.AiQuickFix
++        raw == KEY_AI_SHORTER -> LetterHotkeyAction.AiShorter
++        raw == KEY_AI_FORMAL -> LetterHotkeyAction.AiFormal
++        raw == KEY_AI_FRIENDLY -> LetterHotkeyAction.AiFriendly
++        raw.startsWith(PREFIX_SNIPPET) -> {
++            val id = raw.removePrefix(PREFIX_SNIPPET).trim()
++            if (id.isNotEmpty()) LetterHotkeyAction.Snippet(id) else null
++        }
++        else -> null
++    }
++
++    fun encode(hotkeys: Map<Char, LetterHotkeyAction>): String {
++        if (hotkeys.isEmpty()) return ""
++        return hotkeys.entries
++            .mapNotNull { (letter, action) -> normalizeLetter(letter)?.let { it to action } }
++            .sortedBy { it.first }
++            .joinToString("\n") { (letter, action) -> "$letter=${encodeAction(action)}" }
++    }
++
++    fun decode(raw: String?): Map<Char, LetterHotkeyAction> {
++        if (raw.isNullOrBlank()) return emptyMap()
++        val out = LinkedHashMap<Char, LetterHotkeyAction>()
++        for (line in raw.split('\n')) {
++            val trimmed = line.trim()
++            if (trimmed.length < 3 || trimmed[1] != '=') continue
++            val letter = normalizeLetter(trimmed[0]) ?: continue
++            val action = decodeAction(trimmed.substring(2).trim()) ?: continue
++            out[letter] = action
++        }
++        return out
++    }
++
++    fun assign(
++        current: Map<Char, LetterHotkeyAction>,
++        letter: Char,
++        action: LetterHotkeyAction?,
++    ): Map<Char, LetterHotkeyAction> {
++        val key = normalizeLetter(letter) ?: return current
++        val next = LinkedHashMap(current)
++        if (action == null) next.remove(key) else next[key] = action
++        return next
++    }
++
++    /** Drops snippet hotkeys whose backing snippet was removed. */
++    fun pruneMissingSnippets(
++        hotkeys: Map<Char, LetterHotkeyAction>,
++        snippets: List<TextSnippet>,
++    ): Map<Char, LetterHotkeyAction> {
++        val ids = snippets.mapTo(HashSet()) { it.id }
++        return hotkeys.filterValues { action ->
++            action !is LetterHotkeyAction.Snippet || action.snippetId in ids
++        }
++    }
++
++    /** Resolves an active hotkey for [letter] given current field eligibility; returns null to fall back to normal holds. */
++    fun resolve(
++        letter: Char,
++        hotkeys: Map<Char, LetterHotkeyAction>,
++        snippets: List<TextSnippet>,
++        allowSnippets: Boolean,
++        allowAi: Boolean,
++    ): ResolvedHotkey? {
++        val key = normalizeLetter(letter) ?: return null
++        val action = hotkeys[key] ?: return null
++        return when (action) {
++            LetterHotkeyAction.AiQuickFix -> if (allowAi) ResolvedHotkey.RunAi(AiAction.QuickFix) else null
++            LetterHotkeyAction.AiShorter -> if (allowAi) ResolvedHotkey.RunAi(AiAction.Shorter) else null
++            LetterHotkeyAction.AiFormal -> if (allowAi) ResolvedHotkey.RunAi(AiAction.Formal) else null
++            LetterHotkeyAction.AiFriendly -> if (allowAi) ResolvedHotkey.RunAi(AiAction.Friendly) else null
++            is LetterHotkeyAction.Snippet -> {
++                if (!allowSnippets) return null
++                val snippet = snippets.firstOrNull { it.id == action.snippetId } ?: return null
++                ResolvedHotkey.InsertSnippet(snippet)
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 2dda09fce..eed1e85e6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -8,6 +8,8 @@ import java.util.Locale
+ import ly.anoma.hex.keyboard.ActionRow
+ import ly.anoma.hex.keyboard.ActionRowItem
+ import ly.anoma.hex.keyboard.HeldDeleteWords
++import ly.anoma.hex.keyboard.LetterHotkeyAction
++import ly.anoma.hex.keyboard.LetterHotkeys
+ import ly.anoma.hex.keyboard.TextSnippet
+ import ly.anoma.hex.keyboard.TextSnippets
+ import ly.anoma.hex.keyboard.HoldDelay
+@@ -323,6 +325,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var snippets: List<TextSnippet>
+         get() = TextSnippets.decode(prefs.getString(SNIPPETS, null))
+         set(value) { prefs.edit().putString(SNIPPETS, TextSnippets.encode(value)).apply() }
++    /** Hex+ › Per-letter long-press hotkeys (opt-in per letter; unassigned letters keep default holds). */
++    var letterHotkeys: Map<Char, LetterHotkeyAction>
++        get() = LetterHotkeys.decode(prefs.getString(LETTER_HOTKEYS, null))
++        set(value) { prefs.edit().putString(LETTER_HOTKEYS, LetterHotkeys.encode(value)).apply() }
+     /** Hex+ › AI Quick Fix & Rewrite: shows the AI button in the strip on eligible fields. On by default. */
+     var aiQuickFix: Boolean
+         get() = prefs.getBoolean(AI_QUICK_FIX, true)
+@@ -402,6 +408,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val ACTION_ROW = "hexPlusActionRow"
+         const val ACTION_ROW_ITEMS = "hexPlusActionRowItems"
+         const val SNIPPETS = "hexPlusSnippets"
++        const val LETTER_HOTKEYS = "hexPlusLetterHotkeys"
+         const val AI_QUICK_FIX = "hexPlusAiQuickFix"
+         const val AI_GEMINI_FALLBACK = "hexPlusAiGeminiFallback"
+         const val AI_GEMINI_API_KEY = "hexPlusAiGeminiApiKey"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index d68fd77fd..015fb83ec 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -220,6 +220,19 @@
+     <string name="hexplus_snippet_err_keyword_long" translatable="false">Keyword must be 32 characters or fewer</string>
+     <string name="hexplus_snippet_err_keyword_duplicate" translatable="false">Another snippet already uses this keyword</string>
+     <string name="hexplus_snippet_err_full" translatable="false">You can save up to 100 snippets</string>
++    <string name="hexplus_letter_hotkeys" translatable="false">Letter hotkeys</string>
++    <string name="hexplus_letter_hotkeys_detail" translatable="false">Long-press a letter to run AI or insert a snippet</string>
++    <string name="hexplus_letter_hotkeys_count" translatable="false">%1$d assigned</string>
++    <string name="hexplus_letter_hotkeys_intro" translatable="false">Assign an optional long-press action to any letter. Unassigned letters keep their normal secondary symbols and accents. Flick-down symbols and swipe typing are unaffected.</string>
++    <string name="hexplus_letter_hotkeys_assigned" translatable="false">Assigned hotkeys</string>
++    <string name="hexplus_letter_hotkeys_all_letters" translatable="false">All letters</string>
++    <string name="hexplus_letter_hotkey_letter" translatable="false">Hold %1$s</string>
++    <string name="hexplus_letter_hotkey_default" translatable="false">Default symbols &amp; accents</string>
++    <string name="hexplus_letter_hotkey_none" translatable="false">None</string>
++    <string name="hexplus_letter_hotkey_pick_intro" translatable="false">Choose what happens when you hold %1$s on the letters keyboard.</string>
++    <string name="hexplus_letter_hotkey_rewrite" translatable="false">Rewrite: %1$s</string>
++    <string name="hexplus_letter_hotkey_snippet" translatable="false">Snippet: %1$s</string>
++    <string name="hexplus_letter_hotkey_action_desc" translatable="false">run assigned hotkey</string>
+     <string name="hexplus_ai" translatable="false">AI tools</string>
+     <string name="hexplus_ai_title" translatable="false">AI</string>
+     <string name="hexplus_ai_button" translatable="false">AI Quick Fix &amp; Rewrite</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/LetterHotkeysTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/LetterHotkeysTest.kt
+new file mode 100644
+index 000000000..ade590f4b
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/LetterHotkeysTest.kt
+@@ -0,0 +1,79 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++
++class LetterHotkeysTest {
++    @Test
++    fun encodeDecodeRoundTripHandlesAiAndSnippets() {
++        val map = mapOf(
++            'q' to LetterHotkeyAction.AiQuickFix,
++            's' to LetterHotkeyAction.AiShorter,
++            'f' to LetterHotkeyAction.AiFormal,
++            'r' to LetterHotkeyAction.AiFriendly,
++            'e' to LetterHotkeyAction.Snippet("snip-123"),
++        )
++        val encoded = LetterHotkeys.encode(map)
++        val decoded = LetterHotkeys.decode(encoded)
++        assertEquals(map, decoded)
++        assertEquals(emptyMap<Char, LetterHotkeyAction>(), LetterHotkeys.decode(null))
++        assertEquals(emptyMap<Char, LetterHotkeyAction>(), LetterHotkeys.decode("bad\n1=ai:quick_fix\na=unknown"))
++    }
++
++    @Test
++    fun assignNormalizesCaseAndRemovesOnNull() {
++        var map = LetterHotkeys.assign(emptyMap(), 'Q', LetterHotkeyAction.AiQuickFix)
++        assertEquals(mapOf('q' to LetterHotkeyAction.AiQuickFix), map)
++        map = LetterHotkeys.assign(map, 'q', LetterHotkeyAction.AiFormal)
++        assertEquals(mapOf('q' to LetterHotkeyAction.AiFormal), map)
++        map = LetterHotkeys.assign(map, 'Q', null)
++        assertEquals(emptyMap<Char, LetterHotkeyAction>(), map)
++        // Non-ASCII letters or digits are ignored safely.
++        assertEquals(emptyMap<Char, LetterHotkeyAction>(), LetterHotkeys.assign(emptyMap(), '5', LetterHotkeyAction.AiQuickFix))
++    }
++
++    @Test
++    fun resolveEnforcesEligibilityAndFallsBackOnMissingSnippets() {
++        val snippets = listOf(TextSnippet("s1", "Email", "alec@example.com"))
++        val map = mapOf(
++            'q' to LetterHotkeyAction.AiQuickFix,
++            'e' to LetterHotkeyAction.Snippet("s1"),
++            'x' to LetterHotkeyAction.Snippet("deleted"),
++        )
++
++        // Eligible normal field resolves uppercase or lowercase letters.
++        assertEquals(
++            ResolvedHotkey.RunAi(AiAction.QuickFix),
++            LetterHotkeys.resolve('Q', map, snippets, allowSnippets = true, allowAi = true),
++        )
++        assertEquals(
++            ResolvedHotkey.InsertSnippet(snippets[0]),
++            LetterHotkeys.resolve('e', map, snippets, allowSnippets = true, allowAi = true),
++        )
++
++        // Unassigned letters return null (keep existing accents/symbols).
++        assertNull(LetterHotkeys.resolve('a', map, snippets, allowSnippets = true, allowAi = true))
++
++        // Deleted snippet returns null (falls back to normal accents/symbols).
++        assertNull(LetterHotkeys.resolve('x', map, snippets, allowSnippets = true, allowAi = true))
++
++        // Disallowed in password / private contexts returns null.
++        assertNull(LetterHotkeys.resolve('q', map, snippets, allowSnippets = true, allowAi = false))
++        assertNull(LetterHotkeys.resolve('e', map, snippets, allowSnippets = false, allowAi = true))
++    }
++
++    @Test
++    fun pruneMissingSnippetsDropsOrphanedAssignments() {
++        val snippets = listOf(TextSnippet("s1", "Sig", "Best, Alec"))
++        val map = mapOf(
++            'q' to LetterHotkeyAction.AiQuickFix,
++            'a' to LetterHotkeyAction.Snippet("s1"),
++            'b' to LetterHotkeyAction.Snippet("gone"),
++        )
++        assertEquals(
++            mapOf('q' to LetterHotkeyAction.AiQuickFix, 'a' to LetterHotkeyAction.Snippet("s1")),
++            LetterHotkeys.pruneMissingSnippets(map, snippets),
++        )
++    }
++}
