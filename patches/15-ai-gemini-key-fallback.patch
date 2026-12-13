@@ -1,0 +1,381 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 5408db5..1e7aaad 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -14,6 +14,7 @@ import androidx.compose.foundation.selection.toggleable
+ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.foundation.text.BasicText
+ import androidx.compose.foundation.text.BasicTextField
++import androidx.compose.foundation.text.KeyboardOptions
+ import androidx.compose.foundation.text.selection.SelectionContainer
+ import androidx.compose.runtime.*
+ import androidx.compose.runtime.saveable.rememberSaveable
+@@ -36,6 +37,8 @@ import androidx.compose.ui.semantics.heading
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.text.TextStyle
+ import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.input.KeyboardType
++import androidx.compose.ui.text.input.PasswordVisualTransformation
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+@@ -275,6 +278,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val numberRow = remember(revision) { typing.numberRow }
+     var unfoldedWidth by remember(revision) { mutableStateOf(typing.unfoldedWidth) }
+     val aiQuickFix = remember(revision) { typing.aiQuickFix }
++    val aiGeminiFallback = remember(revision) { typing.aiGeminiFallback }
++    var geminiKeyDraft by remember { mutableStateOf(typing.aiGeminiApiKey) }
++    LaunchedEffect(page, aiGeminiFallback) { if (page != Page.Keyboard || !aiGeminiFallback) geminiKeyDraft = typing.aiGeminiApiKey }
+     val localCurrency = remember(revision) { typing.localCurrency }
+     var copied by remember(transcript) { mutableStateOf(false) }
+     fun open(next: Page) {
+@@ -466,6 +472,32 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano button in the strip.
+                             Rule(); Toggle(stringResource(R.string.hexplus_ai_button), stringResource(R.string.hexplus_ai_button_detail),
+                                 aiQuickFix) { typing.aiQuickFix = it }
++                            // Hex+ › Gemini API key fallback: opt-in, off by default; stored only on this phone.
++                            Rule(); Toggle(stringResource(R.string.hexplus_gemini_fallback), stringResource(R.string.hexplus_gemini_fallback_detail),
++                                aiGeminiFallback, noteLines = Int.MAX_VALUE) { typing.aiGeminiFallback = it }
++                            if (aiGeminiFallback) {
++                                Rule()
++                                val ink = colorResource(R.color.ink)
++                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
++                                    verticalAlignment = Alignment.CenterVertically) {
++                                    BasicTextField(value = geminiKeyDraft, onValueChange = {
++                                        geminiKeyDraft = it
++                                        typing.aiGeminiApiKey = it.trim()
++                                    }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
++                                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
++                                        modifier = Modifier.weight(1f),
++                                        textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 16.sp),
++                                        cursorBrush = SolidColor(ink), decorationBox = { field ->
++                                            Box { if (geminiKeyDraft.isEmpty()) Label(stringResource(R.string.hexplus_gemini_key_hint), muted = true); field() }
++                                        })
++                                    if (geminiKeyDraft.isNotEmpty()) {
++                                        Action(stringResource(R.string.hexplus_gemini_key_clear)) {
++                                            geminiKeyDraft = ""
++                                            typing.aiGeminiApiKey = ""
++                                        }
++                                    }
++                                }
++                            }
+                             Rule(); Toggle(stringResource(R.string.settings_auto_capitalisation), stringResource(R.string.settings_auto_capitalisation_detail),
+                                 autoCapitalize) { typing.autoCapitalize = it }
+                             Rule(); Toggle(stringResource(R.string.settings_autocorrect), stringResource(R.string.settings_autocorrect_detail), autocorrect) { typing.autocorrect = it }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/GeminiApiFallback.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/GeminiApiFallback.kt
+new file mode 100644
+index 0000000..42fe422
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/GeminiApiFallback.kt
+@@ -0,0 +1,134 @@
++package ly.anoma.hex.keyboard
++
++import java.io.ByteArrayOutputStream
++import java.io.InputStream
++import java.net.HttpURLConnection
++import java.net.URL
++import ly.anoma.hex.words.Json
++import ly.anoma.hex.words.StrictJson
++
++/** Hex+ › Gemini API key fallback: opt-in REST call used ONLY when on-device Gemini Nano is unavailable, the user
++ * enabled the setting, typed their own API key, and tapped an AI action. Uses plain HttpURLConnection and Hex's own
++ * StrictJson parser; never logs the key or text. */
++internal object GeminiApiFallback {
++    const val MODEL = "gemini-flash-latest"
++    const val ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent"
++    private const val CONNECT_TIMEOUT_MS = 10_000
++    private const val READ_TIMEOUT_MS = 20_000
++    private const val MAX_RESPONSE_BYTES = 256 * 1024
++
++    const val ERROR_AUTH = "gemini_auth"
++    const val ERROR_RATE_LIMIT = "gemini_rate_limit"
++    const val ERROR_REQUEST = "gemini_request"
++
++    /** Fallback runs ONLY when on-device Nano is unavailable, the opt-in toggle is on, and a non-blank key is set. */
++    fun shouldFallback(nanoResult: AiResult, enabled: Boolean, apiKey: String): Boolean =
++        nanoResult is AiResult.Unavailable && enabled && apiKey.trim().isNotEmpty()
++
++    fun instructionFor(action: AiAction): String = when (action) {
++        AiAction.QuickFix ->
++            "Fix spelling and grammar in the user's text. Keep the original meaning, tone, and language. " +
++                "Return only the corrected text with no commentary, markdown, or extra quotes."
++        AiAction.Shorter ->
++            "Rewrite the user's text to be shorter and more concise. Keep the original meaning and language. " +
++                "Return only the rewritten text with no commentary, markdown, or extra quotes."
++        AiAction.Formal ->
++            "Rewrite the user's text in a more formal, professional tone. Keep the original meaning and language. " +
++                "Return only the rewritten text with no commentary, markdown, or extra quotes."
++        AiAction.Friendly ->
++            "Rewrite the user's text in a warmer, friendlier tone. Keep the original meaning and language. " +
++                "Return only the rewritten text with no commentary, markdown, or extra quotes."
++    }
++
++    fun buildRequestBody(action: AiAction, text: String): String = buildString {
++        append("{\"systemInstruction\":{\"parts\":[{\"text\":")
++        appendJsonString(instructionFor(action))
++        append("}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":")
++        appendJsonString(text)
++        append("}]}],\"generationConfig\":{\"temperature\":0.2}}")
++    }
++
++    /** Extracts the rewritten text from a Gemini generateContent JSON response, skipping any thought parts. */
++    fun parseResponse(body: String): String? {
++        val root = runCatching { StrictJson.parse(body, maxDepth = 20) }.getOrNull() as? Json.Obj ?: return null
++        val candidates = root.members["candidates"] as? Json.Arr ?: return null
++        val first = candidates.items.firstOrNull() as? Json.Obj ?: return null
++        val content = first.members["content"] as? Json.Obj ?: return null
++        val parts = content.members["parts"] as? Json.Arr ?: return null
++        val joined = buildString {
++            for (item in parts.items) {
++                val obj = item as? Json.Obj ?: continue
++                if ((obj.members["thought"] as? Json.Bool)?.value == true) continue
++                val piece = (obj.members["text"] as? Json.Str)?.value ?: continue
++                append(piece)
++            }
++        }.trim()
++        return joined.takeIf { it.isNotEmpty() }
++    }
++
++    fun run(action: AiAction, text: String, apiKey: String, endpoint: String = ENDPOINT): AiResult {
++        val trimmedKey = apiKey.trim()
++        if (trimmedKey.isEmpty()) return AiResult.Error(ERROR_AUTH)
++        val payload = buildRequestBody(action, text).toByteArray(Charsets.UTF_8)
++        var connection: HttpURLConnection? = null
++        return try {
++            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
++                requestMethod = "POST"
++                connectTimeout = CONNECT_TIMEOUT_MS
++                readTimeout = READ_TIMEOUT_MS
++                doOutput = true
++                useCaches = false
++                instanceFollowRedirects = false
++                setRequestProperty("Content-Type", "application/json; charset=utf-8")
++                setRequestProperty("x-goog-api-key", trimmedKey)
++                setFixedLengthStreamingMode(payload.size)
++            }
++            connection.outputStream.use { it.write(payload) }
++            val status = connection.responseCode
++            when (status) {
++                in 200..299 -> {
++                    val body = connection.inputStream?.use(::readBounded).orEmpty()
++                    val rewritten = parseResponse(body)
++                    if (rewritten != null) AiResult.Success(rewritten) else AiResult.Error(ERROR_REQUEST)
++                }
++                400, 401, 403 -> AiResult.Error(ERROR_AUTH)
++                429 -> AiResult.Error(ERROR_RATE_LIMIT)
++                else -> AiResult.Error(ERROR_REQUEST)
++            }
++        } catch (_: Throwable) {
++            AiResult.Error(ERROR_REQUEST)
++        } finally {
++            runCatching { connection?.disconnect() }
++        }
++    }
++
++    private fun readBounded(stream: InputStream): String {
++        val out = ByteArrayOutputStream()
++        val buf = ByteArray(4096)
++        var total = 0
++        while (total < MAX_RESPONSE_BYTES) {
++            val n = stream.read(buf, 0, minOf(buf.size, MAX_RESPONSE_BYTES - total))
++            if (n <= 0) break
++            out.write(buf, 0, n)
++            total += n
++        }
++        return out.toByteArray().decodeToString()
++    }
++
++    private fun StringBuilder.appendJsonString(value: String) {
++        append('"')
++        for (c in value) {
++            when (c) {
++                '"' -> append("\\\"")
++                '\\' -> append("\\\\")
++                '\b' -> append("\\b")
++                '\u000C' -> append("\\f")
++                '\n' -> append("\\n")
++                '\r' -> append("\\r")
++                '\t' -> append("\\t")
++                else -> if (c < ' ') append(String.format("\\u%04x", c.code)) else append(c)
++            }
++        }
++        append('"')
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 10e5025..5d877ae 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -273,7 +273,7 @@ class HexKeyboard : InputMethodService() {
+     private val aiWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(),
+         { Thread(it, "Hex AI") }, ThreadPoolExecutor.DiscardPolicy())
+     private val nanoAi by lazy { NanoAi(this) }
+-    private var aiGeneration = 0
++    @Volatile private var aiGeneration = 0
+     internal var aiBusy = false
+         private set
+ 
+@@ -310,10 +310,17 @@ class HexKeyboard : InputMethodService() {
+         }
+     }
+ 
+-    private fun executeAi(action: AiAction, text: String, language: String?, gen: Int): AiResult =
+-        nanoAi.run(action, text, language) {
++    private fun executeAi(action: AiAction, text: String, language: String?, gen: Int): AiResult {
++        val nano = nanoAi.run(action, text, language) {
+             main.post { if (gen == aiGeneration) showAiProgress(getString(R.string.hexplus_ai_downloading)) }
+         }
++        val key = feedback.aiGeminiApiKey
++        if (gen == aiGeneration && GeminiApiFallback.shouldFallback(nano, feedback.aiGeminiFallback, key)) {
++            main.post { if (gen == aiGeneration) showAiProgress(getString(R.string.hexplus_ai_gemini_running)) }
++            return GeminiApiFallback.run(action, text, key)
++        }
++        return nano
++    }
+ 
+     private fun finishAi(gen: Int, action: AiAction, target: AiExtraction.Ready, result: AiResult) {
+         if (gen != aiGeneration) return
+@@ -333,7 +340,13 @@ class HexKeyboard : InputMethodService() {
+             }
+             AiResult.Downloading -> showAiNote(getString(R.string.hexplus_ai_downloading_wait), AI_LONG_NOTE_MS)
+             is AiResult.Unavailable -> showAiNote(getString(R.string.hexplus_ai_unavailable), AI_LONG_NOTE_MS)
+-            is AiResult.Error -> if (result.message != "cancelled") showAiNote(getString(R.string.hexplus_ai_failed), AI_NOTE_MS)
++            is AiResult.Error -> when (result.message) {
++                "cancelled" -> Unit
++                GeminiApiFallback.ERROR_AUTH -> showAiNote(getString(R.string.hexplus_ai_gemini_auth), AI_LONG_NOTE_MS)
++                GeminiApiFallback.ERROR_RATE_LIMIT -> showAiNote(getString(R.string.hexplus_ai_gemini_rate_limit), AI_LONG_NOTE_MS)
++                GeminiApiFallback.ERROR_REQUEST -> showAiNote(getString(R.string.hexplus_ai_gemini_failed), AI_LONG_NOTE_MS)
++                else -> showAiNote(getString(R.string.hexplus_ai_failed), AI_NOTE_MS)
++            }
+         }
+         view?.toolsChanged()
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index fe088ea..4ac925d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -283,6 +283,14 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var aiQuickFix: Boolean
+         get() = prefs.getBoolean(AI_QUICK_FIX, true)
+         set(value) { prefs.edit().putBoolean(AI_QUICK_FIX, value).apply() }
++    /** Hex+ › Gemini API key fallback: opt-in cloud fallback used only when on-device Nano is unavailable. Off by default. */
++    var aiGeminiFallback: Boolean
++        get() = prefs.getBoolean(AI_GEMINI_FALLBACK, false)
++        set(value) { prefs.edit().putBoolean(AI_GEMINI_FALLBACK, value).apply() }
++    /** Hex+ › Gemini API key: stored only in private on-device SharedPreferences (excluded from backup and diagnostics). */
++    var aiGeminiApiKey: String
++        get() = prefs.getString(AI_GEMINI_API_KEY, null).orEmpty()
++        set(value) { prefs.edit().putString(AI_GEMINI_API_KEY, value.trim()).apply() }
+     /** Settings › Keyboard › Height: Normal until another step is chosen. */
+     var height: KeyboardHeight
+         get() = KeyboardHeight.of(prefs.getString(HEIGHT, null))
+@@ -333,6 +341,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val UNFOLDED_WIDTH = "hexPlusUnfoldedWidth"
+         const val SCREENSHOTS_IN_CLIPBOARD = "hexPlusScreenshots"
+         const val AI_QUICK_FIX = "hexPlusAiQuickFix"
++        const val AI_GEMINI_FALLBACK = "hexPlusAiGeminiFallback"
++        const val AI_GEMINI_API_KEY = "hexPlusAiGeminiApiKey"
+         const val LOCAL_CURRENCY = "localCurrency"
+         const val EMOJI_SUGGESTIONS = "emojiSuggestions"
+         const val EMOJI_SEARCH = "emojiSearch"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 807c65a..d21902f 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -147,6 +147,14 @@
+     <string name="hexplus_ai_rewritten_undo" translatable="false">Rewritten · Tap to undo</string>
+     <string name="hexplus_ai_changed" translatable="false">Text changed, skipped</string>
+     <string name="hexplus_ai_failed" translatable="false">AI couldn\'t run. Try again</string>
++    <string name="hexplus_gemini_fallback" translatable="false">Gemini API key fallback</string>
++    <string name="hexplus_gemini_fallback_detail" translatable="false">Use your own Gemini API key only when on-device AI is unavailable. Stored only on this phone</string>
++    <string name="hexplus_gemini_key_hint" translatable="false">Paste your Gemini API key</string>
++    <string name="hexplus_gemini_key_clear" translatable="false">Clear</string>
++    <string name="hexplus_ai_gemini_running" translatable="false">Using Gemini API…</string>
++    <string name="hexplus_ai_gemini_auth" translatable="false">Check your Gemini API key in Settings</string>
++    <string name="hexplus_ai_gemini_rate_limit" translatable="false">Gemini rate limit reached. Try again later</string>
++    <string name="hexplus_ai_gemini_failed" translatable="false">Gemini request failed. Try again</string>
+     <string name="keyboard_height_extra_short">Extra short</string>
+     <string name="keyboard_height_short">Short</string>
+     <string name="keyboard_height_mid_short">Mid-short</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/GeminiApiFallbackTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/GeminiApiFallbackTest.kt
+new file mode 100644
+index 0000000..3042c3d
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/GeminiApiFallbackTest.kt
+@@ -0,0 +1,76 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.words.Json
++import ly.anoma.hex.words.StrictJson
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class GeminiApiFallbackTest {
++    @Test fun fallbackOnlyRunsWhenNanoUnavailableAndOptedInWithKey() {
++        assertTrue(GeminiApiFallback.shouldFallback(AiResult.Unavailable(), enabled = true, apiKey = "AIza-test"))
++        assertFalse(GeminiApiFallback.shouldFallback(AiResult.Unavailable(), enabled = false, apiKey = "AIza-test"))
++        assertFalse(GeminiApiFallback.shouldFallback(AiResult.Unavailable(), enabled = true, apiKey = "   "))
++        assertFalse(GeminiApiFallback.shouldFallback(AiResult.Downloading, enabled = true, apiKey = "AIza-test"))
++        assertFalse(GeminiApiFallback.shouldFallback(AiResult.Success("ok"), enabled = true, apiKey = "AIza-test"))
++        assertFalse(GeminiApiFallback.shouldFallback(AiResult.Error("timeout"), enabled = true, apiKey = "AIza-test"))
++    }
++
++    @Test fun requestBodyEscapesSpecialCharactersIntoValidJson() {
++        val sample = "He said \"hello\\world\"\nnext\tline"
++        val body = GeminiApiFallback.buildRequestBody(AiAction.Formal, sample)
++        val parsed = StrictJson.parse(body, maxDepth = 16) as Json.Obj
++        val contents = parsed.members["contents"] as Json.Arr
++        val turn = contents.items.first() as Json.Obj
++        val parts = turn.members["parts"] as Json.Arr
++        val text = ((parts.items.first() as Json.Obj).members["text"] as Json.Str).value
++        assertEquals(sample, text)
++    }
++
++    @Test fun parsesStandardGeminiResponse() {
++        val response = """
++            {
++              "candidates": [
++                {
++                  "content": {
++                    "role": "model",
++                    "parts": [
++                      { "text": "The quick brown fox.\n" }
++                    ]
++                  }
++                }
++              ]
++            }
++        """.trimIndent()
++        assertEquals("The quick brown fox.", GeminiApiFallback.parseResponse(response))
++    }
++
++    @Test fun skipsThoughtPartsAndJoinsFinalTextParts() {
++        val response = """
++            {
++              "candidates": [
++                {
++                  "content": {
++                    "parts": [
++                      { "thought": true, "text": "Let me think..." },
++                      { "text": "Fixed " },
++                      { "text": "sentence." }
++                    ]
++                  }
++                }
++              ]
++            }
++        """.trimIndent()
++        assertEquals("Fixed sentence.", GeminiApiFallback.parseResponse(response))
++    }
++
++    @Test fun malformedOrEmptyResponseReturnsNull() {
++        assertNull(GeminiApiFallback.parseResponse(""))
++        assertNull(GeminiApiFallback.parseResponse("not json"))
++        assertNull(GeminiApiFallback.parseResponse("""{"candidates":[]}"""))
++        assertNull(GeminiApiFallback.parseResponse("""{"error":{"code":403,"message":"invalid key"}}"""))
++        assertNull(GeminiApiFallback.parseResponse("""{"candidates":[{"content":{"parts":[{"text":"   "}]}}]}"""))
++    }
++}

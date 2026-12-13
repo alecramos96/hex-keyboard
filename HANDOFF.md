@@ -41,13 +41,15 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
   quick accents, emoji shortcodes, punctuation on the period key
 - Raycast-style: text snippets from a keyword, calculator and unit converter in the strip, action row
   (tab, arrows, ctrl), long-press a letter to run an action, per-app profiles, change case
-- AI: Quick Fix, Rewrite, Translate. Use on-device Gemini Nano (ML Kit GenAI) first; it's untested whether a keyboard
-  may use it. Fall back to a free Gemini API key typed in Settings, never committed.
+- AI: Translate (Quick Fix and Rewrite are built; on-device Gemini Nano in an IME is still untested on device).
 - Already in upstream (don't rebuild): spoken punctuation, list formatting, clipboard history (Labs), context words,
   swipe typing, spatial autocorrect, adaptive touch.
 
 ## Changelog (newest first)
 
+- 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `15-ai-gemini-key-fallback`. Opt-in Keyboard
+  setting (off by default) for a user-supplied Gemini API key stored only on the phone; calls Gemini Flash REST API
+  only when on-device Nano is unavailable and the user taps an AI action.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `14-ai-quick-fix`. Strip AI button (Quick Fix,
   Shorter, More formal, Friendlier) using on-device Gemini Nano via ML Kit GenAI Proofreading/Rewriting, hidden in
   password and no-learning fields, with atomic undo and a Keyboard settings toggle.
