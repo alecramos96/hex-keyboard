@@ -1,0 +1,527 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 2f6264703..daafd9623 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -277,6 +277,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val swearWords = remember(revision) { typing.suggestSwearWords }
+     val spatial = remember(revision) { typing.spatial }
+     val swipe = remember(revision) { typing.swipe }
++    val flickDownSymbols = remember(revision) { typing.flickDownSymbols }
+     val popups = remember(revision) { typing.popups }
+     val haptics = remember(revision) { typing.haptics }
+     val subtleHaptics = remember(revision) { typing.subtleHaptics }
+@@ -528,6 +529,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             // Shown under Autocorrect while it is on, as on iPhone (it was alone on an Experiments page, on by default).
+                             if (autocorrect) { Rule(); Toggle(stringResource(R.string.settings_spatial), stringResource(R.string.settings_spatial_detail), spatial) { typing.spatial = it } }
+                             Rule(); Toggle(stringResource(R.string.settings_swipe), stringResource(R.string.settings_swipe_detail), swipe) { typing.swipe = it }
++                            // Hex+ › Flick down for symbols: pull down on a letter key to type its secondary number or symbol.
++                            Rule(); Toggle(stringResource(R.string.hexplus_flick_down), stringResource(R.string.hexplus_flick_down_detail),
++                                flickDownSymbols) { typing.flickDownSymbols = it }
+                             Rule(); Toggle(stringResource(R.string.settings_swear_words), stringResource(R.string.settings_swear_words_detail), swearWords) { typing.suggestSwearWords = it }
+                             // The words the keyboard keeps and suggests are Android's own personal dictionary.
+                             Rule(); Entry(stringResource(R.string.settings_personal_dictionary), stringResource(R.string.settings_personal_dictionary_detail), "↗",
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index f2214e3a6..a64f47831 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -165,6 +165,7 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.SUGGEST_SWEAR_WORDS) engine.swearWordsChanged()
+         if (key == TypingPreferences.KEY_COLORS || key == TypingPreferences.KEY_COLOR) recolor()
+         if (key == TypingPreferences.NUMBER_ROW || key == TypingPreferences.UNFOLDED_NUMBER_ROW) engine.numberRowChanged()
++        if (key == TypingPreferences.FLICK_DOWN_SYMBOLS) engine.flickDownChanged()
+         if (key == TypingPreferences.SWIFTKEY_LAYOUT) engine.swiftKeyLayoutChanged()
+         if (key == TypingPreferences.COMPACT_GERMAN) engine.compactGermanChanged()
+         if (key == TypingPreferences.HUNGARIAN_QWERTY) engine.hungarianQwertyChanged()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index b88e1f2d0..00ee25827 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -89,8 +89,33 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+         face.animate().cancel()
+         face.scaleX = KeyMotion.REST_SCALE
+         face.scaleY = KeyMotion.REST_SCALE
++        setFlickProgress(0f)
+         super.onDetachedFromWindow()
+     }
++    /** Hex+ › Flick-down symbols: shifts the secondary hint into focus as the finger pulls down on the key.
++     * Respects disabled animations by snapping only once committed (progress >= 1f). */
++    fun setFlickProgress(progress: Float) {
++        val p = progress.coerceIn(0f, 1f)
++        val l = label
++        val h = hint
++        val visual = if (p <= 0f) 0f else if (KeyMotion.animationsEnabled()) p else if (p >= 1f) 1f else 0f
++        if (visual <= 0f) {
++            l?.alpha = 1f
++            l?.translationY = 0f
++            h?.translationY = 0f
++            h?.scaleX = 1f
++            h?.scaleY = 1f
++            h?.setTextColor(paints.quiet)
++            return
++        }
++        val travel = face.height.takeIf { it > 0 }?.toFloat() ?: 0f
++        l?.alpha = 1f - 0.78f * visual
++        l?.translationY = visual * travel * 0.14f
++        h?.translationY = visual * travel * 0.22f
++        h?.scaleX = 1f + 0.35f * visual
++        h?.scaleY = 1f + 0.35f * visual
++        h?.setTextColor(if (p >= 1f) paints.ink else paints.quiet)
++    }
+     // A tap as each key goes down, as on Gboard. The click is the system's own, so it follows Touch
+     // sounds as iPhone Hex's follows Keyboard clicks; Labs › Keyboard › Key click volume sets its level ([KeyClick]).
+     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyFlick.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyFlick.kt
+new file mode 100644
+index 000000000..238d558ea
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyFlick.kt
+@@ -0,0 +1,107 @@
++package ly.anoma.hex.keyboard
++
++import kotlin.math.abs
++
++/** Hex+ › Flick-down symbols: pull down on a letter key to type its secondary number or symbol,
++ * like the iPad layout, without interfering with swipe typing or long press. */
++internal object KeyFlick {
++    /** Downward pull distance in dp where flick feedback begins. */
++    const val START_DP = 10f
++    /** Downward pull distance in dp where the secondary character commits on lift. */
++    const val COMMIT_DP = 22f
++    /** Maximum downward pull in dp while swipe typing is enabled; dragging further hands off to swipe. */
++    const val MAX_DP = 76f
++    /** Minimum vertical-to-horizontal ratio required to engage a downward flick. */
++    const val MIN_VERTICAL_RATIO = 1.45f
++
++    /** The secondary character a letter key types when flicked down, or null if it has none. */
++    fun secondary(c: Char, digit: Char?, topRow: Boolean, currency: Char?, swiftKey: Boolean): String? {
++        if (digit != null) return digit.toString()
++        val symbol = if (swiftKey) LetterFeedback.swiftKeySymbol(c, topRow = topRow, currency = currency)
++            else LetterFeedback.letterSymbol(c, topRow = topRow, currency = currency)
++        return symbol?.toString()
++    }
++}
++
++/** Per-press gesture tracker for pulling down on a letter key.
++ * Cancels immediately if long-press options are open, if the finger moves sideways or upward,
++ * or (when swipe typing is enabled) if travel exceeds a single-key flick so swipes continue smoothly. */
++internal class KeyFlickGesture(
++    private val startPx: Float,
++    private val commitPx: Float,
++    private val maxDownPx: Float,
++    private val maxHorizontalPx: Float,
++    private val swipeEnabled: Boolean,
++) {
++    enum class State { Idle, Pulling, Committed, Cancelled }
++
++    var state: State = State.Idle
++        private set
++    var progress: Float = 0f
++        private set
++
++    val active: Boolean get() = state == State.Pulling || state == State.Committed
++    val committed: Boolean get() = state == State.Committed
++
++    private var originX = 0f
++    private var originY = 0f
++
++    fun down(x: Float, y: Float) {
++        originX = x
++        originY = y
++        state = State.Idle
++        progress = 0f
++    }
++
++    fun move(x: Float, y: Float, choosingHold: Boolean): State {
++        if (choosingHold) {
++            state = State.Cancelled
++            progress = 0f
++            return state
++        }
++        if (state == State.Cancelled) return state
++        val dx = x - originX
++        val dy = y - originY
++        val adx = abs(dx)
++        if (state == State.Idle) {
++            if (adx > maxHorizontalPx || dy < -startPx) {
++                state = State.Cancelled
++                progress = 0f
++                return state
++            }
++            if (dy >= startPx) {
++                if (dy >= adx * KeyFlick.MIN_VERTICAL_RATIO) {
++                    updatePull(dy)
++                } else {
++                    state = State.Cancelled
++                    progress = 0f
++                }
++            }
++            return state
++        }
++        // Pulling or Committed: stay within the narrow downward corridor.
++        if (adx > maxHorizontalPx || (swipeEnabled && dy > maxDownPx)) {
++            state = State.Cancelled
++            progress = 0f
++            return state
++        }
++        updatePull(dy)
++        return state
++    }
++
++    private fun updatePull(dy: Float) {
++        val span = (commitPx - startPx).coerceAtLeast(1f)
++        progress = ((dy - startPx) / span).coerceIn(0f, 1f)
++        state = when {
++            dy >= commitPx -> State.Committed
++            dy >= startPx * 0.5f -> State.Pulling
++            else -> State.Idle
++        }
++        if (state == State.Idle) progress = 0f
++    }
++
++    fun reset() {
++        state = State.Idle
++        progress = 0f
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index e35677635..120771470 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -170,8 +170,9 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private var current: KeyboardPage? = null
+     private val caseKeys = ArrayList<Pair<Char, KeyCap>>()
+     private var shiftIcon: ImageView? = null
+-    // The Labs letter-symbol setting the keys were drawn with, so a change draws them when next shown.
++    // The Labs letter-symbol and Hex+ flick-down settings the keys were drawn with, so a change redraws them.
+     private var letterSymbolsDrawn = false
++    private var flickDownDrawn = false
+     /** The space bar held still, which Labs › Keyboard › Hold space decides ([HoldSpace]): the dictation-language menu,
+      * the trackpad (with a click to say so), or a dictation that goes on while the key is held. */
+     private val holdSpace = Runnable {
+@@ -455,16 +456,17 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     fun showPage(page: KeyboardPage) {
+         val shown = current
+         val letterSymbols = ime.feedback.letterSymbols
++        val flickDown = ime.feedback.flickDownSymbols
+         // Shift only recases the letters and changes nothing on the symbol pages: neither draws the keys again,
+         // which would drop a key a second finger is already on (typing the first of a sentence turns shift off).
+-        // A changed Labs letter-symbol setting draws them again, so the next showing picks it up.
++        // A changed Labs letter-symbol or flick-down setting draws them again, so the next showing picks it up.
+         if (shown != null && page.copy(shifted = shown.shifted, locked = shown.locked) == shown &&
+-            letterSymbols == letterSymbolsDrawn) {
++            letterSymbols == letterSymbolsDrawn && flickDown == flickDownDrawn) {
+             current = page; if (!page.symbols) relabel(page); return
+         }
+         // Another kind of field in the same box (the app changed its type): the keys, not the emoji panel over them.
+         if (emojiOpen && !searching) host.closeEmoji()
+-        current = page; letterSymbolsDrawn = letterSymbols
++        current = page; letterSymbolsDrawn = letterSymbols; flickDownDrawn = flickDown
+         clearCallout(); endSlide(); cancelSwipe(); grid = null; letters.clear(); caseKeys.clear(); slides.clear(); shiftIcon = null
+         rows.removeAllViews()
+         page.pad?.let { showPad(page, it); return }
+@@ -546,9 +548,11 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                 // wherever a layout draws their letters. A local currency takes $'s place on d.
+                 val symbol = when {
+                     swift -> LetterFeedback.swiftKeySymbol(c, topRow = index == 0, currency = currency)
+-                    letterHolds -> LetterFeedback.letterSymbol(c, topRow = index == 0, currency = currency)
++                    letterHolds || (!symbols && flickDown) -> LetterFeedback.letterSymbol(c, topRow = index == 0, currency = currency)
+                     else -> null
+                 }
++                val flickTarget = if (!symbols && flickDown && c.isLetter())
++                    KeyFlick.secondary(c, digit, topRow = index == 0, currency = currency, swiftKey = swift) else null
+                 k.hint(digit?.toString() ?: symbol?.toString())
+                 fun holds() = if (symbols) LetterFeedback.symbolHolds(c, currency)
+                     else LetterFeedback.holds(cased(c).single(), page.letterLayout, digit, letterHolds,
+@@ -562,6 +566,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                     typeFromKey(cased(c), g, p, aimed = false)
+                 }
+                 typesOnLift(k, preview = { if (tab) null else cased(c) }, holds = { listOf(holds()) }, swipes = !symbols && c.isLetter(),
++                    flickDown = { flickTarget },
+                     down = { e ->
+                         downText = cased(c)
+                         touch = KeyPoint((k.left + e.getX(e.actionIndex)).toDouble(), (row.top + e.getY(e.actionIndex)).toDouble())
+@@ -967,14 +972,26 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+      * dictates as the Hex key held does, finished as it lifts, and types nothing (SwiftKey layout's comma). */
+     private fun typesOnLift(k: KeyCap, preview: () -> String?, holds: () -> List<List<String>>, default: () -> Int = { 0 },
+                             swipes: Boolean = false, down: (MotionEvent) -> Unit = {}, type: (String?) -> Unit, done: () -> Unit = {},
+-                            ordered: () -> Boolean = { false }, flicks: () -> Boolean = { false }, talks: () -> Boolean = { false }) {
++                            ordered: () -> Boolean = { false }, flicks: () -> Boolean = { false }, talks: () -> Boolean = { false },
++                            flickDown: () -> String? = { null }) {
+         var activePointer = MotionEvent.INVALID_POINTER_ID
+         var downX = 0f
+         var downY = 0f
++        var flickGesture: KeyFlickGesture? = null
++        var flickSymbol: String? = null
++        var flickCommittedShown = false
++        fun clearFlick() {
++            k.setFlickProgress(0f)
++            flickGesture = null
++            flickSymbol = null
++            flickCommittedShown = false
++        }
+         fun finish(): Boolean {
+             // The key types: its touch is no swipe any more.
+             if (strokeKey === k && swipe == null) forgetStroke()
+-            val option = if (feedback.choosing) feedback.selected() else null
++            val flicked = if (!feedback.choosing && flickGesture?.committed == true) flickSymbol else null
++            val option = flicked ?: if (feedback.choosing) feedback.selected() else null
++            clearFlick()
+             val pressed = k.isPressed; k.isPressed = false; clearCallout()
+             if (pressed) type(option)
+             done()
+@@ -982,8 +999,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         }
+         fun liftPointer(v: View, e: MotionEvent) {
+             when {
+-                talkingKey === k -> { talkingKey = null; v.isPressed = false; ime.finishSpeech(); done() }
+-                swipes && strokeKey === k && swipe != null -> { roll.up(k); strokeMoved(k, e); finishSwipe(); done() }
++                talkingKey === k -> { talkingKey = null; clearFlick(); v.isPressed = false; ime.finishSpeech(); done() }
++                swipes && strokeKey === k && swipe != null -> { clearFlick(); roll.up(k); strokeMoved(k, e); finishSwipe(); done() }
+                 else -> { if (strokeKey === k) forgetStroke(); if (roll.up(k) && finish()) k.typedOnLift() }
+             }
+         }
+@@ -998,10 +1015,24 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                     activePointer = e.getPointerId(idx)
+                     downX = e.getX(idx)
+                     downY = e.getY(idx)
++                    clearFlick()
+                     roll.down(k) { finish() }
+                     if (swipes) strokeBegan(k, e)
+                     clearCallout(); v.isPressed = true
+                     down(e)
++                    val secondary = flickDown()
++                    if (secondary != null) {
++                        flickSymbol = secondary
++                        val keyW = v.width.takeIf { it > 0 }?.toFloat() ?: (40f * density)
++                        val keyH = v.height.takeIf { it > 0 }?.toFloat() ?: (47f * density)
++                        flickGesture = KeyFlickGesture(
++                            startPx = KeyFlick.START_DP * density,
++                            commitPx = KeyFlick.COMMIT_DP * density,
++                            maxDownPx = maxOf(KeyFlick.MAX_DP * density, keyH * 1.45f),
++                            maxHorizontalPx = maxOf(slop * 2f, keyW * 0.72f),
++                            swipeEnabled = swipes && ime.engine.swipes,
++                        ).also { it.down(downX, downY) }
++                    }
+                     val shown = preview()
+                     if (shown != null && ime.feedback.popups && ime.previewAllowed) feedback.present(k.face, listOf(shown))
+                     val options = holds()
+@@ -1032,7 +1063,31 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                         pendingAccents?.let(::removeCallbacks); pendingAccents = null
+                         pendingTalk?.let(::removeCallbacks); pendingTalk = null
+                     }
+-                    if (swipes && strokeMoved(k, e)) return@setOnTouchListener true
++                    val fg = flickGesture
++                    val flickState = if (fg != null && v.isPressed && swipe == null) fg.move(x, y, feedback.choosing)
++                        else KeyFlickGesture.State.Cancelled
++                    val flickActive = flickState == KeyFlickGesture.State.Pulling || flickState == KeyFlickGesture.State.Committed
++                    if (flickActive && fg != null) {
++                        k.setFlickProgress(fg.progress)
++                        val committed = flickState == KeyFlickGesture.State.Committed
++                        if (committed != flickCommittedShown) {
++                            flickCommittedShown = committed
++                            val shown = if (committed) flickSymbol else preview()
++                            if (shown != null && ime.feedback.popups && ime.previewAllowed) feedback.present(k.face, listOf(shown))
++                        }
++                        if (swipes) strokeMoved(k, e, allowBegin = false)
++                        return@setOnTouchListener true
++                    } else if (fg != null && (flickCommittedShown || flickState == KeyFlickGesture.State.Cancelled)) {
++                        k.setFlickProgress(0f)
++                        if (flickCommittedShown) {
++                            flickCommittedShown = false
++                            val shown = preview()
++                            if (v.isPressed && !feedback.choosing && shown != null && ime.feedback.popups && ime.previewAllowed) {
++                                feedback.present(k.face, listOf(shown))
++                            }
++                        }
++                    }
++                    if (swipes && strokeMoved(k, e)) { clearFlick(); return@setOnTouchListener true }
+                     if (!feedback.choosing && v.isPressed && kotlin.math.abs(x - downX) > slop && flicks()) {
+                         // A flick: the held options open now, with no wait and no click (the finger is already moving).
+                         val options = holds()
+@@ -1062,6 +1117,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                 }
+                 MotionEvent.ACTION_CANCEL -> {
+                     activePointer = MotionEvent.INVALID_POINTER_ID
++                    clearFlick()
+                     if (talkingKey === k) {
+                         // As the Hex key's: the keyboard going away under the finger finishes, a cancel with it up discards.
+                         talkingKey = null; v.isPressed = false
+@@ -1123,7 +1179,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+ 
+     /** The finger moved: true when the touch is a swipe (now or already), which the key leaves to it. A touch becomes
+      * one once it travels a key's pitch from where it went down, unless its accents already show. */
+-    private fun strokeMoved(k: KeyCap, e: MotionEvent): Boolean {
++    private fun strokeMoved(k: KeyCap, e: MotionEvent, allowBegin: Boolean = true): Boolean {
+         val st = stroke ?: return false
+         if (strokeKey !== k) return false
+         val index = e.findPointerIndex(st.pointer).takeIf { it >= 0 } ?: return false
+@@ -1143,7 +1199,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         }
+         val grid = geometry() ?: return active
+         if (!active) {
+-            if (st.travelledPitches(grid.pitchX, grid.pitchY) <= 1.0 || feedback.choosing) return false
++            if (!allowBegin || st.travelledPitches(grid.pitchX, grid.pitchY) <= 1.0 || feedback.choosing) return false
+             val context = ime.engine.beginSwipe() ?: run { forgetStroke(); return false }
+             swipe = context
+             // The key no longer types: no pop-up, no accents, and another key going down ends the swipe first.
+@@ -1357,6 +1413,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private fun clearPressed(group: ViewGroup) {
+         for (child in group.children) {
+             child.isPressed = false
++            if (child is KeyCap) child.setFlickProgress(0f)
+             if (child is ViewGroup) clearPressed(child)
+         }
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 97bc3ed6a..a86d61f3f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -351,6 +351,9 @@ internal class KeyboardEngine(
+     /** The number row changed (Labs › Keyboard › Number row): the keys redraw with it at once. */
+     fun numberRowChanged() { showPlane() }
+ 
++    /** Hex+ › Flick down for symbols changed: the letter keys redraw their secondary hints at once. */
++    fun flickDownChanged() { showPlane() }
++
+     /** Labs › Keyboard › SwiftKey layout changed: the keys redraw with it, or without it, at once. */
+     fun swiftKeyLayoutChanged() { showPlane() }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 0fb65a330..e0c1b5495 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -42,6 +42,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var haptics: Boolean
+         get() = prefs.getBoolean("haptics", true)
+         set(value) { prefs.edit().putBoolean("haptics", value).apply() }
++    /** Hex+ › Keyboard › Flick down for symbols: pull down on a letter key to type its secondary number or symbol. Off by default. */
++    var flickDownSymbols: Boolean
++        get() = prefs.getBoolean(FLICK_DOWN_SYMBOLS, false)
++        set(value) { prefs.edit().putBoolean(FLICK_DOWN_SYMBOLS, value).apply() }
+     /** Hex+ › Keyboard › Subtle haptics: lighter ticks for typing with distinct confirmation cues for Enter and layout changes. Off by default. */
+     var subtleHaptics: Boolean
+         get() = prefs.getBoolean(SUBTLE_HAPTICS, false)
+@@ -376,6 +380,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val SPLIT_HALF_DP = "hexPlusSplitHalfDp"
+         const val EXPRESSIVE_SHAPES = "hexPlusExpressiveShapes"
+         const val REFINED_SPACING = "hexPlusRefinedSpacing"
++        const val FLICK_DOWN_SYMBOLS = "hexPlusFlickDownSymbols"
+         const val SUBTLE_HAPTICS = "hexPlusSubtleHaptics"
+         const val SCREENSHOTS_IN_CLIPBOARD = "hexPlusScreenshots"
+         const val AI_QUICK_FIX = "hexPlusAiQuickFix"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index d6531640d..a5330030b 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -136,6 +136,8 @@
+     <string name="hexplus_refined_spacing_detail" translatable="false">4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal portrait rows. Preserves row pitch and compact layouts</string>
+     <string name="hexplus_subtle_haptics" translatable="false">Subtle typing haptics</string>
+     <string name="hexplus_subtle_haptics_detail" translatable="false">Lighter ticks while typing with distinct confirmation feedback for Enter and layout changes</string>
++    <string name="hexplus_flick_down" translatable="false">Flick down for symbols</string>
++    <string name="hexplus_flick_down_detail" translatable="false">Pull down on a letter key to type its number or symbol</string>
+     <string name="hexplus_screenshots" translatable="false">Screenshots in clipboard</string>
+     <string name="hexplus_screenshots_detail" translatable="false">The Clipboard page shows screenshots from the last hour. Tap one to paste it. Needs access to your photos</string>
+     <string name="hexplus_screenshot" translatable="false">Screenshot</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyFlickTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyFlickTest.kt
+new file mode 100644
+index 000000000..ce3471d99
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyFlickTest.kt
+@@ -0,0 +1,97 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class KeyFlickTest {
++    private fun gesture(swipeEnabled: Boolean = true) = KeyFlickGesture(
++        startPx = 20f,
++        commitPx = 44f,
++        maxDownPx = 152f,
++        maxHorizontalPx = 56f,
++        swipeEnabled = swipeEnabled,
++    )
++
++    @Test
++    fun verticalPullEngagesAndCommitsThenRetreatsCleanly() {
++        val g = gesture()
++        g.down(50f, 50f)
++        assertEquals(KeyFlickGesture.State.Idle, g.state)
++
++        // Small jitter stays idle (normal tap).
++        assertEquals(KeyFlickGesture.State.Idle, g.move(52f, 60f, choosingHold = false))
++        assertFalse(g.active)
++
++        // Past startPx downward enters Pulling.
++        assertEquals(KeyFlickGesture.State.Pulling, g.move(52f, 80f, choosingHold = false))
++        assertTrue(g.active)
++        assertFalse(g.committed)
++        assertTrue(g.progress in 0.1f..0.9f)
++
++        // Past commitPx commits secondary character.
++        assertEquals(KeyFlickGesture.State.Committed, g.move(52f, 100f, choosingHold = false))
++        assertTrue(g.committed)
++        assertEquals(1f, g.progress, 0.001f)
++
++        // Pulling back up above commit threshold retreats to primary letter.
++        assertEquals(KeyFlickGesture.State.Pulling, g.move(52f, 75f, choosingHold = false))
++        assertFalse(g.committed)
++        assertEquals(KeyFlickGesture.State.Idle, g.move(50f, 55f, choosingHold = false))
++        assertFalse(g.active)
++    }
++
++    @Test
++    fun sidewaysOrUpwardMotionCancelsForSwipeTyping() {
++        val sideways = gesture()
++        sideways.down(50f, 50f)
++        assertEquals(KeyFlickGesture.State.Cancelled, sideways.move(90f, 75f, choosingHold = false))
++        assertFalse(sideways.committed)
++
++        val upward = gesture()
++        upward.down(50f, 50f)
++        assertEquals(KeyFlickGesture.State.Cancelled, upward.move(50f, 20f, choosingHold = false))
++    }
++
++    @Test
++    fun longDownwardSwipeOrTurnCancelsFlickWhenSwipeEnabled() {
++        val turn = gesture(swipeEnabled = true)
++        turn.down(50f, 50f)
++        assertEquals(KeyFlickGesture.State.Committed, turn.move(50f, 100f, choosingHold = false))
++        // Finger turns sideways to swipe a word: flick cancels so swipe takes over.
++        assertEquals(KeyFlickGesture.State.Cancelled, turn.move(120f, 110f, choosingHold = false))
++        assertFalse(turn.committed)
++
++        val deepSwipe = gesture(swipeEnabled = true)
++        deepSwipe.down(50f, 50f)
++        assertEquals(KeyFlickGesture.State.Committed, deepSwipe.move(50f, 100f, choosingHold = false))
++        assertEquals(KeyFlickGesture.State.Cancelled, deepSwipe.move(50f, 220f, choosingHold = false))
++
++        // With swipe disabled, pulling further down stays committed.
++        val noSwipe = gesture(swipeEnabled = false)
++        noSwipe.down(50f, 50f)
++        assertEquals(KeyFlickGesture.State.Committed, noSwipe.move(50f, 220f, choosingHold = false))
++        assertTrue(noSwipe.committed)
++    }
++
++    @Test
++    fun openLongPressPopupAlwaysCancelsFlick() {
++        val g = gesture()
++        g.down(50f, 50f)
++        assertEquals(KeyFlickGesture.State.Cancelled, g.move(50f, 100f, choosingHold = true))
++        assertFalse(g.active)
++    }
++
++    @Test
++    fun secondaryResolvesDigitsThenSymbols() {
++        assertEquals("1", KeyFlick.secondary('q', digit = '1', topRow = true, currency = null, swiftKey = false))
++        assertEquals("%", KeyFlick.secondary('q', digit = null, topRow = true, currency = null, swiftKey = false))
++        assertEquals("@", KeyFlick.secondary('a', digit = null, topRow = false, currency = null, swiftKey = false))
++        assertEquals("€", KeyFlick.secondary('d', digit = null, topRow = false, currency = '€', swiftKey = false))
++        assertEquals("?", KeyFlick.secondary('m', digit = null, topRow = false, currency = null, swiftKey = false))
++        assertEquals("/", KeyFlick.secondary('m', digit = null, topRow = false, currency = null, swiftKey = true))
++        assertNull(KeyFlick.secondary('я', digit = null, topRow = false, currency = null, swiftKey = false))
++    }
++}
