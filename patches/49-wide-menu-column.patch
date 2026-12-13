@@ -1,0 +1,102 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 2d1a6214e..bf29a051c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -47,7 +47,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     private val keys = KeyPlaneView(context, ime, this, feedback, size)
+     private val menu: SpeechMenu
+     // Hex+ › Review before inserting dictation: full scrollable transcript with Insert, Retry and Discard.
+-    private val reviewPanel = LinearLayout(context)
++    private val reviewPanel: LinearLayout = CappedColumn(context, KeySize.isWide(context.resources.configuration.smallestScreenWidthDp))
+     private val reviewScroll = ScrollView(context)
+     private val reviewText = TextView(context)
+     private var phase = SpeechPhase.Idle
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 8b7136548..4b8ec2e6f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -33,7 +33,8 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+         Snippets(R.string.hexplus_snippets),
+         AppProfile(R.string.hexplus_app_profile_menu),
+     }
+-    private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
++    // Hex+ › Wide menu column: a centred column no wider than 560 dp on the inner screen.
++    private val body: LinearLayout = CappedColumn(context, KeySize.isWide(context.resources.configuration.smallestScreenWidthDp))
+     private var page = Page.Home
+     private var croppingShot: android.net.Uri? = null
+     /** Labs › Keyboard › Clipboard history's page; [direct]: opened from the strip's tool, so going back leaves the menu. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/WideColumn.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/WideColumn.kt
+new file mode 100644
+index 000000000..15418d4da
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/WideColumn.kt
+@@ -0,0 +1,38 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import android.view.Gravity
++import android.widget.LinearLayout
++import kotlin.math.roundToInt
++
++/** Hex+ › Wide menu column: on the inner screen (600 dp and wider) the Hex menu, its Clipboard page and the dictation
++ * review panel keep a readable centred column instead of stretching a label and its value 800 dp apart. The cover
++ * screen never reaches the cap, and Left, Centre and Right already hold the keyboard to a phone's width. */
++internal object WideColumn {
++    /** The widest the column draws, in dp: a little over a phone's width, so menu rows read as on the cover screen. */
++    const val MAX_DP = 560
++
++    /** The column's width in px for [availablePx], capped at [MAX_DP] only when [wide]. */
++    fun widthPx(availablePx: Int, density: Float, wide: Boolean): Int =
++        if (!wide) availablePx else minOf(availablePx, (MAX_DP * density).roundToInt())
++}
++
++/** A vertical column that takes its parent's full width but lays its children out in a centred column no wider than
++ * [WideColumn.MAX_DP] while [wide]: touch targets inside keep their own sizes, only the column narrows. */
++internal class CappedColumn(context: Context, private val wide: Boolean) : LinearLayout(context) {
++    init {
++        orientation = VERTICAL
++        gravity = Gravity.CENTER_HORIZONTAL
++    }
++
++    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
++        val mode = MeasureSpec.getMode(widthMeasureSpec)
++        val size = MeasureSpec.getSize(widthMeasureSpec)
++        if (mode == MeasureSpec.UNSPECIFIED) { super.onMeasure(widthMeasureSpec, heightMeasureSpec); return }
++        val capped = WideColumn.widthPx(size, resources.displayMetrics.density, wide)
++        if (capped >= size) { super.onMeasure(widthMeasureSpec, heightMeasureSpec); return }
++        // Children measure at the column's width; the view keeps the full width so CENTER_HORIZONTAL centres them.
++        super.onMeasure(MeasureSpec.makeMeasureSpec(capped, MeasureSpec.EXACTLY), heightMeasureSpec)
++        setMeasuredDimension(if (mode == MeasureSpec.EXACTLY) size else capped, measuredHeight)
++    }
++}
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/WideColumnTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/WideColumnTest.kt
+new file mode 100644
+index 000000000..c28619bfd
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/WideColumnTest.kt
+@@ -0,0 +1,25 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class WideColumnTest {
++    @Test
++    fun coverScreenKeepsItsFullWidth() {
++        // A 411 dp cover screen at 2.625x never reaches the cap, and narrow screens are never capped.
++        assertEquals(1079, WideColumn.widthPx(1079, 2.625f, wide = false))
++        assertEquals(1079, WideColumn.widthPx(1079, 2.625f, wide = true))
++    }
++
++    @Test
++    fun innerScreenCapsTheColumnAt560Dp() {
++        // An 850 dp inner screen at 2.625x: the column is 560 dp.
++        assertEquals(1470, WideColumn.widthPx(2231, 2.625f, wide = true))
++    }
++
++    @Test
++    fun narrowLandscapeIsLeftAlone() {
++        // The cover screen turned is wider than the cap but is not a wide screen: unchanged.
++        assertEquals(2100, WideColumn.widthPx(2100, 2.625f, wide = false))
++    }
++}
