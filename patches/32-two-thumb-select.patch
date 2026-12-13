@@ -1,0 +1,355 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 120771470..275382645 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -163,6 +163,10 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private val spaceGesture = SpaceGesture(KeyboardMetrics.CURSOR_START * density, KeyboardMetrics.CURSOR_STEP * density, slop.toFloat())
+     private var cursorSlide: CursorSlide? = null
+     private var spacePoint: KeyPoint? = null
++    /** Hex+ › Two-thumb text selection: Shift pressed while sliding Space extends the selection. */
++    private var shiftDown = false
++    private var shiftSelecting = false
++    private val spaceSliding get() = spaceKey.isPressed && !talkingSpace && !searching && (spaceGesture.sliding || cursorSlide != null)
+     /** Labs › Keyboard › Hold space to dictate: the space bar's hold started a dictation, which it finishes on lifting. */
+     private var talkingSpace = false
+     // The page the keys show; a change of shift alone relabels them in place, so a held shift key
+@@ -313,7 +317,15 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                         if (!spaceGesture.still) removeCallbacks(holdSpace)
+                         // After a hold the trackpad starts at the first whole character, not on a drift under one.
+                         if (characters != null && !searching && (characters != 0 || cursorSlide != null)) {
+-                            val moved = (cursorSlide ?: ime.engine.cursorSlide().also { cursorSlide = it }).moveTo(characters)
++                            val slide = cursorSlide ?: run {
++                                if (shiftDown && !shiftSelecting) {
++                                    shiftSelecting = true
++                                    endSlide()
++                                    ime.engine.cancelShift()
++                                }
++                                ime.engine.cursorSlide(selecting = shiftSelecting).also { cursorSlide = it }
++                            }
++                            val moved = slide.moveTo(characters)
+                             if (moved) slideTick()
+                         }
+                     }
+@@ -468,6 +480,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         if (emojiOpen && !searching) host.closeEmoji()
+         current = page; letterSymbolsDrawn = letterSymbols; flickDownDrawn = flickDown
+         clearCallout(); endSlide(); cancelSwipe(); grid = null; letters.clear(); caseKeys.clear(); slides.clear(); shiftIcon = null
++        shiftDown = false; shiftSelecting = false
+         rows.removeAllViews()
+         page.pad?.let { showPad(page, it); return }
+         applyPadDock(null, width)
+@@ -509,16 +522,35 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                 else caps.icon(shiftIconFor(page), shiftDescription(page), modifier, { ime.engine.shiftDown(); ime.engine.shiftUp() }, shape = KeyShape.Modifier).also { key ->
+                     shiftIcon = key.face.getChildAt(0) as ImageView
+                     // Shift acts as it goes down and again as it lifts: a chord types capitals, and a slide
+-                    // onto a letter types its capital (Gboard), then shift goes off.
++                    // onto a letter types its capital (Gboard), then shift goes off. While sliding Space,
++                    // touching Shift with the other thumb extends the selection instead.
+                     key.setOnTouchListener { v, e ->
+                         when (e.actionMasked) {
+-                            MotionEvent.ACTION_DOWN -> { roll.down(v); v.isPressed = true; endSlide(); ime.engine.shiftDown() }
+-                            MotionEvent.ACTION_MOVE -> if (v.isPressed) slideOver(v, e)
++                            MotionEvent.ACTION_DOWN -> {
++                                shiftDown = true
++                                if (spaceSliding) {
++                                    shiftSelecting = true
++                                    v.isPressed = true
++                                    val slide = cursorSlide ?: ime.engine.cursorSlide().also { cursorSlide = it }
++                                    slide.setSelecting(true)
++                                } else {
++                                    shiftSelecting = false
++                                    roll.down(v); v.isPressed = true; endSlide(); ime.engine.shiftDown()
++                                }
++                            }
++                            MotionEvent.ACTION_MOVE -> if (v.isPressed && !shiftSelecting) slideOver(v, e)
+                             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+-                                roll.up(v)
+-                                val onto = slidOnto; endSlide()
+-                                if (onto != null && e.actionMasked == MotionEvent.ACTION_UP) typeSlid(onto, e)
+-                                if (v.isPressed) { v.isPressed = false; ime.engine.shiftUp() }
++                                shiftDown = false
++                                if (shiftSelecting) {
++                                    shiftSelecting = false
++                                    v.isPressed = false
++                                    cursorSlide?.setSelecting(false)
++                                } else {
++                                    roll.up(v)
++                                    val onto = slidOnto; endSlide()
++                                    if (onto != null && e.actionMasked == MotionEvent.ACTION_UP) typeSlid(onto, e)
++                                    if (v.isPressed) { v.isPressed = false; ime.engine.shiftUp() }
++                                }
+                             }
+                         }
+                         true
+@@ -1424,6 +1456,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         removeCallbacks(repeatDelete); removeCallbacks(holdSpace)
+         deleteSlide?.select(0); deleteSlide = null
+         cursorSlide = null; spacePoint = null
++        shiftDown = false; shiftSelecting = false
+         clearPressed(rows)
+         clearPressed(bottom)
+         clearPressed(emojiBottom)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index a86d61f3f..be3c57b00 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -1201,11 +1201,14 @@ internal class KeyboardEngine(
+     }
+ 
+     /** A space-bar slide starts moving the cursor: the word in progress stays as typed. A field whose text
+-     * isn't there to read, a password or a TYPE_NULL editor, steps with arrow keys instead. */
+-    fun cursorSlide(): CursorSlide {
++     * isn't there to read, a password or a TYPE_NULL editor, steps with arrow keys instead. When [selecting]
++     * is true (two-thumb Shift + space slide), movement extends the selection from the starting position. */
++    fun cursorSlide(selecting: Boolean = false): CursorSlide {
+         adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
+         return CursorSlide(target, minOf(selStart, selEnd), maxOf(selStart, selEnd),
+-            readable = !secure && !keyEventEditor)
++            readable = !secure && !keyEventEditor).also {
++            if (selecting) it.setSelecting(true)
++        }
+     }
+ 
+     /** A slide left from delete: null where it can't run (a password or TYPE_NULL field, a selection, no known
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTextTarget.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTextTarget.kt
+index 6adb55709..5c6bc9d0c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTextTarget.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTextTarget.kt
+@@ -1,6 +1,8 @@
+ package ly.anoma.hex.keyboard
+ 
+ import android.inputmethodservice.InputMethodService
++import android.os.SystemClock
++import android.view.KeyEvent
+ 
+ /** Everything the keyboard engine may read from or do to the editor. The IME passes its live
+  * InputConnection; a test can pass a fake. Each call reaches the field focused at that moment. */
+@@ -24,6 +26,8 @@ internal interface KeyboardTextTarget {
+     fun performEditorAction(id: Int): Boolean
+     fun defaultEditorAction(): Boolean
+     fun sendKey(code: Int)
++    /** Sends a key event with [metaState] (e.g. Shift+arrow selection when text cannot be read). */
++    fun sendKey(code: Int, metaState: Int) { sendKey(code) }
+ }
+ 
+ /** The current editor's InputConnection, looked up on every call: it changes with each field. */
+@@ -46,4 +50,11 @@ internal class InputConnectionTarget(private val ime: InputMethodService) : Keyb
+     override fun performEditorAction(id: Int) = ic?.performEditorAction(id) ?: false
+     override fun defaultEditorAction() = ime.sendDefaultEditorAction(true)
+     override fun sendKey(code: Int) = ime.sendDownUpKeyEvents(code)
++    override fun sendKey(code: Int, metaState: Int) {
++        if (metaState == 0) { sendKey(code); return }
++        val conn = ic ?: return
++        val now = SystemClock.uptimeMillis()
++        conn.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, metaState))
++        conn.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0, metaState))
++    }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpaceCursor.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpaceCursor.kt
+index 913260f03..72dbc5257 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpaceCursor.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpaceCursor.kt
+@@ -60,6 +60,9 @@ internal class CursorSlide(private val target: KeyboardTextTarget, start: Int, e
+     private val originStart: Int
+     private val originEnd: Int
+     private var at = 0
++    private var selecting = false
++    private var anchorStart = 0
++    private var anchorEnd = 0
+ 
+     init {
+         val beforeText = if (arrows) "" else target.before(window).orEmpty()
+@@ -70,18 +73,50 @@ internal class CursorSlide(private val target: KeyboardTextTarget, start: Int, e
+         right = if (arrows) IntArray(0) else boundaries(afterText, backwards = false)
+     }
+ 
+-    /** Moves to [characters] from the origin; true when the cursor moved (false at the text's start or end, or
+-     * already there). With arrow keys the text's ends can't be read, so any step counts as a move. */
++    /** Hex+ › Two-thumb text selection: while active, sliding extends the selection from the cursor's
++     * position when selection mode began. Turning it off leaves the current selection intact. */
++    fun setSelecting(active: Boolean) {
++        if (active == selecting) return
++        selecting = active
++        if (!active || arrows) return
++        if (at == 0) {
++            anchorStart = originStart
++            anchorEnd = originEnd
++        } else {
++            val pos = positionFor(at)
++            anchorStart = pos
++            anchorEnd = pos
++        }
++    }
++
++    private fun positionFor(step: Int): Int = when {
++        step < 0 -> (originStart - left[-step - 1]).coerceIn(0, originStart)
++        step > 0 -> originEnd + right[step - 1]
++        else -> if (anchorStart <= originStart) originStart else originEnd
++    }
++
++    /** Moves to [characters] from the origin; true when the cursor or selection moved (false at the text's
++     * start or end, or already there). With arrow keys the text's ends can't be read, so any step counts as a move. */
+     fun moveTo(characters: Int): Boolean {
+         if (arrows) {
+             if (characters == at) return false
+-            while (at > characters) { target.sendKey(KeyEvent.KEYCODE_DPAD_LEFT); at-- }
+-            while (at < characters) { target.sendKey(KeyEvent.KEYCODE_DPAD_RIGHT); at++ }
++            val meta = if (selecting) KeyEvent.META_SHIFT_ON else 0
++            while (at > characters) { target.sendKey(KeyEvent.KEYCODE_DPAD_LEFT, meta); at-- }
++            while (at < characters) { target.sendKey(KeyEvent.KEYCODE_DPAD_RIGHT, meta); at++ }
+             return true
+         }
+         val next = characters.coerceIn(-left.size, right.size)
+         if (next == at) return false
+         at = next
++        if (selecting) {
++            if (next == 0 && anchorStart == originStart && anchorEnd == originEnd) {
++                target.setSelection(originStart, originEnd)
++            } else {
++                val focus = positionFor(next)
++                target.setSelection(minOf(anchorStart, focus), maxOf(anchorEnd, focus))
++            }
++            return true
++        }
+         when {
+             next < 0 -> {
+                 val pos = (originStart - left[-next - 1]).coerceIn(0, originStart)
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/TwoThumbSelectTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/TwoThumbSelectTest.kt
+new file mode 100644
+index 000000000..403748da6
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/TwoThumbSelectTest.kt
+@@ -0,0 +1,133 @@
++package ly.anoma.hex.keyboard
++
++import android.view.KeyEvent
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class TwoThumbSelectTest {
++    private class FakeTarget(private val text: String, var selStart: Int, var selEnd: Int) : KeyboardTextTarget {
++        val sentKeys = ArrayList<Pair<Int, Int>>()
++        override val connected get() = true
++        override fun before(length: Int): String = text.substring(maxOf(0, selStart - length), selStart)
++        override fun after(length: Int): String = text.substring(selEnd, minOf(text.length, selEnd + length))
++        override fun selected(): String? = if (selStart == selEnd) null else text.substring(selStart, selEnd)
++        override fun capsMode(mask: Int): Int = 0
++        override fun commit(text: String): Boolean = true
++        override fun deleteBefore(length: Int): Boolean = true
++        override fun deleteCodePointsBefore(count: Int): Boolean = true
++        override fun beginBatch() {}
++        override fun endBatch() {}
++        override fun setSelection(start: Int, end: Int): Boolean {
++            selStart = start
++            selEnd = end
++            return true
++        }
++        override fun performEditorAction(id: Int): Boolean = true
++        override fun defaultEditorAction(): Boolean = true
++        override fun sendKey(code: Int) { sentKeys.add(code to 0) }
++        override fun sendKey(code: Int, metaState: Int) { sentKeys.add(code to metaState) }
++    }
++
++    @Test
++    fun slidingThenTouchingShiftExtendsSelectionInBothDirections() {
++        val target = FakeTarget("hello world", 11, 11)
++        val slide = CursorSlide(target, 11, 11, readable = true)
++
++        // Move caret left 5 characters to right before "world" (index 6).
++        assertTrue(slide.moveTo(-5))
++        assertEquals(6 to 6, target.selStart to target.selEnd)
++
++        // Touch Shift: anchor at 6, then slide right to end -> selects "world".
++        slide.setSelecting(true)
++        assertTrue(slide.moveTo(0))
++        assertEquals(6 to 11, target.selStart to target.selEnd)
++
++        // Slide back left across anchor to 0 -> selects "hello ".
++        assertTrue(slide.moveTo(-11))
++        assertEquals(0 to 6, target.selStart to target.selEnd)
++
++        // Slide back to anchor (6) -> empty selection at 6.
++        assertTrue(slide.moveTo(-5))
++        assertEquals(6 to 6, target.selStart to target.selEnd)
++    }
++
++    @Test
++    fun releasingShiftPreservesSelectionUntilNextMove() {
++        val target = FakeTarget("hello world", 6, 6)
++        val slide = CursorSlide(target, 6, 6, readable = true)
++
++        slide.setSelecting(true)
++        assertTrue(slide.moveTo(5))
++        assertEquals(6 to 11, target.selStart to target.selEnd)
++
++        // Lifting Shift before Space must not collapse the selection.
++        slide.setSelecting(false)
++        assertEquals(6 to 11, target.selStart to target.selEnd)
++
++        // Sliding further after Shift lifted returns to plain caret movement.
++        assertTrue(slide.moveTo(4))
++        assertEquals(10 to 10, target.selStart to target.selEnd)
++
++        // Touching Shift again re-anchors at the new caret position (10).
++        slide.setSelecting(true)
++        assertTrue(slide.moveTo(1))
++        assertEquals(7 to 10, target.selStart to target.selEnd)
++    }
++
++    @Test
++    fun selectingFromExistingSelectionExtendsOutward() {
++        val target = FakeTarget("0123456789", 3, 7)
++        val slide = CursorSlide(target, 3, 7, readable = true)
++
++        slide.setSelecting(true)
++        assertTrue(slide.moveTo(2))
++        assertEquals(3 to 9, target.selStart to target.selEnd)
++
++        assertTrue(slide.moveTo(0))
++        assertEquals(3 to 7, target.selStart to target.selEnd)
++
++        assertTrue(slide.moveTo(-2))
++        assertEquals(1 to 7, target.selStart to target.selEnd)
++    }
++
++    @Test
++    fun selectionRespectsGraphemeClusters() {
++        val text = "a👍🏽b"
++        val target = FakeTarget(text, text.length, text.length)
++        val slide = CursorSlide(target, text.length, text.length, readable = true)
++
++        assertTrue(slide.moveTo(-1)) // before 'b'
++        val beforeB = text.length - 1
++        assertEquals(beforeB to beforeB, target.selStart to target.selEnd)
++
++        slide.setSelecting(true)
++        assertTrue(slide.moveTo(-2)) // select whole emoji cluster 👍🏽
++        assertEquals(1 to beforeB, target.selStart to target.selEnd)
++        assertEquals("👍🏽", text.substring(target.selStart, target.selEnd))
++    }
++
++    @Test
++    fun arrowFallbackUsesShiftMetaWhenSelecting() {
++        val target = FakeTarget("", -1, -1)
++        val slide = CursorSlide(target, -1, -1, readable = false)
++
++        assertTrue(slide.moveTo(-1))
++        slide.setSelecting(true)
++        assertTrue(slide.moveTo(-3))
++        assertTrue(slide.moveTo(-2))
++        slide.setSelecting(false)
++        assertTrue(slide.moveTo(-1))
++
++        assertEquals(
++            listOf(
++                KeyEvent.KEYCODE_DPAD_LEFT to 0,
++                KeyEvent.KEYCODE_DPAD_LEFT to KeyEvent.META_SHIFT_ON,
++                KeyEvent.KEYCODE_DPAD_LEFT to KeyEvent.META_SHIFT_ON,
++                KeyEvent.KEYCODE_DPAD_RIGHT to KeyEvent.META_SHIFT_ON,
++                KeyEvent.KEYCODE_DPAD_RIGHT to 0,
++            ),
++            target.sentKeys,
++        )
++    }
++}
