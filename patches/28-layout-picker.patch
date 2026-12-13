@@ -1,0 +1,280 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 0b8265385..4ad015dc3 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -473,9 +473,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 if (selectedLayout == null) stringResource(R.string.settings_layout_follows, automatic.label) else null,
+                                 selectedLayout?.label ?: stringResource(R.string.settings_automatic), { open(Page.Layout) })
+                             Rule(); Entry(stringResource(R.string.settings_keyboard_height), value = stringResource(height.label), action = { open(Page.Height) })
+-                            // Hex+ › Unfolded width: each tap moves to the next place (Full, Left, Centre, Right, Split).
+-                            Rule(); Entry(stringResource(R.string.hexplus_unfolded_width), stringResource(R.string.hexplus_unfolded_width_detail),
+-                                value = stringResource(unfoldedWidth.label), action = { typing.unfoldedWidth = unfoldedWidth.next(); unfoldedWidth = typing.unfoldedWidth })
++                            // Hex+ › Unfolded width: illustrated layout picker (Full, Split, Left, Centre, Right).
++                            Rule(); UnfoldedLayoutPicker(unfoldedWidth) { typing.unfoldedWidth = it; unfoldedWidth = it }
+                             // Hex+ › Split half width: width of each half in Split layout (240, 260, 280 or 300 dp).
+                             Rule(); Entry(stringResource(R.string.hexplus_split_width), stringResource(R.string.hexplus_split_width_detail),
+                                 value = stringResource(R.string.hexplus_split_width_dp, splitHalfDp), action = { open(Page.SplitWidth) })
+diff --git a/android/app/src/main/java/ly/anoma/hex/UnfoldedLayoutPicker.kt b/android/app/src/main/java/ly/anoma/hex/UnfoldedLayoutPicker.kt
+new file mode 100644
+index 000000000..3fed93ca8
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/UnfoldedLayoutPicker.kt
+@@ -0,0 +1,196 @@
++package ly.anoma.hex
++
++import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.Image
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.selection.selectable
++import androidx.compose.foundation.selection.selectableGroup
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.geometry.CornerRadius
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.geometry.Size
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.ColorFilter
++import androidx.compose.ui.graphics.drawscope.Stroke
++import androidx.compose.ui.res.colorResource
++import androidx.compose.ui.res.painterResource
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import ly.anoma.hex.typing.UnfoldedWidth
++
++/** Normalized rectangle (0..1) inside the miniature unfolded-screen preview for a keyboard block. */
++internal data class PreviewBlock(val left: Float, val right: Float, val top: Float = 0.48f, val bottom: Float = 0.88f)
++
++/** Hex+ › Pure-logic geometry for the illustrated Unfolded width layout picker. */
++internal object UnfoldedLayoutPreview {
++    /** Display order: Full, Split, Left, Centre, Right. */
++    val choices: List<UnfoldedWidth> = UnfoldedWidth.menuOrder
++
++    fun blocks(width: UnfoldedWidth): List<PreviewBlock> = when (width) {
++        UnfoldedWidth.Full -> listOf(PreviewBlock(left = 0.08f, right = 0.92f))
++        UnfoldedWidth.Split -> listOf(
++            PreviewBlock(left = 0.08f, right = 0.42f),
++            PreviewBlock(left = 0.58f, right = 0.92f),
++        )
++        UnfoldedWidth.Left -> listOf(PreviewBlock(left = 0.08f, right = 0.56f))
++        UnfoldedWidth.Center -> listOf(PreviewBlock(left = 0.26f, right = 0.74f))
++        UnfoldedWidth.Right -> listOf(PreviewBlock(left = 0.44f, right = 0.92f))
++    }
++
++    /** 5 tiles across on wide screens (unfolded Fold / tablet); 3 + 2 rows on narrow phones. */
++    fun columnsForWidthDp(availableWidthDp: Float): Int = if (availableWidthDp >= 400f) 5 else 3
++}
++
++/** Hex+ › Illustrated Unfolded width selector replacing the cycling text row in Keyboard settings. */
++@Composable
++internal fun UnfoldedLayoutPicker(selected: UnfoldedWidth, onSelect: (UnfoldedWidth) -> Unit) {
++    Column(
++        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
++        verticalArrangement = Arrangement.spacedBy(10.dp),
++    ) {
++        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
++            Label(stringResource(R.string.hexplus_unfolded_width), weight = FontWeight.Medium)
++            Label(stringResource(R.string.hexplus_unfolded_width_detail), size = 13, muted = true, lines = 3)
++        }
++        BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
++            val columns = UnfoldedLayoutPreview.columnsForWidthDp(maxWidth.value)
++            val rows = UnfoldedLayoutPreview.choices.chunked(columns)
++            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                rows.forEach { rowChoices ->
++                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        rowChoices.forEach { choice ->
++                            LayoutChoiceTile(
++                                choice = choice,
++                                selected = choice == selected,
++                                onClick = { onSelect(choice) },
++                                modifier = Modifier.weight(1f),
++                            )
++                        }
++                        repeat(columns - rowChoices.size) {
++                            Spacer(Modifier.weight(1f))
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
++
++@Composable
++private fun LayoutChoiceTile(choice: UnfoldedWidth, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
++    val shape = RoundedCornerShape(12.dp)
++    val ink = colorResource(R.color.ink)
++    val quiet = colorResource(R.color.quiet)
++    val rule = colorResource(R.color.rule)
++    val tileFill = if (selected) colorResource(R.color.page) else Color.Transparent
++    val borderColor = if (selected) ink else rule
++    val borderWidth = if (selected) 2.dp else 1.dp
++
++    Box(
++        modifier
++            .clip(shape)
++            .background(tileFill)
++            .border(borderWidth, borderColor, shape)
++            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
++            .padding(horizontal = 6.dp, vertical = 8.dp),
++    ) {
++        if (selected) {
++            Image(
++                painter = painterResource(R.drawable.ic_check),
++                contentDescription = null,
++                modifier = Modifier.align(Alignment.TopEnd).size(12.dp),
++                colorFilter = ColorFilter.tint(ink),
++            )
++        }
++        Column(
++            Modifier.fillMaxWidth(),
++            horizontalAlignment = Alignment.CenterHorizontally,
++            verticalArrangement = Arrangement.spacedBy(6.dp),
++        ) {
++            LayoutSchematic(choice = choice, selected = selected, ink = ink, quiet = quiet, rule = rule)
++            Label(
++                text = stringResource(choice.label),
++                size = 12,
++                weight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
++                muted = !selected,
++            )
++        }
++    }
++}
++
++@Composable
++private fun LayoutSchematic(choice: UnfoldedWidth, selected: Boolean, ink: Color, quiet: Color, rule: Color) {
++    val screenFill = colorResource(R.color.keyboard)
++    val plateFill = colorResource(R.color.modifier)
++    val keyTint = if (selected) ink else quiet
++    val blocks = UnfoldedLayoutPreview.blocks(choice)
++
++    Canvas(Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(34.dp)) {
++        val w = size.width
++        val h = size.height
++        val frameRadius = CornerRadius(4.dp.toPx())
++        // Miniature unfolded screen outline.
++        drawRoundRect(color = screenFill, cornerRadius = frameRadius)
++        drawRoundRect(
++            color = if (selected) ink.copy(alpha = 0.35f) else rule,
++            cornerRadius = frameRadius,
++            style = Stroke(width = 1.dp.toPx()),
++        )
++        // Subtle fold crease marker at top centre of the unfolded screen.
++        val creaseX = w / 2f
++        drawLine(
++            color = rule,
++            start = Offset(creaseX, h * 0.10f),
++            end = Offset(creaseX, h * 0.34f),
++            strokeWidth = 1.dp.toPx(),
++        )
++        val blockRadius = CornerRadius(2.5.dp.toPx())
++        val keyRadius = CornerRadius(1.dp.toPx())
++        for (block in blocks) {
++            val bx = w * block.left
++            val by = h * block.top
++            val bw = w * (block.right - block.left)
++            val bh = h * (block.bottom - block.top)
++            drawRoundRect(
++                color = if (selected) ink.copy(alpha = 0.14f) else plateFill.copy(alpha = 0.7f),
++                topLeft = Offset(bx, by),
++                size = Size(bw, bh),
++                cornerRadius = blockRadius,
++            )
++            // Two miniature key rows plus a spacebar row inside each keyboard block.
++            val padX = bw * 0.10f
++            val rowW = bw - 2 * padX
++            val rowH = (bh * 0.16f).coerceAtLeast(1.5f)
++            val row1Y = by + bh * 0.16f
++            val row2Y = by + bh * 0.43f
++            val spaceY = by + bh * 0.70f
++            drawRoundRect(
++                color = keyTint.copy(alpha = 0.85f),
++                topLeft = Offset(bx + padX, row1Y),
++                size = Size(rowW, rowH),
++                cornerRadius = keyRadius,
++            )
++            drawRoundRect(
++                color = keyTint.copy(alpha = 0.70f),
++                topLeft = Offset(bx + padX, row2Y),
++                size = Size(rowW, rowH),
++                cornerRadius = keyRadius,
++            )
++            val spaceW = rowW * 0.56f
++            drawRoundRect(
++                color = keyTint,
++                topLeft = Offset(bx + (bw - spaceW) / 2f, spaceY),
++                size = Size(spaceW, rowH),
++                cornerRadius = keyRadius,
++            )
++        }
++    }
++}
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 7e829853e..ab793abce 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -115,7 +115,7 @@
+     <string name="settings_layout_automatic_detail">Follows your dictation language</string>
+     <string name="settings_keyboard_height">Height</string>
+     <string name="hexplus_unfolded_width" translatable="false">Unfolded width</string>
+-    <string name="hexplus_unfolded_width_detail" translatable="false">On the open Fold, keep the keys a phone\'s width, or split them for two thumbs. Tap to change</string>
++    <string name="hexplus_unfolded_width_detail" translatable="false">Choose how the keyboard sits on a wide screen</string>
+     <string name="hexplus_unfolded_full" translatable="false">Full</string>
+     <string name="hexplus_unfolded_left" translatable="false">Left</string>
+     <string name="hexplus_unfolded_center" translatable="false">Centre</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/UnfoldedLayoutPreviewTest.kt b/android/app/src/test/java/ly/anoma/hex/UnfoldedLayoutPreviewTest.kt
+new file mode 100644
+index 000000000..4b0a13a50
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/UnfoldedLayoutPreviewTest.kt
+@@ -0,0 +1,43 @@
++package ly.anoma.hex
++
++import ly.anoma.hex.typing.UnfoldedWidth
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/** Hex+ › Illustrated Unfolded width picker geometry and layout choices. */
++class UnfoldedLayoutPreviewTest {
++    @Test fun choicesCoverAllFiveLayoutsInMenuOrder() {
++        assertEquals(
++            listOf(UnfoldedWidth.Full, UnfoldedWidth.Split, UnfoldedWidth.Left, UnfoldedWidth.Center, UnfoldedWidth.Right),
++            UnfoldedLayoutPreview.choices,
++        )
++        assertEquals(UnfoldedWidth.entries.toSet(), UnfoldedLayoutPreview.choices.toSet())
++    }
++
++    @Test fun splitPreviewDrawsTwoSymmetricNonOverlappingHalves() {
++        val blocks = UnfoldedLayoutPreview.blocks(UnfoldedWidth.Split)
++        assertEquals(2, blocks.size)
++        val (left, right) = blocks
++        assertTrue(left.right < right.left)
++        assertEquals(left.right - left.left, right.right - right.left, 0.001f)
++        assertEquals(left.left, 1f - right.right, 0.001f)
++    }
++
++    @Test fun singleBlockPreviewsReflectFullLeftCenterAndRightPositions() {
++        val full = UnfoldedLayoutPreview.blocks(UnfoldedWidth.Full).single()
++        val left = UnfoldedLayoutPreview.blocks(UnfoldedWidth.Left).single()
++        val center = UnfoldedLayoutPreview.blocks(UnfoldedWidth.Center).single()
++        val right = UnfoldedLayoutPreview.blocks(UnfoldedWidth.Right).single()
++
++        assertTrue((full.right - full.left) > (center.right - center.left))
++        assertTrue(left.left < center.left && center.left < right.left)
++        assertEquals(center.left, 1f - center.right, 0.001f)
++        assertEquals(left.left, 1f - right.right, 0.001f)
++    }
++
++    @Test fun columnCountAdaptsToScreenWidth() {
++        assertEquals(3, UnfoldedLayoutPreview.columnsForWidthDp(320f))
++        assertEquals(5, UnfoldedLayoutPreview.columnsForWidthDp(448f))
++    }
++}
