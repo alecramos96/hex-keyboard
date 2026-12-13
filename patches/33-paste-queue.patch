@@ -1,0 +1,518 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
+index 8076eb19c..8227942c7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
+@@ -21,10 +21,12 @@ import kotlin.math.roundToInt
+  * that pinned texts stay. The tiles take the system's key colour, as the emoji panel does, whatever the key colours. */
+ internal class ClipboardPage(private val context: Context, private val body: LinearLayout,
+                              private val paste: (String) -> Unit, private val redraw: () -> Unit,
+-                             private val pasteShot: (android.net.Uri) -> Unit = {}, private val shots: () -> Boolean = { false }) {
+-    /** The text held for Pin and Delete, and whether Clear is asking. Both reset when the page opens. */
++                             private val pasteShot: (android.net.Uri) -> Unit = {}, private val shots: () -> Boolean = { false },
++                             private val queue: PasteQueue = PasteQueue(), private val doneQueue: () -> Unit = {}) {
++    /** The text held for Pin and Delete, whether Clear is asking, and whether Queue selection mode is active. */
+     var holding: String? = null
+     var clearing = false
++    var queuing = false
+     private val density = context.resources.displayMetrics.density
+     private fun dp(n: Float) = (density * n).roundToInt()
+     private fun s(id: Int) = context.getString(id)
+@@ -76,32 +78,67 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+             line.addView(action(R.string.keyboard_clipboard_clear) {
+                 ClipboardHistory.clearUnpinned(context); clearing = false; redraw()
+             })
++        } else if (queuing) {
++            val hint = if (queue.isEmpty) s(R.string.hexplus_paste_queue_hint)
++            else context.getString(R.string.hexplus_paste_queue_count, queue.size)
++            line.addView(text(hint, 13f, 500, R.color.ink).apply { maxLines = 2 }, LinearLayout.LayoutParams(0, -2, 1f))
++            if (queue.isNotEmpty) line.addView(action(R.string.keyboard_clipboard_clear) { queue.clear(); redraw() })
++            line.addView(action(R.string.hexplus_paste_queue_done) {
++                queuing = false
++                if (queue.isNotEmpty) doneQueue() else redraw()
++            })
+         } else {
+             line.addView(text(s(R.string.keyboard_clipboard_hint), 13f, 450, R.color.quiet).apply { maxLines = 2 },
+                 LinearLayout.LayoutParams(0, -2, 1f))
++            val queueLabel = if (queue.isEmpty) s(R.string.hexplus_paste_queue)
++            else context.getString(R.string.hexplus_paste_queue_button_count, queue.size)
++            line.addView(actionText(queueLabel) { queuing = true; holding = null; clearing = false; redraw() })
+             if (unpinned > 0) line.addView(action(R.string.keyboard_clipboard_clear) { clearing = true; holding = null; redraw() })
+         }
+         body.addView(line, LinearLayout.LayoutParams(-1, -2))
+     }
+ 
+     private fun tile(item: CopiedText) {
+-        val held = item.text == holding
++        val position = queue.positionOf(item.text)
++        val held = !queuing && item.text == holding
+         val tile = LinearLayout(context).apply {
+             orientation = LinearLayout.VERTICAL
+-            background = keyShape(held)
++            background = keyShape(held || position != null)
+         }
+         val face = LinearLayout(context).apply {
+             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12f), dp(10f), dp(12f), dp(10f)); minimumHeight = dp(44f)
+-            isFocusable = true; contentDescription = item.text +
+-                if (item.pinned) ", " + s(R.string.keyboard_clipboard_pinned) else ""
+-            setOnClickListener { holding = null; clearing = false; paste(item.text) }
+-            setOnLongClickListener { holding = if (held) null else item.text; clearing = false; redraw(); true }
++            isFocusable = true
++            contentDescription = buildString {
++                append(item.text)
++                if (item.pinned) { append(", "); append(s(R.string.keyboard_clipboard_pinned)) }
++                if (position != null) { append(", "); append(context.getString(R.string.hexplus_paste_queue_position, position)) }
++            }
++            setOnClickListener {
++                if (queuing) {
++                    queue.toggle(item.text)
++                    redraw()
++                } else {
++                    holding = null; clearing = false; paste(item.text)
++                }
++            }
++            setOnLongClickListener {
++                if (queuing) {
++                    queue.toggle(item.text)
++                    redraw()
++                } else {
++                    holding = if (held) null else item.text; clearing = false; redraw()
++                }
++                true
++            }
+             // TalkBack's actions in place of the hold.
++            ViewCompat.addAccessibilityAction(this, s(if (position != null) R.string.hexplus_paste_queue_remove else R.string.hexplus_paste_queue_add)) { _, _ ->
++                queue.toggle(item.text); redraw(); true
++            }
+             ViewCompat.addAccessibilityAction(this, s(if (item.pinned) R.string.keyboard_clipboard_unpin else R.string.keyboard_clipboard_pin)) { _, _ ->
+                 ClipboardHistory.pin(context, item.text, !item.pinned); redraw(); true
+             }
+             ViewCompat.addAccessibilityAction(this, s(R.string.keyboard_clipboard_delete)) { _, _ ->
+-                ClipboardHistory.delete(context, item.text); redraw(); true
++                ClipboardHistory.delete(context, item.text); queue.remove(item.text); redraw(); true
+             }
+         }
+         face.addView(text(ClipboardRules.preview(item.text), 15f, 450, R.color.ink).apply {
+@@ -111,6 +148,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+         if (item.pinned) face.addView(text(s(R.string.keyboard_clipboard_pinned), 12f, 500, R.color.quiet).apply {
+             setPadding(dp(10f), 0, 0, 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+         })
++        if (position != null) face.addView(queueBadge(position))
+         tile.addView(face, LinearLayout.LayoutParams(-1, -2))
+         if (held) {
+             // The text stays in view above what is done to it.
+@@ -120,7 +158,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+             add(if (item.pinned) R.string.keyboard_clipboard_unpin else R.string.keyboard_clipboard_pin) {
+                 ClipboardHistory.pin(context, item.text, !item.pinned)
+             }
+-            add(R.string.keyboard_clipboard_delete) { ClipboardHistory.delete(context, item.text) }
++            add(R.string.keyboard_clipboard_delete) { ClipboardHistory.delete(context, item.text); queue.remove(item.text) }
+             add(R.string.keyboard_clipboard_cancel) { }
+             tile.addView(View(context).apply { setBackgroundColor(color(R.color.rule)) },
+                 LinearLayout.LayoutParams(-1, maxOf(1, dp(0.5f))).apply { marginStart = dp(12f); marginEnd = dp(12f) })
+@@ -143,7 +181,19 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+         }
+     }
+ 
+-    private fun action(label: Int, act: () -> Unit) = text(s(label), 15f, 500, R.color.ink).apply {
++    private fun queueBadge(position: Int) = text(position.toString(), 12f, 600, R.color.key).apply {
++        gravity = Gravity.CENTER
++        minWidth = dp(22f)
++        minimumHeight = dp(22f)
++        setPadding(dp(6f), 0, dp(6f), 0)
++        background = GradientDrawable().apply { cornerRadius = dp(11f).toFloat(); setColor(color(R.color.ink)) }
++        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
++        layoutParams = LinearLayout.LayoutParams(-2, dp(22f)).apply { marginStart = dp(10f) }
++    }
++
++    private fun action(label: Int, act: () -> Unit) = actionText(s(label), act)
++
++    private fun actionText(label: String, act: () -> Unit) = text(label, 15f, 500, R.color.ink).apply {
+         gravity = Gravity.CENTER; minWidth = dp(48f); minHeight = dp(44f); setPadding(dp(12f), 0, dp(12f), 0)
+         isFocusable = true; setOnClickListener { act() }
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index a64f47831..0cf3b0ed0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -231,7 +231,24 @@ class HexKeyboard : InputMethodService() {
+         ClipboardManager.OnPrimaryClipChangedListener { clipKeeper.copied() }
+     private val clipKeeper: ClipboardKeeper = ClipboardKeeper(enabled = { feedback.clipboardHistory },
+         listen = { on -> if (on) clipboard.addPrimaryClipChangedListener(clipCopied) else clipboard.removePrimaryClipChangedListener(clipCopied) },
+-        read = ::keepClip, forget = { ClipboardHistory.deleteAll(this) })
++        read = ::keepClip, forget = { ClipboardHistory.deleteAll(this); pasteQueue.clear() })
++    /** Hex+ › Clipboard paste queue: ordered in-memory queue of clipboard items to paste sequentially. */
++    internal val pasteQueue = PasteQueue()
++    internal fun hasPasteQueue(): Boolean = pasteQueue.isNotEmpty
++    internal fun pasteNextQueued(): Boolean {
++        if (engine.secure) return false
++        val next = pasteQueue.peek() ?: return false
++        if (currentInputConnection?.commitText(next, 1) != true) return false
++        pasteQueue.pop()
++        engine.pasted()
++        view?.toolsChanged()
++        return true
++    }
++    internal fun clearPasteQueue() {
++        if (pasteQueue.isEmpty) return
++        pasteQueue.clear()
++        view?.toolsChanged()
++    }
+     /** A field is open: copies made in a password field, or one that asks not to be learned from, are not kept. */
+     private var inField = false
+     private fun keepClip() = ClipboardHistory.copied(this, clipboard.primaryClipDescription, { clipboard.primaryClip },
+@@ -714,9 +731,14 @@ class HexKeyboard : InputMethodService() {
+         return true
+     }
+ 
+-    /** The strip's Paste tool: the editor's own paste, so Hex never reads the clipboard itself. */
++    /** The strip's Paste tool: pops the paste queue when active, otherwise runs the editor's own paste. */
+     internal fun pasteClipboard() {
+-        if (!engine.secure && currentInputConnection?.performContextMenuAction(android.R.id.paste) == true) engine.pasted()
++        if (engine.secure) return
++        if (pasteQueue.isNotEmpty) {
++            pasteNextQueued()
++            return
++        }
++        if (currentInputConnection?.performContextMenuAction(android.R.id.paste) == true) engine.pasted()
+     }
+     /** The strip's Settings tool: Hex opens on its Keyboard page, not Home. */
+     internal fun openKeyboardSettings() = startActivity(Intent(this, MainActivity::class.java)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt
+index 71140ddfc..46b3550e7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt
+@@ -46,6 +46,7 @@ internal enum class StripState {
+     Suggestions,
+     Tools,
+     Copy,
++    Queue,
+     Recording;
+ 
+     companion object {
+@@ -58,6 +59,7 @@ internal enum class StripState {
+             showSuggestions: Boolean,
+             hasTools: Boolean,
+             hasCopy: Boolean,
++            hasQueue: Boolean = false,
+         ): StripState = when {
+             !idle -> Recording
+             noted -> Notice
+@@ -65,6 +67,7 @@ internal enum class StripState {
+             undo -> Undo
+             chips -> Inline
+             showSuggestions -> Suggestions
++            hasQueue -> Queue
+             hasCopy -> Copy
+             hasTools -> Tools
+             else -> Status
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/PasteQueue.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/PasteQueue.kt
+new file mode 100644
+index 000000000..2645ee274
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/PasteQueue.kt
+@@ -0,0 +1,51 @@
++package ly.anoma.hex.keyboard
++
++/** Hex+ › Clipboard paste queue: holds an ordered list of clipboard texts in memory only, so each paste inserts the
++ * next queued item in order. Never written to disk or sent off the device. */
++internal class PasteQueue {
++    private val queued = ArrayList<String>()
++
++    val items: List<String> get() = queued.toList()
++    val size: Int get() = queued.size
++    val isEmpty: Boolean get() = queued.isEmpty()
++    val isNotEmpty: Boolean get() = queued.isNotEmpty()
++
++    /** 1-based position in the queue for [text], or null if not queued. */
++    fun positionOf(text: String): Int? = queued.indexOf(text).takeIf { it >= 0 }?.plus(1)
++
++    operator fun contains(text: String): Boolean = text in queued
++
++    /** Toggles [text] in the queue: appends to the end when absent, removes when present. Returns true if added. */
++    fun toggle(text: String): Boolean {
++        if (text.isBlank()) return false
++        val removed = queued.remove(text)
++        if (removed) return false
++        queued.add(text)
++        return true
++    }
++
++    /** Appends [text] if non-blank and not already queued. Returns true if added. */
++    fun enqueue(text: String): Boolean {
++        if (text.isBlank() || text in queued) return false
++        queued.add(text)
++        return true
++    }
++
++    /** Returns the next item without removing it, or null when empty. */
++    fun peek(): String? = queued.firstOrNull()
++
++    /** Removes and returns the next item in FIFO order, or null when empty. */
++    fun pop(): String? = if (queued.isEmpty()) null else queued.removeAt(0)
++
++    /** Removes [text] from the queue if present. */
++    fun remove(text: String): Boolean = queued.remove(text)
++
++    /** Drops all queued items. */
++    fun clear() = queued.clear()
++
++    companion object {
++        /** Single-line preview for the strip chip; safe for any string including whitespace-only text. */
++        fun preview(text: String): String =
++            ClipboardRules.preview(text).lineSequence().firstOrNull().orEmpty()
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 931a1fbc5..9421f6e53 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -31,7 +31,8 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+     private var page = Page.Home
+     /** Labs › Keyboard › Clipboard history's page; [direct]: opened from the strip's tool, so going back leaves the menu. */
+     private val clipboard = ClipboardPage(context, body, paste = { close(); ime.pasteCopied(it) }, redraw = { show(Page.Clipboard) },
+-        pasteShot = { close(); ime.pasteScreenshot(it) }, shots = { ime.feedback.screenshotsInClipboard })
++        pasteShot = { close(); ime.pasteScreenshot(it) }, shots = { ime.feedback.screenshotsInClipboard },
++        queue = ime.pasteQueue, doneQueue = { close() })
+     private var direct = false
+     private val prefs get() = ime.preferences
+     init { addView(body); isFillViewport = true }
+@@ -58,7 +59,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+     /** More characters came from a key, so going back leaves the menu. */
+     fun back() { if (page == Page.Home || page == Page.Accents || (page == Page.Clipboard || page == Page.Ai) && direct) close() else home() }
+     fun clipboardPage(direct: Boolean) {
+-        this.direct = direct; clipboard.holding = null; clipboard.clearing = false; show(Page.Clipboard)
++        this.direct = direct; clipboard.holding = null; clipboard.clearing = false; clipboard.queuing = false; show(Page.Clipboard)
+     }
+     /** Hex+ › AI Quick Fix & Rewrite page: Quick Fix plus rewrite tones. */
+     fun aiPage(direct: Boolean) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index aea80e659..2914487e9 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -141,6 +141,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val copyClose = FrameLayout(context)
+     private var copy: CopiedText? = null
+     private val copyExpired = Runnable { update() }
++    // Hex+ › Clipboard paste queue: sequential paste chip with remaining count and a clear button.
++    private val queueRow = LinearLayout(context)
++    private val queueChip = TextView(context)
++    private val queueClose = FrameLayout(context)
+ 
+     private val well = FrameLayout(context)
+     private val scope = DotScopeView(context)
+@@ -289,6 +293,29 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         copyRow.addView(copyClose, LinearLayout.LayoutParams(dp(40), -1))
+         copyRow.visibility = GONE
+         suggestionsHost.addView(copyRow, LinearLayout.LayoutParams(0, -1, 1f))
++        queueChip.apply {
++            useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
++            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
++            gravity = Gravity.CENTER_VERTICAL; includeFontPadding = false; isFocusable = true
++            background = pillPressable(stripTonal); setPadding(dp(12), 0, dp(14), 0)
++            compoundDrawablePadding = dp(6)
++            setCompoundDrawablesRelativeWithIntrinsicBounds(context.getDrawable(R.drawable.ic_paste)?.mutate()?.apply {
++                setTint(ink); setBounds(0, 0, dp(16), dp(16))
++            }, null, null, null)
++            setOnClickListener { host.flushRollover(); ime.pasteNextQueued() }
++        }
++        queueClose.apply {
++            isFocusable = true; contentDescription = context.getString(R.string.hexplus_paste_queue_clear)
++            addView(icon(R.drawable.ic_cancel), LayoutParams(dp(16), dp(16), Gravity.CENTER))
++            setOnClickListener { host.flushRollover(); ime.clearPasteQueue() }
++        }
++        queueRow.gravity = Gravity.CENTER_VERTICAL
++        queueRow.addView(queueChip, LinearLayout.LayoutParams(0, dp(30), 1f).apply {
++            marginStart = dp(4)
++        })
++        queueRow.addView(queueClose, LinearLayout.LayoutParams(dp(40), -1))
++        queueRow.visibility = GONE
++        suggestionsHost.addView(queueRow, LinearLayout.LayoutParams(0, -1, 1f))
+         aiKey.visibility = GONE
+         toolsHost.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         menuKey.apply {
+@@ -570,16 +597,19 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         val pinned = swap && toolsPinned
+         val show = line && !pinned
+         val busy = !idle || choosing || show || chips || undo || noted || hint != holdHint
++        val queueNext = if (idle && !choosing && !chips && !undo && !noted && !show && !pinned && !ime.engine.secure)
++            ime.pasteQueue.peek() else null
++        showQueue(queueNext)
+         val toolsBusy = SplitStripLayout.toolsBusy(splitStrip, idle, choosing, show, chips, undo, noted, hint != holdHint)
+         // Suggestions taking the line (typing started) use up the copy it offered, as a tap or its ✕ does.
+         if (show) copy?.let { ClipboardHistory.offered(it.copiedAt) }
+         val fresh = JustCopied.offer(enabled = ime.feedback.offerCopied, history = ime.feedback.clipboardHistory,
+-            tools = ime.feedback.keyboardTools, busy = busy, secure = { ime.engine.secure }, fresh = { ClipboardHistory.fresh(context) })
++            tools = ime.feedback.keyboardTools, busy = busy || queueNext != null, secure = { ime.engine.secure }, fresh = { ClipboardHistory.fresh(context) })
+         showCopy(fresh)
+-        val tools = if (!splitStrip && fresh != null) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
++        val tools = if (!splitStrip && (fresh != null || queueNext != null)) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
+             busy = toolsBusy, secure = { ime.engine.secure },
+             emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection },
+-            clipboard = { ime.hasClipboard() }, history = { ime.feedback.clipboardHistory })
++            clipboard = { ime.hasClipboard() || ime.hasPasteQueue() }, history = { ime.feedback.clipboardHistory })
+             // The strip without keys has no page for the clipboard history (it opens the Hex menu's page).
+             .filter { !compact || it != StripTool.Clipboard }
+         if (splitStrip) {
+@@ -625,7 +655,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolClipboard.visibility = if (StripTool.Clipboard in tools) VISIBLE else GONE
+         toolUndo.visibility = if (StripTool.Undo in tools) VISIBLE else GONE
+         val hideStatusForTools = !splitStrip && tools.isNotEmpty()
+-        statusText.visibility = if (idle && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null) VISIBLE else GONE
++        statusText.visibility = if (idle && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null && queueNext == null) VISIBLE else GONE
+         aiKey.visibility = if (idle && !choosing && !chips && !compact && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
+         menuKey.text = context.getString(when {
+             choosing -> R.string.keyboard_menu_done
+@@ -642,12 +672,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             showSuggestions = show,
+             hasTools = tools.isNotEmpty(),
+             hasCopy = fresh != null,
++            hasQueue = queueNext != null,
+         ))
+     }
+ 
+     /** Hex+ › Smooth 165 ms fade transitions between strip states; respects disabled animations and never delays input. */
+     private fun transitionStrip(nextState: StripState) {
+-        for (v in arrayOf<View>(statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow)) {
++        for (v in arrayOf<View>(statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, queueRow)) {
+             if (v.visibility != VISIBLE) { v.animate().cancel(); v.alpha = 1f }
+         }
+         val prevState = lastStripState
+@@ -666,6 +697,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             StripState.Suggestions -> animateStripIn(slotRow)
+             StripState.Tools -> animateStripIn(toolsRow)
+             StripState.Copy -> animateStripIn(copyRow)
++            StripState.Queue -> animateStripIn(queueRow)
+             StripState.Recording -> Unit
+         }
+     }
+@@ -684,11 +716,21 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     }
+ 
+     private fun clearStripAnimations() {
+-        for (v in arrayOf<View>(idleRow, statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow)) {
++        for (v in arrayOf<View>(idleRow, statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, queueRow)) {
+             v.animate().cancel()
+             v.alpha = 1f
+         }
+     }
++    /** Updates the paste queue chip with the next item and remaining count. */
++    private fun showQueue(next: String?) {
++        if (next != null) {
++            val remaining = ime.pasteQueue.size
++            val preview = PasteQueue.preview(next)
++            queueChip.text = context.getString(R.string.hexplus_paste_queue_chip, remaining, preview)
++            queueChip.contentDescription = context.getString(R.string.hexplus_paste_queue_paste, remaining, preview)
++        }
++        queueRow.visibility = if (next != null) VISIBLE else GONE
++    }
+     /** The copy chip shows [fresh] (or goes), and goes by itself once the copy is 2 minutes old. */
+     private fun showCopy(fresh: CopiedText?) {
+         if (fresh != copy) {
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index a5330030b..e00a16070 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -142,6 +142,17 @@
+     <string name="hexplus_screenshots_detail" translatable="false">The Clipboard page shows screenshots from the last hour. Tap one to paste it. Needs access to your photos</string>
+     <string name="hexplus_screenshot" translatable="false">Screenshot</string>
+     <string name="hexplus_screenshot_copied" translatable="false">This app doesn\'t take images here. Screenshot copied: hold the field to paste</string>
++    <string name="hexplus_paste_queue" translatable="false">Queue</string>
++    <string name="hexplus_paste_queue_button_count" translatable="false">Queue (%1$d)</string>
++    <string name="hexplus_paste_queue_hint" translatable="false">Tap items in order to queue</string>
++    <string name="hexplus_paste_queue_count" translatable="false">%1$d queued · Tap in order</string>
++    <string name="hexplus_paste_queue_done" translatable="false">Done</string>
++    <string name="hexplus_paste_queue_position" translatable="false">queued %1$d</string>
++    <string name="hexplus_paste_queue_add" translatable="false">Add to paste queue</string>
++    <string name="hexplus_paste_queue_remove" translatable="false">Remove from paste queue</string>
++    <string name="hexplus_paste_queue_chip" translatable="false">%1$d · %2$s</string>
++    <string name="hexplus_paste_queue_paste" translatable="false">Paste next (%1$d left): %2$s</string>
++    <string name="hexplus_paste_queue_clear" translatable="false">Clear paste queue</string>
+     <string name="hexplus_ai" translatable="false">AI tools</string>
+     <string name="hexplus_ai_title" translatable="false">AI</string>
+     <string name="hexplus_ai_button" translatable="false">AI Quick Fix &amp; Rewrite</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/PasteQueueTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/PasteQueueTest.kt
+new file mode 100644
+index 000000000..766b129d2
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/PasteQueueTest.kt
+@@ -0,0 +1,80 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class PasteQueueTest {
++    @Test
++    fun togglesAndPopsInFifoOrder() {
++        val q = PasteQueue()
++        assertTrue(q.isEmpty)
++        assertNull(q.peek())
++        assertNull(q.pop())
++
++        assertTrue(q.toggle("Alice"))
++        assertTrue(q.toggle("alice@example.com"))
++        assertTrue(q.toggle("123 Main St"))
++
++        assertEquals(3, q.size)
++        assertEquals(1, q.positionOf("Alice"))
++        assertEquals(2, q.positionOf("alice@example.com"))
++        assertEquals(3, q.positionOf("123 Main St"))
++        assertNull(q.positionOf("Other"))
++
++        // Peek does not consume.
++        assertEquals("Alice", q.peek())
++        assertEquals(3, q.size)
++
++        // Pops in exact FIFO order and updates remaining positions.
++        assertEquals("Alice", q.pop())
++        assertEquals(1, q.positionOf("alice@example.com"))
++        assertEquals(2, q.positionOf("123 Main St"))
++
++        assertEquals("alice@example.com", q.pop())
++        assertEquals("123 Main St", q.pop())
++        assertTrue(q.isEmpty)
++        assertNull(q.pop())
++    }
++
++    @Test
++    fun togglingExistingItemRemovesAndRenumbers() {
++        val q = PasteQueue()
++        q.toggle("one")
++        q.toggle("two")
++        q.toggle("three")
++
++        assertFalse(q.toggle("two"))
++        assertEquals(listOf("one", "three"), q.items)
++        assertEquals(1, q.positionOf("one"))
++        assertNull(q.positionOf("two"))
++        assertEquals(2, q.positionOf("three"))
++    }
++
++    @Test
++    fun ignoresBlankTextAndSupportsRemoveAndClear() {
++        val q = PasteQueue()
++        assertFalse(q.toggle(""))
++        assertFalse(q.toggle("   \n\t "))
++        assertFalse(q.enqueue("  "))
++        assertTrue(q.isEmpty)
++
++        assertTrue(q.enqueue("first"))
++        assertFalse(q.enqueue("first"))
++        assertTrue(q.enqueue("second"))
++        assertTrue(q.remove("first"))
++        assertFalse(q.remove("missing"))
++        assertEquals(listOf("second"), q.items)
++
++        q.clear()
++        assertTrue(q.isEmpty)
++    }
++
++    @Test
++    fun previewExtractsFirstNonBlankTrimmedLine() {
++        assertEquals("Hello world", PasteQueue.preview("\n  Hello world  \nSecond line"))
++        assertEquals("", PasteQueue.preview("   \n  "))
++    }
++}
