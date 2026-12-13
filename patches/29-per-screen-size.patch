@@ -1,0 +1,393 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 4ad015dc3..2f6264703 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -69,7 +69,7 @@ private enum class Page(val title: Int) {
+     Home(R.string.app_name), Dictation(R.string.settings_dictation), Keyboard(R.string.settings_keyboard), Privacy(R.string.settings_privacy),
+     Labs(R.string.settings_labs),
+     Language(R.string.settings_dictation_language), Layout(R.string.settings_keyboard_layout), Height(R.string.settings_keyboard_height),
+-    SplitWidth(R.string.hexplus_split_width),
++    UnfoldedHeight(R.string.hexplus_unfolded_height), SplitWidth(R.string.hexplus_split_width),
+     Styles(R.string.settings_style),
+     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
+     Feedback(R.string.feedback_send_feedback), Diagnostics(R.string.diagnostics),
+@@ -78,7 +78,7 @@ private enum class Page(val title: Int) {
+     val parent get() = when (this) {
+         Diagnostics, KeyColors, HoldDelays, Holds, Sounds -> Labs
+         Language, Styles, Replacements, WordsFile -> Dictation
+-        Layout, Height, SplitWidth -> Keyboard
++        Layout, Height, UnfoldedHeight, SplitWidth -> Keyboard
+         Policy, Licences -> Privacy
+         Licence -> Licences
+         else -> Home
+@@ -175,8 +175,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val selectedLanguage = remember(revision) { speech.language }
+     val listening = selectedLanguage == null && automaticChoices.size > 1
+     val languageList = automaticChoices.joinToString(stringResource(R.string.language_list_separator)) { it.label }
++    val wideScreen = UnfoldedWidth.applies(LocalConfiguration.current.smallestScreenWidthDp)
+     val selectedLayout = remember(revision) { typing.layout?.takeIf { !it.labs || (it == Spoken.Arabic && typing.arabicLayout) } }
+     val height = remember(revision) { typing.height }
++    val unfoldedHeight = remember(revision) { typing.unfoldedHeight }
+     val style = remember(revision) { speech.style }
+     val translate = remember(revision) { speech.translation }
+     val translatable = remember(revision, LocalConfiguration.current) { speech.translatable }
+@@ -280,6 +282,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val subtleHaptics = remember(revision) { typing.subtleHaptics }
+     val letterSymbols = remember(revision) { typing.letterSymbols }
+     val numberRow = remember(revision) { typing.numberRow }
++    val unfoldedNumberRow = remember(revision) { typing.unfoldedNumberRow }
+     var unfoldedWidth by remember(revision) { mutableStateOf(typing.unfoldedWidth) }
+     val splitHalfDp = remember(revision) { typing.splitHalfDp }
+     val expressiveShapes = remember(revision) { typing.expressiveShapes }
+@@ -472,7 +475,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             Entry(stringResource(R.string.settings_keyboard_layout),
+                                 if (selectedLayout == null) stringResource(R.string.settings_layout_follows, automatic.label) else null,
+                                 selectedLayout?.label ?: stringResource(R.string.settings_automatic), { open(Page.Layout) })
+-                            Rule(); Entry(stringResource(R.string.settings_keyboard_height), value = stringResource(height.label), action = { open(Page.Height) })
++                            Rule(); Entry(stringResource(R.string.settings_keyboard_height),
++                                stringResource(if (!wideScreen) R.string.hexplus_cover_screen_active else R.string.hexplus_cover_screen_detail),
++                                value = stringResource(height.label), action = { open(Page.Height) })
++                            // Hex+ › Unfolded height: separate height remembered for wide inner displays (600 dp+).
++                            Rule(); Entry(stringResource(R.string.hexplus_unfolded_height),
++                                stringResource(if (wideScreen) R.string.hexplus_inner_screen_active else R.string.hexplus_inner_screen_detail),
++                                value = stringResource(unfoldedHeight.label), action = { open(Page.UnfoldedHeight) })
+                             // Hex+ › Unfolded width: illustrated layout picker (Full, Split, Left, Centre, Right).
+                             Rule(); UnfoldedLayoutPicker(unfoldedWidth) { typing.unfoldedWidth = it; unfoldedWidth = it }
+                             // Hex+ › Split half width: width of each half in Split layout (240, 260, 280 or 300 dp).
+@@ -722,9 +731,15 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 Toggle(stringResource(R.string.letter_symbols), stringResource(R.string.letter_symbols_detail),
+                                     letterSymbols) { typing.letterSymbols = it }
+                                 Rule()
+-                                Toggle(stringResource(R.string.number_row), stringResource(R.string.number_row_detail),
++                                Toggle(stringResource(R.string.number_row),
++                                    stringResource(if (!wideScreen) R.string.hexplus_cover_number_row_active else R.string.hexplus_cover_number_row_detail),
+                                     numberRow) { typing.numberRow = it }
+                                 Rule()
++                                // Hex+ › Unfolded number row: separate number row remembered for wide inner displays (600 dp+).
++                                Toggle(stringResource(R.string.hexplus_unfolded_number_row),
++                                    stringResource(if (wideScreen) R.string.hexplus_unfolded_number_row_active else R.string.hexplus_unfolded_number_row_detail),
++                                    unfoldedNumberRow) { typing.unfoldedNumberRow = it }
++                                Rule()
+                                 Toggle(stringResource(R.string.local_currency), stringResource(R.string.local_currency_detail),
+                                     localCurrency) { typing.localCurrency = it }
+                                 Rule()
+@@ -922,6 +937,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             Entry(stringResource(it.label), value = if (it == height) "✓" else "", action = { typing.height = it; open(Page.Keyboard) })
+                         }
+                     }
++                    Page.UnfoldedHeight -> Card {
++                        KeyboardHeight.entries.forEachIndexed { i, it ->
++                            if (i != 0) Rule()
++                            Entry(stringResource(it.label), value = if (it == unfoldedHeight) "✓" else "", action = { typing.unfoldedHeight = it; open(Page.Keyboard) })
++                        }
++                    }
+                     Page.SplitWidth -> Card {
+                         UnfoldedWidth.SPLIT_HALF_OPTIONS.forEachIndexed { i, dp ->
+                             if (i != 0) Rule()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 76ef74d73..f2214e3a6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -142,6 +142,10 @@ class HexKeyboard : InputMethodService() {
+             words.execute { added.clear() }
+         }
+     }
++    /** Hex+ › Per-screen preferences: whether the current display is wide (600 dp+, e.g. inner Fold screen). */
++    internal val wideScreen: Boolean get() = KeySize.isWide(resources.configuration.smallestScreenWidthDp)
++    /** Hex+ › Per-screen keyboard height for the active display. */
++    internal val activeHeight: KeyboardHeight get() = feedback.heightFor(wideScreen)
+     internal val engine by lazy {
+         KeyboardEngine(InputConnectionTarget(this), feedback, { layoutLanguage }, { typingLanguage },
+             { SpatialDecoder(TypingModel.sharedAsset(assets, it)) },
+@@ -152,14 +156,15 @@ class HexKeyboard : InputMethodService() {
+             adaptiveTouch = { if (feedback.adaptiveTouch) AdaptiveTouchStore.get(this) else null },
+             fastTaps = { if (feedback.fastTaps) FastTaps(feedback.fastTapsGain) { feedback.fastTapsGain = it } else null },
+             swipeUnavailable = ::swipeUnavailable,
+-            learnWord = ::learnWord)
++            learnWord = ::learnWord,
++            wideScreen = { wideScreen })
+     }
+     /** Labs › Keyboard › Emoji search's index, read the first time a search opens. */
+     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
+     private val typingChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+         if (key == TypingPreferences.SUGGEST_SWEAR_WORDS) engine.swearWordsChanged()
+         if (key == TypingPreferences.KEY_COLORS || key == TypingPreferences.KEY_COLOR) recolor()
+-        if (key == TypingPreferences.NUMBER_ROW) engine.numberRowChanged()
++        if (key == TypingPreferences.NUMBER_ROW || key == TypingPreferences.UNFOLDED_NUMBER_ROW) engine.numberRowChanged()
+         if (key == TypingPreferences.SWIFTKEY_LAYOUT) engine.swiftKeyLayoutChanged()
+         if (key == TypingPreferences.COMPACT_GERMAN) engine.compactGermanChanged()
+         if (key == TypingPreferences.HUNGARIAN_QWERTY) engine.hungarianQwertyChanged()
+@@ -174,7 +179,7 @@ class HexKeyboard : InputMethodService() {
+             collapsed = opensCollapsed(); modeChanged(keepDictation = true)
+         }
+         if (key == TypingPreferences.PASSWORD_MANAGER_SUGGESTIONS) clearInline()
+-        if (key == TypingPreferences.HEIGHT) resize()
++        if (key == TypingPreferences.HEIGHT || key == TypingPreferences.UNFOLDED_HEIGHT) resize()
+         if (key == TypingPreferences.UNFOLDED_WIDTH || key == TypingPreferences.SPLIT_HALF_DP) relayout()
+         if (key == TypingPreferences.EXPRESSIVE_SHAPES) reshape()
+         if (key == TypingPreferences.REFINED_SPACING) respace()
+@@ -424,9 +429,10 @@ class HexKeyboard : InputMethodService() {
+     override fun onEvaluateFullscreenMode() = false
+     override fun onConfigurationChanged(newConfig: Configuration) {
+         super.onConfigurationChanged(newConfig)
+-        // A keyboard attached or folded away, Android's "Show on-screen keyboard" changed, or wallpaper/night mode
+-        // updated a Dynamic color palette: rebuild before matching the navigation bar.
+-        if (view != null && (compactShown != hardwareStrip() || view?.colored(feedback.drawnKeyColor) == false)) rebuildView()
++        // A keyboard attached or folded away, Android's "Show on-screen keyboard" changed, display folded/unfolded,
++        // or wallpaper/night mode updated a Dynamic color palette: rebuild before matching the navigation bar.
++        if (view != null && (compactShown != hardwareStrip() || view?.colored(feedback.drawnKeyColor) == false ||
++                view?.sized(activeHeight) == false || view?.wide != wideScreen)) rebuildView()
+         matchNavigationBar()
+     }
+ 
+@@ -615,7 +621,7 @@ class HexKeyboard : InputMethodService() {
+         }
+         // Settings › Keyboard › Height or Labs › Keyboard › Key colors changed while a dictation ran: the new keys
+         // now, before they show. Labs › Keyboard › Hardware keyboard's lab may have changed too: the strip or the keys.
+-        if (view?.sized(feedback.height) == false || view?.colored(feedback.drawnKeyColor) == false ||
++        if (view?.sized(activeHeight) == false || view?.wide != wideScreen || view?.colored(feedback.drawnKeyColor) == false ||
+             view?.shaped(feedback.expressiveShapes) == false || view?.spaced(feedback.refinedSpacing) == false ||
+             (view != null && (view?.unfolded != feedback.unfoldedWidth || view?.splitHalfDp != feedback.splitHalfDp)) ||
+             (view != null && view?.compact != hardwareStrip())) {
+@@ -720,7 +726,7 @@ class HexKeyboard : InputMethodService() {
+      * dictation is running (its bar stays until it ends; the next time the keyboard opens has them). */
+     private fun resize() {
+         val old = view ?: return
+-        if (old.sized(feedback.height) || capture.phase != SpeechPhase.Idle) return
++        if (old.sized(activeHeight) || capture.phase != SpeechPhase.Idle) return
+         old.cancelGestures(); old.reset()
+         setInputView(inputView())
+         if (isInputViewShown) { engine.configureTyping(keepWord = true); view?.status(capture.phase, idleHint()) }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 4b624b080..97bc3ed6a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -98,6 +98,8 @@ internal class KeyboardEngine(
+     private val fastTaps: () -> FastTaps? = { null },
+     /** Labs › Keyboard › Learn new words: adds a spelling (and its model's language) to Android's personal dictionary. */
+     private val learnWord: ((String, String) -> Unit)? = null,
++    /** Hex+ › Per-screen preferences: whether the active display is wide (inner screen, 600 dp+). */
++    private val wideScreen: () -> Boolean = { false },
+ ) {
+     private companion object {
+         /** The fix and the decoder's readings wait for this pause in typing: working them out costs a
+@@ -441,7 +443,7 @@ internal class KeyboardEngine(
+         // A number, phone or date pad never draws a currency, so it never reads the phone's. The letters
+         // page reads it for d's held symbol, as the ?123 page does for its $.
+         surface?.showPage(KeyboardPage(layoutLanguage(), symbols, more, shift.uppercase, shift.locked, EnterKey.from(editor),
+-            FieldKind.of(editor?.inputType ?: 0), pad, feedback.numberRow,
++            FieldKind.of(editor?.inputType ?: 0), pad, feedback.numberRowFor(wideScreen()),
+             if (feedback.localCurrency && pad == null) LocalCurrency.local() else null, feedback.swiftKeyLayout,
+             feedback.compactGerman, feedback.hungarianQwerty))
+         // The strip's Emoji tool follows the page (Labs › Keyboard › Keyboard tools): the keys' emoji key is
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt
+index 79f87b983..8bb042a05 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt
+@@ -1,6 +1,8 @@
+ package ly.anoma.hex.keyboard
+ 
+ import android.content.res.Resources
++import ly.anoma.hex.typing.TypingPreferences
++import ly.anoma.hex.typing.UnfoldedWidth
+ 
+ /** Settings › Keyboard › Height, named as Gboard named its heights before it replaced them with Resize. Each step
+  * is the rows' step as a share of Normal's, the screen's own ([KeyRows]); the gaps between rows stay, so only the
+@@ -50,5 +52,8 @@ internal enum class HoldDelay(val key: String, val millis: kotlin.Long) {
+ internal class KeySize private constructor(val height: KeyboardHeight, val rows: RowSize) {
+     companion object {
+         fun of(resources: Resources, height: KeyboardHeight) = KeySize(height, height.of(KeyRows.of(resources)))
++        fun of(resources: Resources, prefs: TypingPreferences) =
++            of(resources, prefs.heightFor(isWide(resources.configuration.smallestScreenWidthDp)))
++        fun isWide(smallestScreenWidthDp: Int) = UnfoldedWidth.applies(smallestScreenWidthDp)
+     }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 39fa9aa2a..b71098f71 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -28,9 +28,11 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     val unfolded: UnfoldedWidth get() = unfoldedChoice
+     private val splitHalfChoice = ime.feedback.splitHalfDp
+     val splitHalfDp: Int get() = splitHalfChoice
++    /** Hex+ › Per-screen display class as these keys were built: switching cover/inner builds a new view. */
++    val wide: Boolean = KeySize.isWide(resources.configuration.smallestScreenWidthDp)
+     private val feedback = LetterFeedback(this, paints)
+-    /** The rows' height these keys were built at (Settings › Keyboard › Height on this screen). */
+-    private val size = KeySize.of(resources, ime.feedback.height)
++    /** The rows' height these keys were built at (Settings › Keyboard › Height for this display). */
++    private val size = KeySize.of(resources, ime.activeHeight)
+     private val strip = StripView(context, ime, this, compact)
+     private val keys = KeyPlaneView(context, ime, this, feedback, size)
+     private val menu: SpeechMenu
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 67e18d550..0fb65a330 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -50,10 +50,18 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var letterSymbols: Boolean
+         get() = prefs.getBoolean("letterSymbols", false)
+         set(value) { prefs.edit().putBoolean("letterSymbols", value).apply() }
+-    /** Labs › Keyboard › Number row: the digits above the letters. Off by default. */
++    /** Labs › Keyboard › Number row: the digits above the letters on the cover screen. Off by default. */
+     var numberRow: Boolean
+         get() = prefs.getBoolean(NUMBER_ROW, false)
+         set(value) { prefs.edit().putBoolean(NUMBER_ROW, value).apply() }
++    /** Hex+ › Unfolded number row: separate number row preference on wide screens (falls back to [numberRow] until set). */
++    var unfoldedNumberRow: Boolean
++        get() = if (prefs.contains(UNFOLDED_NUMBER_ROW)) prefs.getBoolean(UNFOLDED_NUMBER_ROW, false) else numberRow
++        set(value) { prefs.edit().putBoolean(UNFOLDED_NUMBER_ROW, value).apply() }
++    fun numberRowFor(wide: Boolean): Boolean = if (wide) unfoldedNumberRow else numberRow
++    fun setNumberRowFor(wide: Boolean, value: Boolean) {
++        if (wide) unfoldedNumberRow = value else numberRow = value
++    }
+     /** Labs › Keyboard › Local currency: the phone's own currency on the ?123 page and d's held symbol
+      * instead of $. Off by default. */
+     var localCurrency: Boolean
+@@ -307,10 +315,18 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var aiGeminiApiKey: String
+         get() = prefs.getString(AI_GEMINI_API_KEY, null).orEmpty()
+         set(value) { prefs.edit().putString(AI_GEMINI_API_KEY, value.trim()).apply() }
+-    /** Settings › Keyboard › Height: Normal until another step is chosen. */
++    /** Settings › Keyboard › Height: Normal until another step is chosen (cover screen / default). */
+     var height: KeyboardHeight
+         get() = KeyboardHeight.of(prefs.getString(HEIGHT, null))
+         set(value) { prefs.edit().putString(HEIGHT, value.key).apply() }
++    /** Hex+ › Unfolded height: separate keyboard height on wide screens (falls back to [height] until set). */
++    var unfoldedHeight: KeyboardHeight
++        get() = if (prefs.contains(UNFOLDED_HEIGHT)) KeyboardHeight.of(prefs.getString(UNFOLDED_HEIGHT, null)) else height
++        set(value) { prefs.edit().putString(UNFOLDED_HEIGHT, value.key).apply() }
++    fun heightFor(wide: Boolean): KeyboardHeight = if (wide) unfoldedHeight else height
++    fun setHeightFor(wide: Boolean, value: KeyboardHeight) {
++        if (wide) unfoldedHeight = value else height = value
++    }
+     /** Labs › Keyboard › Hold delay: Default (today's timing) until another step is chosen. */
+     var holdDelay: HoldDelay
+         get() = HoldDelay.of(prefs.getString(HOLD_DELAY, null))
+@@ -354,6 +370,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     companion object {
+         const val SUGGEST_SWEAR_WORDS = "suggestSwearWords"
+         const val NUMBER_ROW = "numberRow"
++        const val UNFOLDED_NUMBER_ROW = "hexPlusUnfoldedNumberRow"
++        const val UNFOLDED_HEIGHT = "hexPlusUnfoldedHeight"
+         const val UNFOLDED_WIDTH = "hexPlusUnfoldedWidth"
+         const val SPLIT_HALF_DP = "hexPlusSplitHalfDp"
+         const val EXPRESSIVE_SHAPES = "hexPlusExpressiveShapes"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index ab793abce..d6531640d 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -114,6 +114,11 @@
+     <string name="settings_layout_follows">Follows dictation · %1$s</string>
+     <string name="settings_layout_automatic_detail">Follows your dictation language</string>
+     <string name="settings_keyboard_height">Height</string>
++    <string name="hexplus_cover_screen_detail" translatable="false">Cover screen</string>
++    <string name="hexplus_cover_screen_active" translatable="false">Cover screen · Active now</string>
++    <string name="hexplus_unfolded_height" translatable="false">Unfolded height</string>
++    <string name="hexplus_inner_screen_detail" translatable="false">Inner screen (600 dp+)</string>
++    <string name="hexplus_inner_screen_active" translatable="false">Inner screen · Active now</string>
+     <string name="hexplus_unfolded_width" translatable="false">Unfolded width</string>
+     <string name="hexplus_unfolded_width_detail" translatable="false">Choose how the keyboard sits on a wide screen</string>
+     <string name="hexplus_unfolded_full" translatable="false">Full</string>
+@@ -257,6 +262,11 @@
+     <string name="letter_symbols_detail">Hold a letter to type a symbol, like m for ?</string>
+     <string name="number_row">Number row</string>
+     <string name="number_row_detail">Shows 1–0 above the letters</string>
++    <string name="hexplus_cover_number_row_detail" translatable="false">Shows 1-0 above the letters on the cover screen</string>
++    <string name="hexplus_cover_number_row_active" translatable="false">Shows 1-0 above the letters on the cover screen · Active now</string>
++    <string name="hexplus_unfolded_number_row" translatable="false">Unfolded number row</string>
++    <string name="hexplus_unfolded_number_row_detail" translatable="false">Shows 1-0 above the letters on the inner screen</string>
++    <string name="hexplus_unfolded_number_row_active" translatable="false">Shows 1-0 above the letters on the inner screen · Active now</string>
+     <string name="local_currency">Local currency</string>
+     <string name="local_currency_detail">Uses your region’s currency on the ?123 page and d’s held symbol instead of $</string>
+     <string name="keyboard_tools">Keyboard tools</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/PerScreenSizeTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/PerScreenSizeTest.kt
+new file mode 100644
+index 000000000..65ca615e9
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/PerScreenSizeTest.kt
+@@ -0,0 +1,84 @@
++package ly.anoma.hex.keyboard
++
++import android.content.SharedPreferences
++import ly.anoma.hex.typing.TypingPreferences
++import ly.anoma.hex.typing.UnfoldedWidth
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class PerScreenSizeTest {
++    private class MemoryPrefs : SharedPreferences {
++        private val map = HashMap<String, Any?>()
++        override fun getAll(): MutableMap<String, *> = map
++        override fun getString(key: String, def: String?): String? = map[key] as String? ?: def
++        override fun getStringSet(key: String, def: MutableSet<String>?): MutableSet<String>? = def
++        override fun getInt(key: String, def: Int): Int = map[key] as Int? ?: def
++        override fun getLong(key: String, def: Long): Long = map[key] as Long? ?: def
++        override fun getFloat(key: String, def: Float): Float = map[key] as Float? ?: def
++        override fun getBoolean(key: String, def: Boolean): Boolean = map[key] as Boolean? ?: def
++        override fun contains(key: String): Boolean = map.containsKey(key)
++        override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
++            override fun putString(key: String, value: String?) = apply { map[key] = value }
++            override fun putStringSet(key: String, values: MutableSet<String>?) = apply { map[key] = values }
++            override fun putInt(key: String, value: Int) = apply { map[key] = value }
++            override fun putLong(key: String, value: Long) = apply { map[key] = value }
++            override fun putFloat(key: String, value: Float) = apply { map[key] = value }
++            override fun putBoolean(key: String, value: Boolean) = apply { map[key] = value }
++            override fun remove(key: String) = apply { map.remove(key) }
++            override fun clear() = apply { map.clear() }
++            override fun commit() = true
++            override fun apply() {}
++        }
++        override fun registerOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) {}
++        override fun unregisterOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) {}
++    }
++
++    @Test
++    fun wideDetectionMatchesUnfoldedWidthThreshold() {
++        assertFalse(KeySize.isWide(411))
++        assertFalse(KeySize.isWide(UnfoldedWidth.WIDE_DP - 1))
++        assertTrue(KeySize.isWide(UnfoldedWidth.WIDE_DP))
++        assertTrue(KeySize.isWide(840))
++    }
++
++    @Test
++    fun unfoldedHeightFallsBackToCoverUntilSetIndependently() {
++        val prefs = TypingPreferences(MemoryPrefs())
++        assertEquals(KeyboardHeight.Normal, prefs.heightFor(wide = false))
++        assertEquals(KeyboardHeight.Normal, prefs.heightFor(wide = true))
++
++        prefs.height = KeyboardHeight.Tall
++        assertEquals(KeyboardHeight.Tall, prefs.heightFor(wide = false))
++        assertEquals(KeyboardHeight.Tall, prefs.heightFor(wide = true))
++
++        prefs.setHeightFor(wide = true, value = KeyboardHeight.Short)
++        assertEquals(KeyboardHeight.Tall, prefs.heightFor(wide = false))
++        assertEquals(KeyboardHeight.Short, prefs.heightFor(wide = true))
++
++        prefs.setHeightFor(wide = false, value = KeyboardHeight.MidShort)
++        assertEquals(KeyboardHeight.MidShort, prefs.heightFor(wide = false))
++        assertEquals(KeyboardHeight.Short, prefs.heightFor(wide = true))
++    }
++
++    @Test
++    fun unfoldedNumberRowFallsBackToCoverUntilSetIndependently() {
++        val prefs = TypingPreferences(MemoryPrefs())
++        assertFalse(prefs.numberRowFor(wide = false))
++        assertFalse(prefs.numberRowFor(wide = true))
++
++        prefs.numberRow = true
++        assertTrue(prefs.numberRowFor(wide = false))
++        assertTrue(prefs.numberRowFor(wide = true))
++
++        prefs.setNumberRowFor(wide = true, value = false)
++        assertTrue(prefs.numberRowFor(wide = false))
++        assertFalse(prefs.numberRowFor(wide = true))
++
++        prefs.setNumberRowFor(wide = false, value = false)
++        prefs.setNumberRowFor(wide = true, value = true)
++        assertFalse(prefs.numberRowFor(wide = false))
++        assertTrue(prefs.numberRowFor(wide = true))
++    }
++}
