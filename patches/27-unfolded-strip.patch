@@ -1,0 +1,597 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+index 8d88ffa50..6fed37b59 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+@@ -1,6 +1,7 @@
+ package ly.anoma.hex.keyboard
+ 
+ import ly.anoma.hex.typing.TypingWord
++import ly.anoma.hex.typing.UnfoldedWidth
+ 
+ /** A button the strip shows in its empty line (Labs › Keyboard › Keyboard tools), left to right. */
+ internal enum class StripTool { Emoji, Paste, Clipboard, Settings, Undo }
+@@ -55,3 +56,119 @@ internal object ToolbarMetrics {
+         return perTool.coerceIn(TARGET_COMPACT_DP, TARGET_MAX_DP)
+     }
+ }
++
++/** Hex+ › Unfolded Split strip geometry: places suggestions above the dominant thumb half and tools above the
++ * other half, while keeping dictation recording controls centred and width-limited. */
++internal object SplitStripLayout {
++    /** Maximum width of the centred recording controls column in Split mode, in dp. */
++    const val RECORDING_MAX_DP = 480
++
++    data class Span(val startMargin: Int, val endMargin: Int)
++
++    data class IdleMetrics(
++        val active: Boolean,
++        val hexStart: Boolean,
++        val dominant: Span,
++        val other: Span,
++        val hexMargin: Int,
++    )
++
++    data class RecordingMetrics(
++        val centred: Boolean,
++        val hexMargin: Int,
++        val cancelMargin: Int,
++        val wellHexMargin: Int,
++        val wellOtherMargin: Int,
++    )
++
++    /** Whether Split strip layout is active for the given screen and keyboard mode. */
++    fun isActive(
++        unfolded: UnfoldedWidth,
++        smallestScreenWidthDp: Int,
++        compact: Boolean,
++        totalWidthPx: Int,
++        halfWidthPx: Int,
++    ): Boolean = unfolded == UnfoldedWidth.Split &&
++        UnfoldedWidth.applies(smallestScreenWidthDp) &&
++        !compact &&
++        totalWidthPx > 0 &&
++        halfWidthPx > 0 &&
++        totalWidthPx > 2 * halfWidthPx
++
++    /** Whether tools should be suppressed while idle. In Split mode, suggestions occupy the dominant half so
++     * tools on the other half stay available alongside suggestions, undo and copy chips. */
++    fun toolsBusy(
++        splitActive: Boolean,
++        idle: Boolean,
++        choosing: Boolean,
++        showSuggestions: Boolean,
++        chips: Boolean,
++        undo: Boolean,
++        noted: Boolean,
++        customHint: Boolean,
++    ): Boolean = if (splitActive) {
++        !idle || choosing || chips || noted
++    } else {
++        !idle || choosing || showSuggestions || chips || undo || noted || customHint
++    }
++
++    /** Computes left/right margins for the dominant (suggestions) and other (tools) halves while idle. */
++    fun idleMetrics(
++        active: Boolean,
++        totalWidthPx: Int,
++        halfWidthPx: Int,
++        hexKeyLeft: Boolean,
++        sidePx: Int,
++        hexWidthPx: Int,
++        hexSepPx: Int,
++    ): IdleMetrics {
++        val hexOffset = sidePx + hexWidthPx + hexSepPx
++        if (!active) {
++            val full = if (hexKeyLeft) Span(hexOffset, sidePx) else Span(sidePx, hexOffset)
++            return IdleMetrics(active = false, hexStart = hexKeyLeft, dominant = full, other = full, hexMargin = sidePx)
++        }
++        val half = halfWidthPx.coerceAtMost(totalWidthPx / 2)
++        val dominant = if (hexKeyLeft) {
++            Span(startMargin = hexOffset, endMargin = (totalWidthPx - half).coerceAtLeast(sidePx))
++        } else {
++            Span(startMargin = (totalWidthPx - half).coerceAtLeast(sidePx), endMargin = hexOffset)
++        }
++        val other = if (hexKeyLeft) {
++            Span(startMargin = (totalWidthPx - half).coerceAtLeast(sidePx), endMargin = sidePx)
++        } else {
++            Span(startMargin = sidePx, endMargin = (totalWidthPx - half).coerceAtLeast(sidePx))
++        }
++        return IdleMetrics(active = true, hexStart = hexKeyLeft, dominant = dominant, other = other, hexMargin = sidePx)
++    }
++
++    /** Computes margins for the recording bar (well, cancel, hex/check). In Split mode the controls stay
++     * centred within at most [recordingMaxWidthPx]. */
++    fun recordingMetrics(
++        active: Boolean,
++        totalWidthPx: Int,
++        sidePx: Int,
++        hexWidthPx: Int,
++        cancelWidthPx: Int,
++        pillPx: Int,
++        wellGapPx: Int,
++        wellOuterGapPx: Int,
++        recordingMaxWidthPx: Int,
++    ): RecordingMetrics {
++        val minBar = hexWidthPx + cancelWidthPx + pillPx
++        val inset = if (active && totalWidthPx > 0) {
++            val capped = minOf(totalWidthPx - 2 * sidePx, recordingMaxWidthPx).coerceAtLeast(minBar)
++            ((totalWidthPx - capped) / 2).coerceAtLeast(sidePx)
++        } else {
++            sidePx
++        }
++        val wellHex = inset + hexWidthPx + cancelWidthPx - (cancelWidthPx - pillPx) / 2 + wellGapPx
++        val wellOther = inset + wellOuterGapPx
++        return RecordingMetrics(
++            centred = active && inset > sidePx,
++            hexMargin = inset,
++            cancelMargin = inset + hexWidthPx,
++            wellHexMargin = wellHex,
++            wellOtherMargin = wellOther,
++        )
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 587228549..39fa9aa2a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -23,6 +23,11 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     val expressiveShapes = ime.feedback.expressiveShapes
+     /** Hex+ › Keyboard › Refined key spacing as these keys were built: another choice builds a new view. */
+     val refinedSpacing = ime.feedback.refinedSpacing
++    /** Hex+ › Keyboard › Unfolded width and Split half width as these keys were built: another choice builds a new view. */
++    private val unfoldedChoice = ime.feedback.unfoldedWidth
++    val unfolded: UnfoldedWidth get() = unfoldedChoice
++    private val splitHalfChoice = ime.feedback.splitHalfDp
++    val splitHalfDp: Int get() = splitHalfChoice
+     private val feedback = LetterFeedback(this, paints)
+     /** The rows' height these keys were built at (Settings › Keyboard › Height on this screen). */
+     private val size = KeySize.of(resources, ime.feedback.height)
+@@ -60,11 +65,6 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         status(SpeechPhase.Idle, context.getString(if (compact) R.string.keyboard_hint_hardware else R.string.keyboard_hint_hold))
+     }
+ 
+-    /** Hex+ › Keyboard › Unfolded width and Split half width as these keys were built: another choice builds a new view. */
+-    val unfolded: UnfoldedWidth get() = unfoldedChoice
+-    private val unfoldedChoice = ime.feedback.unfoldedWidth
+-    val splitHalfDp: Int get() = splitHalfChoice
+-    private val splitHalfChoice = ime.feedback.splitHalfDp
+     /** The side paddings that keep the keys a phone's width on a wide screen, beside the system's own [left] and [right]. */
+     private fun unfoldedSides(left: Int, right: Int): Pair<Int, Int> {
+         if (unfoldedChoice == UnfoldedWidth.Full || unfoldedChoice == UnfoldedWidth.Split || resources.configuration.smallestScreenWidthDp < UnfoldedWidth.WIDE_DP)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index f2567fd8e..aea80e659 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -26,6 +26,7 @@ import ly.anoma.hex.HexWeights
+ import ly.anoma.hex.R
+ import ly.anoma.hex.speech.SpeechPhase
+ import ly.anoma.hex.typing.Suggestion
++import ly.anoma.hex.typing.UnfoldedWidth
+ import ly.anoma.hex.useInter
+ import kotlin.math.ceil
+ import kotlin.math.hypot
+@@ -57,8 +58,18 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val hexWidth = px(KeyboardMetrics.HEX_KEY)
+     private val pill = px(KeyboardMetrics.PILL)
+     private val cancelWidth = dp(40)
++    private val splitHalfPx = px(UnfoldedWidth.clampSplitHalfDp(host.splitHalfDp).toFloat())
++    private val splitStrip = SplitStripLayout.isActive(
++        host.unfolded,
++        resources.configuration.smallestScreenWidthDp,
++        compact,
++        resources.displayMetrics.widthPixels,
++        splitHalfPx,
++    )
+ 
+     private val idleRow = LinearLayout(context)
++    private val dominantRow = LinearLayout(context)
++    private val otherRow = LinearLayout(context)
+     private val statusText = TextView(context)
+     private val slotRow = LinearLayout(context)
+     // Android's inline autofill suggestions (Labs › Keyboard › Password manager suggestions), in the
+@@ -89,7 +100,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             }
+             if (visible > 0 && available > 0) {
+                 val desiredPx = dp(ToolbarMetrics.buttonWidthDp(available / density, visible))
+-                val maxFitPx = ((available - toolsGroup.paddingLeft - toolsGroup.paddingRight) / visible).coerceAtLeast(dp(32))
++                val maxFitPx = ((available - toolsGroup.paddingLeft - toolsGroup.paddingRight) / visible).coerceAtLeast(dp(28))
+                 val targetPx = minOf(desiredPx, maxFitPx)
+                 for (i in 0 until toolsGroup.childCount) {
+                     val child = toolsGroup.getChildAt(i)
+@@ -141,6 +152,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val spinner = ProgressBar(context, null, 0, android.R.style.Widget_Material_ProgressBar_Small)
+ 
+     private var idle = true
++    private var shownIdle = true
++    private var splitFullOverlay = false
+     /** Labs › Keyboard › Hex key on the left, as [placeHexKey] last laid the strip out. */
+     private var hexKeyLeft = false
+     private var reveal: ValueAnimator? = null
+@@ -174,8 +187,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setOnClickListener { if (choosing) host.backInMenu() }
+         }
+         toolsKey.visibility = GONE
+-        idleRow.addView(toolsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+-        idleRow.addView(statusText, LinearLayout.LayoutParams(0, -1, 1f))
++        if (!splitStrip) idleRow.addView(toolsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
++        val suggestionsHost = if (splitStrip) dominantRow else idleRow
++        val toolsHost = if (splitStrip) otherRow else idleRow
++        suggestionsHost.addView(statusText, LinearLayout.LayoutParams(0, -1, 1f))
+         noticeText.apply {
+             // Two lines when it must, shrinking from 14 dp down to 10 only as far as it must, as a dictation's note beside
+             // the ↶ chip does: "Swipe typing isn’t available in Nederlands yet" names its language even at 360 dp.
+@@ -210,7 +225,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             }
+             slotRow.addView(slotViews[i], LinearLayout.LayoutParams(0, -1, 1f))
+         }
+-        idleRow.addView(slotRow, LinearLayout.LayoutParams(0, -1, 1f))
++        suggestionsHost.addView(slotRow, LinearLayout.LayoutParams(0, -1, 1f))
+         inlineArea.orientation = LinearLayout.HORIZONTAL
+         inlineArea.gravity = Gravity.CENTER_VERTICAL
+         inlineChips.gravity = Gravity.CENTER_VERTICAL
+@@ -235,7 +250,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             marginStart = dp(ToolbarMetrics.CONTAINER_PADDING_DP)
+         })
+         toolsRow.visibility = GONE
+-        idleRow.addView(toolsRow, LinearLayout.LayoutParams(0, -1, 1f))
++        toolsHost.addView(toolsRow, LinearLayout.LayoutParams(0, -1, 1f))
+         undoBox.apply {
+             undoChip.apply {
+                 text = context.getString(R.string.keyboard_undo_dictation); useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
+@@ -250,7 +265,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             addView(undoChip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(30), Gravity.CENTER))
+             visibility = GONE
+         }
+-        idleRow.addView(undoBox, LinearLayout.LayoutParams(0, -1, 1f))
++        suggestionsHost.addView(undoBox, LinearLayout.LayoutParams(0, -1, 1f))
+         copyChip.apply {
+             useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
+             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+@@ -273,17 +288,21 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         })
+         copyRow.addView(copyClose, LinearLayout.LayoutParams(dp(40), -1))
+         copyRow.visibility = GONE
+-        idleRow.addView(copyRow, LinearLayout.LayoutParams(0, -1, 1f))
++        suggestionsHost.addView(copyRow, LinearLayout.LayoutParams(0, -1, 1f))
+         aiKey.visibility = GONE
+-        idleRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
++        toolsHost.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         menuKey.apply {
+             useInter(HexWeights.FUNCTION); gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
+             setOnClickListener { host.flushRollover(); if (choosing) host.closeMenu() else host.openMenu() }
+             setPadding(dp(8), 0, dp(8), 0); isFocusable = true; minimumWidth = dp(40)
+         }
+-        idleRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
++        toolsHost.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+         if (compact) menuKey.visibility = GONE
+         addView(idleRow, LayoutParams(-1, -1))
++        if (splitStrip) {
++            addView(dominantRow, LayoutParams(-1, -1))
++            addView(otherRow, LayoutParams(-1, -1))
++        }
+ 
+         well.background = shape(host.paints.stripWell, pill / 2f)
+         well.clipToOutline = true
+@@ -327,17 +346,86 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+      * idle row (hint, suggestions, menu key) keeps its order in the rest. The keyboard is always laid out
+      * left to right, so start is the left. */
+     fun placeHexKey() {
+-        val left = ime.feedback.hexKeyLeft
+-        hexKeyLeft = left
++        hexKeyLeft = ime.feedback.hexKeyLeft
++        layoutStrip()
++    }
++
++    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
++        super.onSizeChanged(w, h, oldw, oldh)
++        if (w != oldw) layoutStrip()
++    }
++
++    private fun layoutStrip() {
++        val left = hexKeyLeft
+         val edge = if (left) Gravity.START else Gravity.END
++        val totalW = if (width > 0) width else resources.displayMetrics.widthPixels
+         fun FrameLayout.LayoutParams.ends(hexEnd: Int, otherEnd: Int) = apply {
+             marginStart = if (left) hexEnd else otherEnd; marginEnd = if (left) otherEnd else hexEnd
+         }
++        val idleMetrics = SplitStripLayout.idleMetrics(
++            active = splitStrip,
++            totalWidthPx = totalW,
++            halfWidthPx = splitHalfPx,
++            hexKeyLeft = left,
++            sidePx = side,
++            hexWidthPx = hexWidth,
++            hexSepPx = dp(ToolbarMetrics.HEX_SEPARATION_DP),
++        )
++        val recMetrics = SplitStripLayout.recordingMetrics(
++            active = splitStrip,
++            totalWidthPx = totalW,
++            sidePx = side,
++            hexWidthPx = hexWidth,
++            cancelWidthPx = cancelWidth,
++            pillPx = pill,
++            wellGapPx = dp(6),
++            wellOuterGapPx = px(KeyboardMetrics.GAP / 2),
++            recordingMaxWidthPx = dp(SplitStripLayout.RECORDING_MAX_DP),
++        )
+         idleRow.layoutParams = (idleRow.layoutParams as LayoutParams).ends(side + hexWidth + dp(ToolbarMetrics.HEX_SEPARATION_DP), side)
+-        well.layoutParams = (well.layoutParams as LayoutParams).ends(
+-            side + hexWidth + cancelWidth - (cancelWidth - pill) / 2 + dp(6), side + px(KeyboardMetrics.GAP / 2))
+-        cancelKey.layoutParams = (cancelKey.layoutParams as LayoutParams).apply { gravity = edge }.ends(side + hexWidth, 0)
+-        hexKey.layoutParams = (hexKey.layoutParams as LayoutParams).apply { gravity = edge }.ends(side, 0)
++        if (splitStrip) {
++            dominantRow.layoutParams = (dominantRow.layoutParams as LayoutParams).apply {
++                marginStart = idleMetrics.dominant.startMargin
++                marginEnd = idleMetrics.dominant.endMargin
++            }
++            otherRow.layoutParams = (otherRow.layoutParams as LayoutParams).apply {
++                marginStart = idleMetrics.other.startMargin
++                marginEnd = idleMetrics.other.endMargin
++            }
++            val desiredFirst = if (left) menuKey else toolsRow
++            if (otherRow.childCount > 0 && otherRow.getChildAt(0) !== desiredFirst) {
++                otherRow.removeAllViews()
++                if (left) {
++                    otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
++                    otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
++                    otherRow.addView(toolsRow, LinearLayout.LayoutParams(0, -1, 1f))
++                } else {
++                    otherRow.addView(toolsRow, LinearLayout.LayoutParams(0, -1, 1f))
++                    otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
++                    otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
++                }
++            }
++            (toolsGroup.layoutParams as LayoutParams).apply {
++                gravity = (if (left) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
++                marginStart = if (left) 0 else dp(ToolbarMetrics.CONTAINER_PADDING_DP)
++                marginEnd = if (left) dp(ToolbarMetrics.CONTAINER_PADDING_DP) else 0
++                toolsGroup.layoutParams = this
++            }
++        }
++        well.layoutParams = (well.layoutParams as LayoutParams).ends(recMetrics.wellHexMargin, recMetrics.wellOtherMargin)
++        cancelKey.layoutParams = (cancelKey.layoutParams as LayoutParams).apply { gravity = edge }.ends(recMetrics.cancelMargin, 0)
++        val activeHexMargin = if (shownIdle) idleMetrics.hexMargin else recMetrics.hexMargin
++        hexKey.layoutParams = (hexKey.layoutParams as LayoutParams).apply { gravity = edge }.ends(activeHexMargin, 0)
++    }
++
++    private fun syncIdleContainers() {
++        if (splitStrip) {
++            idleRow.visibility = if (shownIdle && splitFullOverlay) VISIBLE else GONE
++            dominantRow.visibility = if (shownIdle && !splitFullOverlay) VISIBLE else GONE
++            otherRow.visibility = if (shownIdle && !splitFullOverlay) VISIBLE else GONE
++        } else {
++            idleRow.visibility = if (shownIdle) VISIBLE else GONE
++        }
+     }
+ 
+     private fun hexTouch(v: View, e: MotionEvent): Boolean {
+@@ -349,9 +437,11 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             }
+             MotionEvent.ACTION_MOVE -> if (tracking) {
+                 if (recording) {
+-                    val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+-                    if (e.x < -slop || e.x > v.width + slop || e.y < -slop || e.y > v.height + slop) {
+-                        tracking = false; v.isPressed = false
++                    if (!held) {
++                        val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
++                        if (e.x < -slop || e.x > v.width + slop || e.y < -slop || e.y > v.height + slop) {
++                            tracking = false; v.isPressed = false
++                        }
+                     }
+                 } else if (!held && hypot(originX - e.x, originY - e.y) > slide) {
+                     removeCallbacks(hold); host.openMenu()
+@@ -476,21 +566,26 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         val chips = idle && !choosing && !spoken && !noted && !undo &&
+             (inlineChips.childCount > 0 || inlinePinned.childCount > 0)
+         val line = idle && !choosing && !chips && !undo && !noted && offered.any { it != null }
+-        val swap = line && ime.feedback.toolsBetweenWords && ime.feedback.keyboardTools && !ime.engine.secure && !compact
++        val swap = !splitStrip && line && ime.feedback.toolsBetweenWords && ime.feedback.keyboardTools && !ime.engine.secure && !compact
+         val pinned = swap && toolsPinned
+         val show = line && !pinned
+         val busy = !idle || choosing || show || chips || undo || noted || hint != holdHint
++        val toolsBusy = SplitStripLayout.toolsBusy(splitStrip, idle, choosing, show, chips, undo, noted, hint != holdHint)
+         // Suggestions taking the line (typing started) use up the copy it offered, as a tap or its ✕ does.
+         if (show) copy?.let { ClipboardHistory.offered(it.copiedAt) }
+         val fresh = JustCopied.offer(enabled = ime.feedback.offerCopied, history = ime.feedback.clipboardHistory,
+             tools = ime.feedback.keyboardTools, busy = busy, secure = { ime.engine.secure }, fresh = { ClipboardHistory.fresh(context) })
+         showCopy(fresh)
+-        val tools = if (fresh != null) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
+-            busy = busy, secure = { ime.engine.secure },
++        val tools = if (!splitStrip && fresh != null) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
++            busy = toolsBusy, secure = { ime.engine.secure },
+             emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection },
+             clipboard = { ime.hasClipboard() }, history = { ime.feedback.clipboardHistory })
+             // The strip without keys has no page for the clipboard history (it opens the Hex menu's page).
+             .filter { !compact || it != StripTool.Clipboard }
++        if (splitStrip) {
++            splitFullOverlay = noted || chips
++            syncIdleContainers()
++        }
+         noticeRow.visibility = if (noted) VISIBLE else GONE
+         undoBox.visibility = if (undo) VISIBLE else GONE
+         // A note that came with text ("Stopped at 1 minute") shares the line with Undo, which then takes only its width,
+@@ -529,11 +624,12 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolPaste.visibility = if (StripTool.Paste in tools) VISIBLE else GONE
+         toolClipboard.visibility = if (StripTool.Clipboard in tools) VISIBLE else GONE
+         toolUndo.visibility = if (StripTool.Undo in tools) VISIBLE else GONE
+-        statusText.visibility = if (idle && !show && !chips && (!undo || spoken) && !noted && tools.isEmpty() && fresh == null) VISIBLE else GONE
++        val hideStatusForTools = !splitStrip && tools.isNotEmpty()
++        statusText.visibility = if (idle && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null) VISIBLE else GONE
+         aiKey.visibility = if (idle && !choosing && !chips && !compact && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
+         menuKey.text = context.getString(when {
+             choosing -> R.string.keyboard_menu_done
+-            show || shared || chips -> R.string.keyboard_menu_more
++            show || shared || chips || (splitStrip && tools.isNotEmpty()) -> R.string.keyboard_menu_more
+             else -> R.string.keyboard_menu_open
+         })
+         menuKey.contentDescription = context.getString(if (choosing) R.string.keyboard_menu_done else R.string.keyboard_menu)
+@@ -617,7 +713,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     fun status(phase: SpeechPhase, hint: String, menuVisible: Boolean, note: Boolean = false) {
+         this.hint = hint
+         noting = note && phase == SpeechPhase.Idle
+-        val wasIdle = idleRow.visibility == VISIBLE
++        val wasIdle = shownIdle
+         idle = phase == SpeechPhase.Idle
+         val processing = phase == SpeechPhase.Transcribing
+         if (!menuVisible) { statusText.isClickable = false; menuKey.text = context.getString(R.string.keyboard_menu_open); statusText.text = hint }
+@@ -642,12 +738,14 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+      * rightwards with the Hex key on the left). */
+     private fun showIdle(idle: Boolean) {
+         reveal?.cancel(); reveal = null
+-        idleRow.visibility = if (idle) VISIBLE else GONE
++        shownIdle = idle
++        syncIdleContainers()
+         well.visibility = if (idle) GONE else VISIBLE
+         cancelKey.visibility = if (idle) GONE else VISIBLE
+         mark.visibility = if (idle) VISIBLE else GONE
+         hexFace.background = pressable(hexAccent.fill, hexAccent.pressed)
+         well.clipBounds = null
++        layoutStrip()
+         if (!idle) lastStripState = StripState.Recording
+         if (idle || !KeyMotion.animationsEnabled()) { cancelKey.alpha = 1f; return }
+         cancelKey.alpha = 0f
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/SplitStripLayoutTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/SplitStripLayoutTest.kt
+new file mode 100644
+index 000000000..51954c390
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/SplitStripLayoutTest.kt
+@@ -0,0 +1,139 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.typing.UnfoldedWidth
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/** Hex+ › Unfolded Split strip geometry: suggestions above dominant thumb half, tools above the other half,
++ * and centred width-limited recording controls. */
++class SplitStripLayoutTest {
++    @Test fun activatesOnlyInSplitModeOnWideScreenWithPositiveGap() {
++        assertTrue(SplitStripLayout.isActive(UnfoldedWidth.Split, 700, compact = false, totalWidthPx = 800, halfWidthPx = 280))
++        assertFalse(SplitStripLayout.isActive(UnfoldedWidth.Full, 700, compact = false, totalWidthPx = 800, halfWidthPx = 280))
++        assertFalse(SplitStripLayout.isActive(UnfoldedWidth.Left, 700, compact = false, totalWidthPx = 800, halfWidthPx = 280))
++        assertFalse(SplitStripLayout.isActive(UnfoldedWidth.Split, 412, compact = false, totalWidthPx = 800, halfWidthPx = 280))
++        assertFalse(SplitStripLayout.isActive(UnfoldedWidth.Split, 700, compact = true, totalWidthPx = 800, halfWidthPx = 280))
++        assertFalse(SplitStripLayout.isActive(UnfoldedWidth.Split, 700, compact = false, totalWidthPx = 560, halfWidthPx = 280))
++    }
++
++    @Test fun rightHandedSplitPlacesSuggestionsOnRightAndToolsOnLeft() {
++        val m = SplitStripLayout.idleMetrics(
++            active = true,
++            totalWidthPx = 800,
++            halfWidthPx = 280,
++            hexKeyLeft = false,
++            sidePx = 4,
++            hexWidthPx = 46,
++            hexSepPx = 4,
++        )
++        assertTrue(m.active)
++        assertFalse(m.hexStart)
++        // Dominant (suggestions) sits on right half [520 .. 746] beside Hex key on the right edge.
++        assertEquals(520, m.dominant.startMargin)
++        assertEquals(54, m.dominant.endMargin)
++        // Tools sit on left half [4 .. 280].
++        assertEquals(4, m.other.startMargin)
++        assertEquals(520, m.other.endMargin)
++        // Non-overlapping with centre gap between them.
++        assertTrue(800 - m.other.endMargin < m.dominant.startMargin)
++    }
++
++    @Test fun leftHandedSplitPlacesSuggestionsOnLeftAndToolsOnRight() {
++        val m = SplitStripLayout.idleMetrics(
++            active = true,
++            totalWidthPx = 800,
++            halfWidthPx = 280,
++            hexKeyLeft = true,
++            sidePx = 4,
++            hexWidthPx = 46,
++            hexSepPx = 4,
++        )
++        assertTrue(m.active)
++        assertTrue(m.hexStart)
++        // Dominant (suggestions) sits on left half [54 .. 280] beside Hex key on the left edge.
++        assertEquals(54, m.dominant.startMargin)
++        assertEquals(520, m.dominant.endMargin)
++        // Tools sit on right half [520 .. 796].
++        assertEquals(520, m.other.startMargin)
++        assertEquals(4, m.other.endMargin)
++        // Non-overlapping with centre gap between them.
++        assertTrue(800 - m.dominant.endMargin < m.other.startMargin)
++    }
++
++    @Test fun toolsStayAvailableAlongsideSuggestionsInSplitMode() {
++        assertFalse(
++            SplitStripLayout.toolsBusy(
++                splitActive = true,
++                idle = true,
++                choosing = false,
++                showSuggestions = true,
++                chips = false,
++                undo = true,
++                noted = false,
++                customHint = true,
++            ),
++        )
++        assertTrue(
++            SplitStripLayout.toolsBusy(
++                splitActive = true,
++                idle = false,
++                choosing = false,
++                showSuggestions = false,
++                chips = false,
++                undo = false,
++                noted = false,
++                customHint = false,
++            ),
++        )
++        assertTrue(
++            SplitStripLayout.toolsBusy(
++                splitActive = false,
++                idle = true,
++                choosing = false,
++                showSuggestions = true,
++                chips = false,
++                undo = false,
++                noted = false,
++                customHint = false,
++            ),
++        )
++    }
++
++    @Test fun recordingControlsStayCentredAndWidthLimitedInSplitMode() {
++        val rec = SplitStripLayout.recordingMetrics(
++            active = true,
++            totalWidthPx = 800,
++            sidePx = 4,
++            hexWidthPx = 46,
++            cancelWidthPx = 40,
++            pillPx = 34,
++            wellGapPx = 6,
++            wellOuterGapPx = 2,
++            recordingMaxWidthPx = 480,
++        )
++        assertTrue(rec.centred)
++        assertEquals(160, rec.hexMargin)
++        assertEquals(206, rec.cancelMargin)
++        assertEquals(162, rec.wellOtherMargin)
++        // Total occupied column width stays within 480 px and is centred symmetrically.
++        assertEquals(480, 800 - 2 * rec.hexMargin)
++
++        val phone = SplitStripLayout.recordingMetrics(
++            active = false,
++            totalWidthPx = 800,
++            sidePx = 4,
++            hexWidthPx = 46,
++            cancelWidthPx = 40,
++            pillPx = 34,
++            wellGapPx = 6,
++            wellOuterGapPx = 2,
++            recordingMaxWidthPx = 480,
++        )
++        assertFalse(phone.centred)
++        assertEquals(4, phone.hexMargin)
++        assertEquals(50, phone.cancelMargin)
++        assertEquals(6, phone.wellOtherMargin)
++    }
++}

@@ -47,6 +47,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 
 ## Changelog (newest first)
 
+- 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `27-unfolded-strip`. In Split mode on wide screens, place suggestions above the dominant thumb half (following Hex key side) and tools above the other half, while keeping dictation recording controls centred and capped at 480 dp.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `26-oled-black`. OLED Black theme under Labs › Keyboard › Key colors (#000000 background, #202124 keys, #303134 modifiers, #F1F3F4 labels) with dark wallpaper accent where available and matching navigation bar appearance; preserves existing themes.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `25-haptic-character`. Opt-in Subtle typing haptics toggle under Keyboard settings and the Hex Feedback menu: lighter typing ticks with distinct confirmation cues for Enter and layout changes, preserving strength settings and dictation cues.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `24-press-motion`. Compress key faces to 96% on press with 100 ms recovery and smooth 165 ms strip state transitions, respecting disabled system animations without delaying input.
