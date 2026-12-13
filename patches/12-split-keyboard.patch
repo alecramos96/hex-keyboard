@@ -1,0 +1,204 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index b2bcc24..2b1e116 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -93,6 +93,7 @@ internal val ly.anoma.hex.typing.UnfoldedWidth.label get() = when (this) {
+     ly.anoma.hex.typing.UnfoldedWidth.Left -> R.string.hexplus_unfolded_left
+     ly.anoma.hex.typing.UnfoldedWidth.Center -> R.string.hexplus_unfolded_center
+     ly.anoma.hex.typing.UnfoldedWidth.Right -> R.string.hexplus_unfolded_right
++    ly.anoma.hex.typing.UnfoldedWidth.Split -> R.string.hexplus_unfolded_split
+ }
+ internal val KeyboardHeight.label get() = when (this) {
+     KeyboardHeight.ExtraShort -> R.string.keyboard_height_extra_short
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 813e7b5..106db3c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -105,7 +105,15 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private var grid: KeyGrid? = null
+     private var pendingAccents: Runnable? = null
+     private val rows = LinearLayout(context)
+-    private val bottom = KeyRowLayout(context, 10f, side, gap, insetTop, insetBottom + bottomExtra)
++    /** Hex+ › Unfolded width › Split on a wide screen: the gap between the keys' two halves, each half a phone's thumb
++     * reach wide; 0 everywhere else. */
++    private val split: Int = run {
++        val metrics = resources.displayMetrics
++        if (ime.feedback.unfoldedWidth != ly.anoma.hex.typing.UnfoldedWidth.Split ||
++            resources.configuration.smallestScreenWidthDp < ly.anoma.hex.typing.UnfoldedWidth.WIDE_DP) 0
++        else (metrics.widthPixels - 2 * ly.anoma.hex.typing.UnfoldedWidth.SPLIT_HALF_DP * metrics.density).toInt().coerceAtLeast(0)
++    }
++    private val bottom = KeyRowLayout(context, 10f, side, gap, insetTop, insetBottom + bottomExtra, split)
+     private val modeKey: KeyCap
+     private val enterKey: KeyCap
+     private val enterIcon = ImageView(context)
+@@ -465,7 +473,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         for ((index, line) in lines.withIndex()) {
+             val band = bands[index]
+             val top = if (index == 0 && page.digits == null) reach else 0
+-            val row = KeyRowLayout(context, columns, this.side, gap, band.top + top, band.under)
++            val row = KeyRowLayout(context, columns, this.side, gap, band.top + top, band.under, split)
+             rows.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, band.pitch + top))
+             // Rows 1 and 2 centre their letters; row 3's share what shift and delete leave.
+             var at = if (index < 2) (columns - line.length) / 2f else 0f
+@@ -597,7 +605,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     /** The number row: 1 to 0 across the letters' cells, with the ?123 page's digit keys' feedback,
+      * pop-ups and held symbols. Shift neither changes them nor is changed by them. */
+     private fun addDigitRow(digits: String, columns: Float) {
+-        val row = KeyRowLayout(context, columns, side, gap, digitBand.top + reach, digitBand.under)
++        val row = KeyRowLayout(context, columns, side, gap, digitBand.top + reach, digitBand.under, split)
+         rows.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, digitBand.pitch + reach))
+         val width = columns / digits.length
+         for ((position, c) in digits.withIndex()) {
+@@ -1270,7 +1278,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             KeyRect(cap.left.toDouble(), (top + cap.top).toDouble(), cap.right.toDouble(), (top + cap.bottom).toDouble())
+         }
+         val signature = "${(width / density / 10).roundToInt()}|${if (landscape) "landscape" else "portrait"}|" +
+-            if (current?.digits != null) "digits" else ""
++            (if (current?.digits != null) "digits" else "") + if (split > 0) "|split" else ""
+         return TouchPlane(signature, keys.map { it.key }.toCharArray(), caps.toTypedArray(), cells.toTypedArray(),
+             keys.map { (c, _) -> lines.indexOfFirst { c in it } }.toIntArray(), pitchX, pitchY)
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyRowLayout.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyRowLayout.kt
+index 8575b32..64e1143 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyRowLayout.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyRowLayout.kt
+@@ -12,7 +12,9 @@ import kotlin.math.roundToInt
+  * room, so [place] can move a key in place without taking it out of the row (a finger already on
+  * another key keeps its press). */
+ internal class KeyRowLayout(context: Context, private val cells: Float, private val side: Float,
+-                            private val gap: Float, private val insetTop: Int, private val insetBottom: Int) : ViewGroup(context) {
++                            private val gap: Float, private val insetTop: Int, private val insetBottom: Int,
++                            /** Hex+ › Unfolded width › Split: pixels of empty space between the row's two halves, 0 for none. */
++                            private val split: Int = 0) : ViewGroup(context) {
+     private class Span(val start: Float, val width: Float) : LayoutParams(MATCH_PARENT, MATCH_PARENT)
+ 
+     fun add(view: View, start: Float, width: Float) = addView(view, Span(start, width))
+@@ -24,18 +26,57 @@ internal class KeyRowLayout(context: Context, private val cells: Float, private
+     }
+ 
+     private fun span(v: View) = v.layoutParams as Span
++    /** Where each shown key sits while split: a narrow key across the middle moves wholly to the half its centre is in,
++     * the keys beside it move with it and the outermost key of that half gives up the room; a wide key (space) spans
++     * the gap. Unsplit, every key keeps its own span. */
++    private var placed: Map<View, Pair<Float, Float>> = emptyMap()
++    private fun arrange(keys: List<View>) {
++        placed = keys.associateWith { span(it).start to span(it).width }
++        if (split <= 0 || keys.size < 2) return
++        val mid = cells / 2
++        val spans = keys.map { span(it).start to span(it).width }.toMutableList()
++        val c = spans.indexOfFirst { (s, w) -> s < mid - 0.01f && s + w > mid + 0.01f && w < 2f }
++        if (c >= 0) {
++            val (s, w) = spans[c]
++            if (s + w / 2 <= mid) {
++                val d = s + w - mid
++                if (spans[0].first >= d - 0.01f) {
++                    // Room at the row's start (a centred row): the whole half moves over.
++                    for (i in 0..c) spans[i] = spans[i].first - d to spans[i].second
++                } else if (c > 0 && spans[0].second > d) {
++                    spans[0] = spans[0].first to spans[0].second - d
++                    for (i in 1..c) spans[i] = spans[i].first - d to spans[i].second
++                }
++            } else {
++                val d = mid - s
++                val last = spans.lastIndex
++                if (cells - (spans[last].first + spans[last].second) >= d - 0.01f) {
++                    for (i in c..last) spans[i] = spans[i].first + d to spans[i].second
++                } else if (c < last && spans[last].second > d) {
++                    spans[last] = spans[last].first + d to spans[last].second - d
++                    for (i in c until last) spans[i] = spans[i].first + d to spans[i].second
++                }
++            }
++        }
++        placed = keys.indices.associate { keys[it] to spans[it] }
++    }
++    private fun startOf(v: View) = placed[v]?.first ?: span(v).start
++    private fun endOf(v: View) = (placed[v] ?: (span(v).start to span(v).width)).let { it.first + it.second }
++    /** A key's start or end edge, in pixels: an edge in the right half (a start at the middle included) is past the gap. */
++    private fun xStart(at: Float, cell: Float) = side + at * cell + if (split > 0 && at >= cells / 2 - 0.01f) split else 0
++    private fun xEnd(at: Float, cell: Float) = side + at * cell + if (split > 0 && at > cells / 2 + 0.01f) split else 0
+     private fun shown(): List<View> {
+         val out = ArrayList<View>(childCount)
+         for (i in 0 until childCount) getChildAt(i).takeIf { it.visibility != GONE }?.let(out::add)
+         out.sortBy { span(it).start }
+         return out
+     }
+-    private fun capLeft(v: View, cell: Float): Int = (side + span(v).start * cell + gap / 2).roundToInt()
+-    private fun capRight(v: View, cell: Float): Int = span(v).let { (side + (it.start + it.width) * cell - gap / 2).roundToInt() }
++    private fun capLeft(v: View, cell: Float): Int = (xStart(startOf(v), cell) + gap / 2).roundToInt()
++    private fun capRight(v: View, cell: Float): Int = (xEnd(endOf(v), cell) - gap / 2).roundToInt()
+     private fun hitLeft(keys: List<View>, i: Int, cell: Float) = if (i == 0) 0 else (capRight(keys[i - 1], cell) + capLeft(keys[i], cell)) / 2
+     private fun hitRight(keys: List<View>, i: Int, cell: Float, width: Int) =
+         if (i == keys.lastIndex) width else (capRight(keys[i], cell) + capLeft(keys[i + 1], cell)) / 2
+-    private fun cell(width: Int) = (width - 2 * side) / cells
++    private fun cell(width: Int) = (width - 2 * side - split) / cells
+ 
+     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+         val width = MeasureSpec.getSize(widthMeasureSpec)
+@@ -43,6 +84,7 @@ internal class KeyRowLayout(context: Context, private val cells: Float, private
+         setMeasuredDimension(width, height)
+         val cell = cell(width)
+         val keys = shown()
++        arrange(keys)
+         for ((i, child) in keys.withIndex()) {
+             val left = hitLeft(keys, i, cell); val right = hitRight(keys, i, cell, width)
+             child.setPadding(capLeft(child, cell) - left, insetTop, right - capRight(child, cell), insetBottom)
+@@ -53,6 +95,7 @@ internal class KeyRowLayout(context: Context, private val cells: Float, private
+     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+         val cell = cell(r - l)
+         val keys = shown()
++        arrange(keys)
+         for ((i, child) in keys.withIndex()) child.layout(hitLeft(keys, i, cell), 0, hitRight(keys, i, cell, r - l), b - t)
+     }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index e495fe5..cb18c80 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -61,7 +61,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     private val unfoldedChoice = ime.feedback.unfoldedWidth
+     /** The side paddings that keep the keys a phone's width on a wide screen, beside the system's own [left] and [right]. */
+     private fun unfoldedSides(left: Int, right: Int): Pair<Int, Int> {
+-        if (unfoldedChoice == UnfoldedWidth.Full || resources.configuration.smallestScreenWidthDp < UnfoldedWidth.WIDE_DP)
++        if (unfoldedChoice == UnfoldedWidth.Full || unfoldedChoice == UnfoldedWidth.Split || resources.configuration.smallestScreenWidthDp < UnfoldedWidth.WIDE_DP)
+             return left to right
+         val metrics = resources.displayMetrics
+         val spare = (metrics.widthPixels - left - right - (UnfoldedWidth.KEYS_DP * metrics.density).toInt()).coerceAtLeast(0)
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index c96ff6f..977015a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -386,7 +386,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+ 
+ /** Hex+ › Keyboard › Unfolded width: where the keys sit on a wide screen. */
+ internal enum class UnfoldedWidth(val key: String) {
+-    Full("full"), Left("left"), Center("center"), Right("right");
++    Full("full"), Left("left"), Center("center"), Right("right"), Split("split");
+     fun next(): UnfoldedWidth = entries[(ordinal + 1) % entries.size]
+     companion object {
+         fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Full
+@@ -394,5 +394,7 @@ internal enum class UnfoldedWidth(val key: String) {
+         const val WIDE_DP = 600
+         /** The keys' width there: a large phone's. */
+         const val KEYS_DP = 430
++        /** Split: each half's width, about a thumb's reach. */
++        const val SPLIT_HALF_DP = 280
+     }
+ }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index f89100a..b229102 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -115,11 +115,12 @@
+     <string name="settings_layout_automatic_detail">Follows your dictation language</string>
+     <string name="settings_keyboard_height">Height</string>
+     <string name="hexplus_unfolded_width" translatable="false">Unfolded width</string>
+-    <string name="hexplus_unfolded_width_detail" translatable="false">On the open Fold, keep the keys a phone\'s width. Tap to change</string>
++    <string name="hexplus_unfolded_width_detail" translatable="false">On the open Fold, keep the keys a phone\'s width, or split them for two thumbs. Tap to change</string>
+     <string name="hexplus_unfolded_full" translatable="false">Full</string>
+     <string name="hexplus_unfolded_left" translatable="false">Left</string>
+     <string name="hexplus_unfolded_center" translatable="false">Centre</string>
+     <string name="hexplus_unfolded_right" translatable="false">Right</string>
++    <string name="hexplus_unfolded_split" translatable="false">Split</string>
+     <string name="hexplus_screenshots" translatable="false">Screenshots in clipboard</string>
+     <string name="hexplus_screenshots_detail" translatable="false">The Clipboard page shows screenshots from the last hour. Tap one to paste it. Needs access to your photos</string>
+     <string name="hexplus_screenshot" translatable="false">Screenshot</string>
