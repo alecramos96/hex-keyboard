@@ -1,0 +1,1008 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt b/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt
+index 1a4de186b..2492d5089 100644
+--- a/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt
+@@ -77,6 +77,7 @@ internal fun ActionRowPage(typing: TypingPreferences, revision: Int) {
+ internal val ActionRowItem.label: Int get() = when (this) {
+     ActionRowItem.AiQuickFix -> R.string.hexplus_action_ai_quick_fix
+     ActionRowItem.Clipboard -> R.string.hexplus_action_clipboard
++    ActionRowItem.Snippets -> R.string.hexplus_action_snippets
+     ActionRowItem.Layout -> R.string.hexplus_action_layout
+     ActionRowItem.Paste -> R.string.hexplus_action_paste
+     ActionRowItem.Literal -> R.string.hexplus_action_literal
+@@ -89,6 +90,7 @@ internal val ActionRowItem.label: Int get() = when (this) {
+ private val ActionRowItem.detail: Int get() = when (this) {
+     ActionRowItem.AiQuickFix -> R.string.hexplus_action_ai_quick_fix_detail
+     ActionRowItem.Clipboard -> R.string.hexplus_action_clipboard_detail
++    ActionRowItem.Snippets -> R.string.hexplus_action_snippets_detail
+     ActionRowItem.Layout -> R.string.hexplus_action_layout_detail
+     ActionRowItem.Paste -> R.string.hexplus_action_paste_detail
+     ActionRowItem.Literal -> R.string.hexplus_action_literal_detail
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 177c311b4..eb736edfe 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -70,7 +70,7 @@ private enum class Page(val title: Int) {
+     Labs(R.string.settings_labs),
+     Language(R.string.settings_dictation_language), Layout(R.string.settings_keyboard_layout), Height(R.string.settings_keyboard_height),
+     UnfoldedHeight(R.string.hexplus_unfolded_height), SplitWidth(R.string.hexplus_split_width),
+-    ActionRow(R.string.hexplus_action_row),
++    ActionRow(R.string.hexplus_action_row), Snippets(R.string.hexplus_snippets),
+     Styles(R.string.settings_style),
+     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
+     Feedback(R.string.feedback_send_feedback), Diagnostics(R.string.diagnostics),
+@@ -79,7 +79,7 @@ private enum class Page(val title: Int) {
+     val parent get() = when (this) {
+         Diagnostics, KeyColors, HoldDelays, Holds, Sounds -> Labs
+         Language, Styles, Replacements, WordsFile -> Dictation
+-        Layout, Height, UnfoldedHeight, SplitWidth, ActionRow -> Keyboard
++        Layout, Height, UnfoldedHeight, SplitWidth, ActionRow, Snippets -> Keyboard
+         Policy, Licences -> Privacy
+         Licence -> Licences
+         else -> Home
+@@ -292,6 +292,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val refinedSpacing = remember(revision) { typing.refinedSpacing }
+     val actionRow = remember(revision) { typing.actionRow }
+     val actionRowItems = remember(revision) { typing.actionRowItems }
++    val snippetsCount = remember(revision) { typing.snippets.size }
+     val aiQuickFix = remember(revision) { typing.aiQuickFix }
+     val aiGeminiFallback = remember(revision) { typing.aiGeminiFallback }
+     var geminiKeyDraft by remember { mutableStateOf(typing.aiGeminiApiKey) }
+@@ -512,6 +513,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     action = { open(Page.ActionRow) },
+                                 )
+                             }
++                            // Hex+ › Text snippets: reusable snippets with optional space-triggered keywords (stored only on device).
++                            Rule(); Entry(
++                                stringResource(R.string.hexplus_snippets),
++                                if (snippetsCount == 0) stringResource(R.string.hexplus_snippets_detail)
++                                else stringResource(R.string.hexplus_snippets_count, snippetsCount),
++                                action = { open(Page.Snippets) },
++                            )
+                             // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano button in the strip.
+                             Rule(); Toggle(stringResource(R.string.hexplus_ai_button), stringResource(R.string.hexplus_ai_button_detail),
+                                 aiQuickFix) { typing.aiQuickFix = it }
+@@ -974,6 +982,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                         }
+                     }
+                     Page.ActionRow -> ActionRowPage(typing, revision)
++                    Page.Snippets -> SnippetsPage(typing, revision)
+                     Page.KeyColors -> Card {
+                         KeyColor.entries.forEachIndexed { i, it ->
+                             if (i != 0) Rule()
+diff --git a/android/app/src/main/java/ly/anoma/hex/SnippetsSettings.kt b/android/app/src/main/java/ly/anoma/hex/SnippetsSettings.kt
+new file mode 100644
+index 000000000..33fb212c8
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/SnippetsSettings.kt
+@@ -0,0 +1,156 @@
++package ly.anoma.hex
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.text.BasicTextField
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.SolidColor
++import androidx.compose.ui.res.colorResource
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.TextStyle
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import java.util.UUID
++import ly.anoma.hex.keyboard.TextSnippet
++import ly.anoma.hex.keyboard.TextSnippets
++import ly.anoma.hex.typing.TypingPreferences
++
++/** Settings › Keyboard › Snippets: add, edit and remove reusable on-device text snippets. */
++@Composable
++internal fun SnippetsPage(typing: TypingPreferences, revision: Int) {
++    val list = remember(revision) { typing.snippets }
++    var editingId by remember { mutableStateOf<String?>(null) }
++    var title by remember { mutableStateOf("") }
++    var keyword by remember { mutableStateOf("") }
++    var body by remember { mutableStateOf("") }
++    var problem by remember { mutableStateOf<TextSnippets.Problem?>(null) }
++
++    fun resetForm() {
++        editingId = null
++        title = ""
++        keyword = ""
++        body = ""
++        problem = null
++    }
++
++    Label(stringResource(R.string.hexplus_snippets_intro), muted = true, size = 14, lines = Int.MAX_VALUE)
++
++    Card {
++        SnippetField(title, stringResource(R.string.hexplus_snippet_title_hint), singleLine = true) {
++            title = it
++            problem = null
++        }
++        Rule()
++        SnippetField(keyword, stringResource(R.string.hexplus_snippet_keyword_hint), singleLine = true) {
++            keyword = it
++            problem = null
++        }
++        Rule()
++        SnippetField(body, stringResource(R.string.hexplus_snippet_body_hint), singleLine = false) {
++            body = it
++            problem = null
++        }
++        Rule()
++        Row(
++            Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 4.dp),
++            verticalAlignment = Alignment.CenterVertically,
++        ) {
++            Label(
++                problem?.let { stringResource(snippetProblemText(it)) } ?: "",
++                muted = true,
++                size = 13,
++                lines = 3,
++                mod = Modifier.weight(1f),
++            )
++            if (editingId != null) {
++                Action(stringResource(R.string.words_cancel)) { resetForm() }
++            }
++            Action(stringResource(if (editingId != null) R.string.hexplus_snippet_save else R.string.words_add)) {
++                val err = TextSnippets.validate(title, body, keyword, list, editingId)
++                problem = err
++                if (err == null) {
++                    typing.snippets = TextSnippets.upsert(
++                        existing = list,
++                        editingId = editingId,
++                        title = title,
++                        body = body,
++                        keyword = keyword,
++                        nextId = { UUID.randomUUID().toString() },
++                    )
++                    resetForm()
++                }
++            }
++        }
++    }
++
++    if (list.isNotEmpty()) {
++        Card {
++            list.forEachIndexed { index, snippet ->
++                if (index != 0) Rule()
++                Row(
++                    Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
++                    verticalAlignment = Alignment.CenterVertically,
++                    horizontalArrangement = Arrangement.spacedBy(4.dp),
++                ) {
++                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
++                        val header = if (snippet.keyword.isNotEmpty()) {
++                            stringResource(R.string.hexplus_snippet_title_with_keyword, TextSnippets.displayTitle(snippet), snippet.keyword)
++                        } else {
++                            TextSnippets.displayTitle(snippet)
++                        }
++                        Label(header, weight = FontWeight.Medium, lines = 1)
++                        Label(TextSnippets.preview(snippet.body, 80), size = 13, muted = true, lines = 2)
++                    }
++                    Action(stringResource(R.string.hexplus_snippet_edit)) {
++                        editingId = snippet.id
++                        title = snippet.title
++                        keyword = snippet.keyword
++                        body = snippet.body
++                        problem = null
++                    }
++                    Action(stringResource(R.string.words_remove)) {
++                        if (editingId == snippet.id) resetForm()
++                        typing.snippets = TextSnippets.remove(list, snippet.id)
++                    }
++                }
++            }
++        }
++    }
++}
++
++@Composable
++private fun SnippetField(value: String, hint: String, singleLine: Boolean, change: (String) -> Unit) {
++    val ink = colorResource(R.color.ink)
++    BasicTextField(
++        value = value,
++        onValueChange = change,
++        singleLine = singleLine,
++        maxLines = if (singleLine) 1 else 6,
++        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
++        textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 16.sp),
++        cursorBrush = SolidColor(ink),
++        decorationBox = { field -> Box { if (value.isEmpty()) Label(hint, muted = true); field() } },
++    )
++}
++
++private fun snippetProblemText(problem: TextSnippets.Problem): Int = when (problem) {
++    TextSnippets.Problem.EmptyBody -> R.string.hexplus_snippet_err_empty
++    TextSnippets.Problem.BodyTooLong -> R.string.hexplus_snippet_err_body_long
++    TextSnippets.Problem.TitleTooLong -> R.string.hexplus_snippet_err_title_long
++    TextSnippets.Problem.KeywordHasSpace -> R.string.hexplus_snippet_err_keyword_space
++    TextSnippets.Problem.KeywordTooLong -> R.string.hexplus_snippet_err_keyword_long
++    TextSnippets.Problem.DuplicateKeyword -> R.string.hexplus_snippet_err_keyword_duplicate
++    TextSnippets.Problem.Full -> R.string.hexplus_snippet_err_full
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
+index 207345fe0..6dbc3da84 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
+@@ -4,6 +4,7 @@ package ly.anoma.hex.keyboard
+ internal enum class ActionRowItem(val key: String) {
+     AiQuickFix("ai_quick_fix"),
+     Clipboard("clipboard"),
++    Snippets("snippets"),
+     Layout("layout"),
+     Paste("paste"),
+     Literal("literal"),
+@@ -30,6 +31,7 @@ internal object ActionRow {
+     val DEFAULT_ITEMS: List<ActionRowItem> = listOf(
+         ActionRowItem.AiQuickFix,
+         ActionRowItem.Clipboard,
++        ActionRowItem.Snippets,
+         ActionRowItem.Layout,
+         ActionRowItem.Literal,
+         ActionRowItem.Emoji,
+@@ -80,12 +82,14 @@ internal object ActionRow {
+         emojiAvailable: Boolean,
+         literalEligible: Boolean,
+         canUndo: Boolean,
++        hasSnippets: Boolean = false,
+     ): List<ActionRowItem> {
+         if (!enabled || compact || items.isEmpty()) return emptyList()
+         return items.filter { item ->
+             when (item) {
+                 ActionRowItem.AiQuickFix -> !secure && aiEligible
+                 ActionRowItem.Clipboard -> !secure && clipboardPreviewAllowed && (clipboardHistory || hasClipboardOrQueue)
++                ActionRowItem.Snippets -> !secure && hasSnippets
+                 ActionRowItem.Layout -> wideScreen
+                 ActionRowItem.Paste -> !secure && hasClipboardOrQueue
+                 ActionRowItem.Literal -> !secure && literalEligible
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
+index b7f6da8aa..3e6e5530f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
+@@ -96,6 +96,7 @@ internal class ActionRowView(
+             emojiAvailable = ime.engine.emojiAvailable,
+             literalEligible = ime.engine.literalEligible,
+             canUndo = ime.engine.canUndoAutocorrection,
++            hasSnippets = ime.hasSnippets(),
+         )
+         if (items.isEmpty()) {
+             visibility = GONE
+@@ -170,6 +171,7 @@ internal class ActionRowView(
+             ActionRowItem.Clipboard -> {
+                 if (ime.feedback.clipboardHistory) host.openClipboard() else ime.pasteClipboard()
+             }
++            ActionRowItem.Snippets -> host.openSnippets()
+             ActionRowItem.Layout -> host.openLayoutMenu()
+             ActionRowItem.Paste -> ime.pasteClipboard()
+             ActionRowItem.Literal -> ime.engine.toggleLiteralNextWord()
+@@ -183,6 +185,7 @@ internal class ActionRowView(
+     private fun iconFor(item: ActionRowItem): Int = when (item) {
+         ActionRowItem.AiQuickFix -> R.drawable.ic_ai
+         ActionRowItem.Clipboard -> R.drawable.ic_clipboard
++        ActionRowItem.Snippets -> R.drawable.ic_snippets
+         ActionRowItem.Layout -> R.drawable.ic_layout
+         ActionRowItem.Paste -> R.drawable.ic_paste
+         ActionRowItem.Literal -> R.drawable.ic_literal
+@@ -195,6 +198,7 @@ internal class ActionRowView(
+     private fun labelFor(item: ActionRowItem): Int = when (item) {
+         ActionRowItem.AiQuickFix -> R.string.hexplus_action_ai_quick_fix
+         ActionRowItem.Clipboard -> R.string.hexplus_action_clipboard
++        ActionRowItem.Snippets -> R.string.hexplus_action_snippets
+         ActionRowItem.Layout -> R.string.hexplus_action_layout
+         ActionRowItem.Paste -> R.string.hexplus_action_paste
+         ActionRowItem.Literal -> R.string.hexplus_action_literal
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 5bb50b7ff..b4ac65352 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -172,7 +172,8 @@ class HexKeyboard : InputMethodService() {
+             fastTaps = { if (feedback.fastTaps) FastTaps(feedback.fastTapsGain) { feedback.fastTapsGain = it } else null },
+             swipeUnavailable = ::swipeUnavailable,
+             learnWord = ::learnWord,
+-            wideScreen = { wideScreen })
++            wideScreen = { wideScreen },
++            snippets = { feedback.snippets })
+     }
+     /** Labs › Keyboard › Emoji search's index, read the first time a search opens. */
+     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
+@@ -209,7 +210,8 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.CLIPBOARD_HISTORY) clipKeeper.sync()
+         if (key == TypingPreferences.OFFER_COPIED || key == TypingPreferences.CLIPBOARD_HISTORY ||
+             key == TypingPreferences.AI_QUICK_FIX) view?.toolsChanged()
+-        if (key == TypingPreferences.ACTION_ROW || key == TypingPreferences.ACTION_ROW_ITEMS) {
++        if (key == TypingPreferences.ACTION_ROW || key == TypingPreferences.ACTION_ROW_ITEMS ||
++            key == TypingPreferences.SNIPPETS) {
+             watchClipboard()
+             view?.toolsChanged()
+         }
+@@ -325,6 +327,16 @@ class HexKeyboard : InputMethodService() {
+         if (engine.secure) return
+         if (currentInputConnection?.commitText(text, 1) == true) engine.pasted()
+     }
++    /** Hex+ › Text snippets: checks saved snippets and inserts a snippet body into the active field. */
++    internal fun hasSnippets(): Boolean = feedback.snippets.isNotEmpty()
++    internal fun insertSnippet(snippet: TextSnippet): Boolean {
++        if (engine.secure) return false
++        val ic = currentInputConnection ?: return false
++        runCatching { ic.finishComposingText() }
++        if (!ic.commitText(snippet.body, 1)) return false
++        engine.pasted()
++        return true
++    }
+ 
+     // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano on tap only, never in password or no-learning fields.
+     private val aiWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 5110405fd..026fe07c4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -100,6 +100,8 @@ internal class KeyboardEngine(
+     private val learnWord: ((String, String) -> Unit)? = null,
+     /** Hex+ › Per-screen preferences: whether the active display is wide (inner screen, 600 dp+). */
+     private val wideScreen: () -> Boolean = { false },
++    /** Hex+ › User-saved text snippets whose optional keywords expand when followed by space. */
++    private val snippets: () -> List<TextSnippet> = { emptyList() },
+ ) {
+     private companion object {
+         /** The fix and the decoder's readings wait for this pause in typing: working them out costs a
+@@ -1048,6 +1050,18 @@ internal class KeyboardEngine(
+         // Space never changes a swiped word: it is a reading, not a typo (iPhone Hex).
+         val afterSwipe = sameAnchor(swipeAnchor, b)
+         clearSpaces()
++        // Hex+ › Text snippets: expand an optional keyword shortcut followed by space.
++        if (!secure && !exactField && !keyEventEditor && pad == null && !afterSwipe && canEndWord()) {
++            val match = TextSnippets.matchAtEnd(b, snippets())
++            if (match != null) {
++                val inserted = TextSnippets.expandedWithSpace(match.snippet.body)
++                if (replace(match.matchedText, inserted)) {
++                    resetTyping()
++                    afterSpace(now, advanceBefore(b, match.matchedText.length, inserted))
++                    return
++                }
++            }
++        }
+         val w = word
+         if (w != null && !symbols && !exactField && canEndWord() && !afterSwipe) {
+             val old = w.token; val lang = w.decoder.model.language
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+index d23743d7a..e8ba243e5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+@@ -4,7 +4,7 @@ import ly.anoma.hex.typing.TypingWord
+ import ly.anoma.hex.typing.UnfoldedWidth
+ 
+ /** A button the strip shows in its empty line (Labs › Keyboard › Keyboard tools), left to right. */
+-internal enum class StripTool { Emoji, Paste, Clipboard, Literal, Settings, Undo }
++internal enum class StripTool { Emoji, Paste, Clipboard, Snippets, Literal, Settings, Undo }
+ 
+ /** Which tools the strip shows: none in a password field, while it has suggestions, Undo dictation, a
+  * notice, the menu or a dictation to show instead, or with the lab off. Emoji needs the letters page,
+@@ -14,16 +14,17 @@ internal enum class StripTool { Emoji, Paste, Clipboard, Literal, Settings, Undo
+ internal object KeyboardTools {
+     fun tools(enabled: Boolean, busy: Boolean, secure: () -> Boolean, emoji: () -> Boolean,
+               canUndo: () -> Boolean, clipboard: () -> Boolean, history: () -> Boolean,
+-              literal: (() -> Boolean)? = null): List<StripTool> {
++              literal: (() -> Boolean)? = null, snippets: (() -> Boolean)? = null): List<StripTool> {
+         if (!enabled || busy || secure()) return emptyList()
+         val letters = emoji()
+         val clip = clipboard()
+         val kept = history()
+         val undo = canUndo()
+         val lit = literal?.invoke() == true
++        val hasSnippets = snippets?.invoke() == true
+         return StripTool.entries.filter {
+             (it != StripTool.Emoji || letters) && (it != StripTool.Paste || clip) && (it != StripTool.Clipboard || kept) &&
+-                (it != StripTool.Literal || lit) && (it != StripTool.Undo || undo)
++                (it != StripTool.Snippets || hasSnippets) && (it != StripTool.Literal || lit) && (it != StripTool.Undo || undo)
+         }
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 34011b54f..b5d3349f1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -250,6 +250,11 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         if (!UnfoldedWidth.applies(resources.configuration.smallestScreenWidthDp)) return
+         openMenu(); if (menu.visibility == VISIBLE) menu.layoutPage(direct = true)
+     }
++    /** Hex+ › Text snippets: the menu's Snippets page, which going back closes. */
++    fun openSnippets() {
++        if (ime.engine.secure) return
++        openMenu(); if (menu.visibility == VISIBLE) menu.snippetsPage(direct = true)
++    }
+     fun openAccents(accents: List<String>, from: View) {
+         openMenu(); if (menu.visibility != VISIBLE) return
+         heldAt = IntArray(2).also(from::getLocationInWindow).let { intArrayOf(it[0] + from.width / 2, it[1] + from.height / 2) }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 5d14d2fac..1550ecfde 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -27,6 +27,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+         Accents(R.string.keyboard_menu_accents), Clipboard(R.string.keyboard_menu_clipboard),
+         CropScreenshot(R.string.hexplus_crop_title),
+         Ai(R.string.hexplus_ai_title), Layout(R.string.hexplus_layout_menu),
++        Snippets(R.string.hexplus_snippets),
+     }
+     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+     private var page = Page.Home
+@@ -63,7 +64,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+     fun back() {
+         when {
+             page == Page.CropScreenshot -> { croppingShot = null; show(Page.Clipboard) }
+-            page == Page.Home || page == Page.Accents || (page == Page.Clipboard || page == Page.Ai || page == Page.Layout) && direct -> close()
++            page == Page.Home || page == Page.Accents || (page == Page.Clipboard || page == Page.Ai || page == Page.Layout || page == Page.Snippets) && direct -> close()
+             else -> home()
+         }
+     }
+@@ -78,6 +79,10 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+     fun layoutPage(direct: Boolean) {
+         this.direct = direct; show(Page.Layout)
+     }
++    /** Hex+ › Text snippets picker opened from the action row, strip or menu. */
++    fun snippetsPage(direct: Boolean) {
++        this.direct = direct; show(Page.Snippets)
++    }
+ 
+     private fun show(next: Page) {
+         // The Clipboard page redraws in place after a hold, Pin or Clear: it keeps its scroll.
+@@ -92,6 +97,9 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                 // Labs › Keyboard › Clipboard history; never in a password field or Private session.
+                 if (ime.feedback.clipboardHistory && !ime.engine.secure && PrivateSession.allowsClipboardPreview(ime.privateSession))
+                     row(s(R.string.keyboard_menu_clipboard), s(R.string.keyboard_menu_arrow)) { clipboardPage(direct = false) }
++                // Hex+ › Text snippets: user-saved snippets; never in a password field.
++                if (!ime.engine.secure && ime.hasSnippets())
++                    row(s(R.string.hexplus_snippets), s(R.string.keyboard_menu_arrow)) { snippetsPage(direct = false) }
+                 // Hex+ › Instant layout switcher: switch Unfolded width directly from the keyboard menu on wide screens.
+                 if (UnfoldedWidth.applies(resources.configuration.smallestScreenWidthDp))
+                     row(s(R.string.hexplus_layout_menu), more(s(ime.feedback.unfoldedWidth.label))) { show(Page.Layout) }
+@@ -168,6 +176,24 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                     ime.relayout()
+                 }
+             }
++            Page.Snippets -> {
++                val list = ime.feedback.snippets
++                if (list.isEmpty()) {
++                    row(s(R.string.hexplus_snippets_empty), s(R.string.keyboard_menu_arrow)) {
++                        close()
++                        ime.openKeyboardSettings()
++                    }
++                } else {
++                    list.forEach { snippet ->
++                        val label = TextSnippets.displayTitle(snippet)
++                        val detail = if (snippet.keyword.isNotEmpty()) snippet.keyword else TextSnippets.preview(snippet.body, 26)
++                        row(label, detail) {
++                            close()
++                            ime.insertSnippet(snippet)
++                        }
++                    }
++                }
++            }
+         }
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 22ceca689..f6c4fbf04 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -86,6 +86,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private var offered = arrayOfNulls<String>(3)
+     // Hex+ › AI Quick Fix & Rewrite: opens the AI action menu on eligible fields.
+     private val aiKey = toolButton(R.drawable.ic_ai, R.string.hexplus_ai) { host.openAi() }
++    // Hex+ › Text snippets: opens the Snippets menu when user has saved snippets and Action row doesn't show it.
++    private val snippetsKey = toolButton(R.drawable.ic_snippets, R.string.hexplus_snippets) { host.openSnippets() }
+     // Hex+ › Literal next word: standalone strip button when Keyboard tools is off or hidden.
+     private val literalKey = toolButton(R.drawable.ic_literal, R.string.hexplus_literal_next_word) { ime.engine.toggleLiteralNextWord() }
+     private val menuKey = TextView(context)
+@@ -119,6 +121,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val toolEmoji = toolButton(R.drawable.ic_emoji, R.string.keyboard_emoji) { host.openEmoji() }
+     private val toolPaste = toolButton(R.drawable.ic_paste, R.string.keyboard_tool_paste) { ime.pasteClipboard() }
+     private val toolClipboard = toolButton(R.drawable.ic_clipboard, R.string.keyboard_menu_clipboard) { host.openClipboard() }
++    private val toolSnippets = toolButton(R.drawable.ic_snippets, R.string.hexplus_snippets) { host.openSnippets() }
+     private val toolLiteral = toolButton(R.drawable.ic_literal, R.string.hexplus_literal_next_word) { ime.engine.toggleLiteralNextWord() }
+     private val toolSettings = toolButton(R.drawable.ic_settings, R.string.keyboard_tool_settings) { ime.openKeyboardSettings() }
+     private val toolUndo = toolButton(R.drawable.ic_undo, R.string.keyboard_tool_undo) { ime.engine.undoAutocorrection() }
+@@ -278,7 +281,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
+             background = InsetDrawable(shape(stripTonal, pill / 2f), 0, groupInsetY, 0, groupInsetY)
+         }
+-        listOf(toolEmoji, toolPaste, toolClipboard, toolLiteral, toolSettings, toolUndo).forEach {
++        listOf(toolEmoji, toolPaste, toolClipboard, toolSnippets, toolLiteral, toolSettings, toolUndo).forEach {
+             toolsGroup.addView(it, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MAX_DP), -1))
+         }
+         toolsRow.addView(toolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+@@ -390,6 +393,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         suggestionsHost.addView(literalBox, LinearLayout.LayoutParams(0, -1, 1f))
+         literalKey.visibility = GONE
+         toolsHost.addView(literalKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
++        snippetsKey.visibility = GONE
++        toolsHost.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         aiKey.visibility = GONE
+         toolsHost.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         menuKey.apply {
+@@ -499,11 +504,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                 if (left) {
+                     otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+                     otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
++                    otherRow.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(literalKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(toolsRow, LinearLayout.LayoutParams(0, -1, 1f))
+                 } else {
+                     otherRow.addView(toolsRow, LinearLayout.LayoutParams(0, -1, 1f))
+                     otherRow.addView(literalKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
++                    otherRow.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+                 }
+@@ -692,9 +699,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection },
+             clipboard = { ime.hasClipboard() || (allowClipPreview && ime.hasPasteQueue()) },
+             history = { ime.feedback.clipboardHistory && allowClipPreview },
+-            literal = { !compact && ime.engine.literalEligible })
+-            // The strip without keys has no page for the clipboard history (it opens the Hex menu's page).
+-            .filter { !compact || it != StripTool.Clipboard }
++            literal = { !compact && ime.engine.literalEligible },
++            snippets = { !compact && ime.hasSnippets() })
++            // The strip without keys has no page for the clipboard history or snippets (they open the Hex menu's page).
++            .filter { !compact || (it != StripTool.Clipboard && it != StripTool.Snippets) }
+         if (splitStrip) {
+             splitFullOverlay = noted || chips || compactReview
+             syncIdleContainers()
+@@ -738,6 +746,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolEmoji.visibility = if (StripTool.Emoji in tools) VISIBLE else GONE
+         toolPaste.visibility = if (StripTool.Paste in tools) VISIBLE else GONE
+         toolClipboard.visibility = if (StripTool.Clipboard in tools) VISIBLE else GONE
++        toolSnippets.visibility = if (StripTool.Snippets in tools) VISIBLE else GONE
+         toolLiteral.visibility = if (StripTool.Literal in tools) VISIBLE else GONE
+         toolLiteral.isActivated = literalActive
+         toolSettings.visibility = if (StripTool.Settings in tools) VISIBLE else GONE
+@@ -756,8 +765,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         val hideStatusForTools = !splitStrip && tools.isNotEmpty()
+         statusText.visibility = if (idle && !compactReview && !literalActive && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null && queueNext == null) VISIBLE else GONE
+         val hideLiteralForActionRow = ActionRow.suppressesStripButton(ime.activeActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.Literal)
++        val hideSnippetsForActionRow = ActionRow.suppressesStripButton(ime.activeActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.Snippets)
+         val hideAiForActionRow = ActionRow.suppressesStripButton(ime.activeActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.AiQuickFix)
+         literalKey.visibility = if (idle && !choosing && !reviewActive && !literalActive && !show && !chips && !undo && !noted && !compact && !hideLiteralForActionRow && ime.engine.literalEligible && StripTool.Literal !in tools) VISIBLE else GONE
++        snippetsKey.visibility = if (idle && !choosing && !reviewActive && !show && !chips && !undo && !noted && !compact && !hideSnippetsForActionRow && !ime.engine.secure && ime.hasSnippets() && StripTool.Snippets !in tools) VISIBLE else GONE
+         aiKey.visibility = if (idle && !choosing && !reviewActive && !chips && !compact && !hideAiForActionRow && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
+         menuKey.visibility = if (compact || reviewActive) GONE else VISIBLE
+         menuKey.text = context.getString(when {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TextSnippets.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TextSnippets.kt
+new file mode 100644
+index 000000000..8cba6e3f6
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TextSnippets.kt
+@@ -0,0 +1,194 @@
++package ly.anoma.hex.keyboard
++
++import java.util.Locale
++
++/** Hex+ › User-saved text snippet stored only on device (excluded from cloud backup). */
++internal data class TextSnippet(
++    val id: String,
++    val title: String,
++    val body: String,
++    val keyword: String = "",
++)
++
++/** Pure logic for snippet validation, serialization, previews and space-triggered keyword expansion. */
++internal object TextSnippets {
++    const val MAX_SNIPPETS = 100
++    const val MAX_TITLE_LENGTH = 80
++    const val MAX_KEYWORD_LENGTH = 32
++    const val MAX_BODY_LENGTH = 4_000
++    private const val FORMAT_HEADER = "v1"
++
++    enum class Problem {
++        EmptyBody,
++        BodyTooLong,
++        TitleTooLong,
++        KeywordHasSpace,
++        KeywordTooLong,
++        DuplicateKeyword,
++        Full,
++    }
++
++    /** A keyword matched at the end of the text before the cursor; [matchedText] preserves the exact typed casing. */
++    data class Match(val snippet: TextSnippet, val matchedText: String)
++
++    fun normalizeKeyword(raw: String): String = raw.trim()
++
++    fun displayTitle(snippet: TextSnippet): String {
++        val clean = snippet.title.trim()
++        if (clean.isNotEmpty()) return clean
++        return preview(snippet.body, maxChars = 40)
++    }
++
++    fun preview(body: String, maxChars: Int = 60): String {
++        val singleLine = body.trim().replace(Regex("\\s+"), " ")
++        if (singleLine.length <= maxChars) return singleLine
++        return singleLine.take((maxChars - 1).coerceAtLeast(1)).trimEnd() + "…"
++    }
++
++    fun validate(
++        title: String,
++        body: String,
++        keyword: String,
++        existing: List<TextSnippet>,
++        editingId: String? = null,
++    ): Problem? {
++        if (body.isBlank()) return Problem.EmptyBody
++        if (body.length > MAX_BODY_LENGTH) return Problem.BodyTooLong
++        if (title.trim().length > MAX_TITLE_LENGTH) return Problem.TitleTooLong
++        val kw = normalizeKeyword(keyword)
++        if (kw.isNotEmpty()) {
++            if (kw.any { it.isWhitespace() }) return Problem.KeywordHasSpace
++            if (kw.length > MAX_KEYWORD_LENGTH) return Problem.KeywordTooLong
++            val lower = kw.lowercase(Locale.ROOT)
++            val duplicate = existing.any {
++                it.id != editingId && it.keyword.isNotEmpty() && it.keyword.lowercase(Locale.ROOT) == lower
++            }
++            if (duplicate) return Problem.DuplicateKeyword
++        }
++        if (editingId == null && existing.size >= MAX_SNIPPETS) return Problem.Full
++        return null
++    }
++
++    fun upsert(
++        existing: List<TextSnippet>,
++        editingId: String?,
++        title: String,
++        body: String,
++        keyword: String,
++        nextId: () -> String,
++    ): List<TextSnippet> {
++        val cleanTitle = title.trim()
++        val cleanKeyword = normalizeKeyword(keyword)
++        if (editingId != null) {
++            val index = existing.indexOfFirst { it.id == editingId }
++            if (index >= 0) {
++                return existing.mapIndexed { i, item ->
++                    if (i == index) item.copy(title = cleanTitle, body = body, keyword = cleanKeyword) else item
++                }
++            }
++        }
++        return existing + TextSnippet(
++            id = nextId(),
++            title = cleanTitle,
++            body = body,
++            keyword = cleanKeyword,
++        )
++    }
++
++    fun remove(existing: List<TextSnippet>, id: String): List<TextSnippet> =
++        existing.filterNot { it.id == id }
++
++    /** Finds the longest snippet keyword ending [before] at a word/whitespace boundary (case-insensitive). */
++    fun matchAtEnd(before: String, snippets: List<TextSnippet>): Match? {
++        if (before.isEmpty() || snippets.isEmpty()) return null
++        var best: Match? = null
++        for (snippet in snippets) {
++            val kw = snippet.keyword
++            if (kw.isEmpty() || kw.length > before.length) continue
++            if (best != null && kw.length <= best.matchedText.length) continue
++            val start = before.length - kw.length
++            if (start > 0 && !isBoundaryBefore(before[start - 1])) continue
++            val tail = before.substring(start)
++            if (tail.equals(kw, ignoreCase = true)) {
++                best = Match(snippet, tail)
++            }
++        }
++        return best
++    }
++
++    /** Text committed when a keyword expands on space: adds a trailing space unless the body already ends with whitespace. */
++    fun expandedWithSpace(body: String): String =
++        if (body.isNotEmpty() && body.last().isWhitespace()) body else "$body "
++
++    private fun isBoundaryBefore(c: Char): Boolean =
++        c.isWhitespace() || c in "([{\"'«“‘"
++
++    /** Lossless line-escaped encoding for on-device SharedPreferences storage. */
++    fun encode(snippets: List<TextSnippet>): String {
++        if (snippets.isEmpty()) return ""
++        return buildString {
++            append(FORMAT_HEADER)
++            for (s in snippets) {
++                append('\n')
++                append(escape(s.id)).append('\t')
++                append(escape(s.title)).append('\t')
++                append(escape(s.keyword)).append('\t')
++                append(escape(s.body))
++            }
++        }
++    }
++
++    fun decode(raw: String?): List<TextSnippet> {
++        if (raw.isNullOrBlank()) return emptyList()
++        val lines = raw.split('\n')
++        if (lines.firstOrNull() != FORMAT_HEADER) return emptyList()
++        val out = ArrayList<TextSnippet>()
++        val seenIds = HashSet<String>()
++        for (i in 1 until lines.size) {
++            val line = lines[i]
++            if (line.isEmpty()) continue
++            val parts = line.split('\t')
++            if (parts.size != 4) continue
++            val id = unescape(parts[0])
++            val title = unescape(parts[1])
++            val keyword = unescape(parts[2])
++            val body = unescape(parts[3])
++            if (id.isEmpty() || body.isBlank() || !seenIds.add(id)) continue
++            out.add(TextSnippet(id = id, title = title, body = body, keyword = keyword))
++            if (out.size >= MAX_SNIPPETS) break
++        }
++        return out
++    }
++
++    private fun escape(value: String): String = buildString(value.length) {
++        for (c in value) {
++            when (c) {
++                '\\' -> append("\\\\")
++                '\t' -> append("\\t")
++                '\n' -> append("\\n")
++                '\r' -> append("\\r")
++                else -> append(c)
++            }
++        }
++    }
++
++    private fun unescape(value: String): String = buildString(value.length) {
++        var i = 0
++        while (i < value.length) {
++            val c = value[i]
++            if (c == '\\' && i + 1 < value.length) {
++                when (val next = value[i + 1]) {
++                    '\\' -> append('\\')
++                    't' -> append('\t')
++                    'n' -> append('\n')
++                    'r' -> append('\r')
++                    else -> { append('\\'); append(next) }
++                }
++                i += 2
++            } else {
++                append(c)
++                i++
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 808f35059..2dda09fce 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -8,6 +8,8 @@ import java.util.Locale
+ import ly.anoma.hex.keyboard.ActionRow
+ import ly.anoma.hex.keyboard.ActionRowItem
+ import ly.anoma.hex.keyboard.HeldDeleteWords
++import ly.anoma.hex.keyboard.TextSnippet
++import ly.anoma.hex.keyboard.TextSnippets
+ import ly.anoma.hex.keyboard.HoldDelay
+ import ly.anoma.hex.keyboard.KeyClick
+ import ly.anoma.hex.keyboard.KeyVibration
+@@ -317,6 +319,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var actionRowItems: List<ActionRowItem>
+         get() = ActionRow.decode(prefs.getString(ACTION_ROW_ITEMS, null))
+         set(value) { prefs.edit().putString(ACTION_ROW_ITEMS, ActionRow.encode(value)).apply() }
++    /** Hex+ › User-saved text snippets stored only on this phone (excluded from cloud backup). */
++    var snippets: List<TextSnippet>
++        get() = TextSnippets.decode(prefs.getString(SNIPPETS, null))
++        set(value) { prefs.edit().putString(SNIPPETS, TextSnippets.encode(value)).apply() }
+     /** Hex+ › AI Quick Fix & Rewrite: shows the AI button in the strip on eligible fields. On by default. */
+     var aiQuickFix: Boolean
+         get() = prefs.getBoolean(AI_QUICK_FIX, true)
+@@ -395,6 +401,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val SCREENSHOTS_IN_CLIPBOARD = "hexPlusScreenshots"
+         const val ACTION_ROW = "hexPlusActionRow"
+         const val ACTION_ROW_ITEMS = "hexPlusActionRowItems"
++        const val SNIPPETS = "hexPlusSnippets"
+         const val AI_QUICK_FIX = "hexPlusAiQuickFix"
+         const val AI_GEMINI_FALLBACK = "hexPlusAiGeminiFallback"
+         const val AI_GEMINI_API_KEY = "hexPlusAiGeminiApiKey"
+diff --git a/android/app/src/main/res/drawable/ic_snippets.xml b/android/app/src/main/res/drawable/ic_snippets.xml
+new file mode 100644
+index 000000000..a1f41b04a
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_snippets.xml
+@@ -0,0 +1,26 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:pathData="M6,4.5L14.5,4.5L18.5,8.5L18.5,19.5A1.5,1.5 0,0 1,17 21L6,21A1.5,1.5 0,0 1,4.5 19.5L4.5,6A1.5,1.5 0,0 1,6 4.5Z"
++        android:strokeColor="#FF000000"
++        android:strokeWidth="2"
++        android:strokeLineCap="round"
++        android:strokeLineJoin="round"
++        android:fillColor="@android:color/transparent" />
++    <path
++        android:pathData="M14,4.5L14,9L18.5,9"
++        android:strokeColor="#FF000000"
++        android:strokeWidth="1.8"
++        android:strokeLineCap="round"
++        android:strokeLineJoin="round"
++        android:fillColor="@android:color/transparent" />
++    <path
++        android:pathData="M8,13L15,13M8,16.5L13,16.5"
++        android:strokeColor="#FF000000"
++        android:strokeWidth="1.8"
++        android:strokeLineCap="round"
++        android:fillColor="@android:color/transparent" />
++</vector>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 0792dcb88..d68fd77fd 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -200,6 +200,26 @@
+     <string name="hexplus_action_private_detail" translatable="false">Pause learning, clipboard and AI</string>
+     <string name="hexplus_action_settings" translatable="false">Settings</string>
+     <string name="hexplus_action_settings_detail" translatable="false">Open Hex+ keyboard settings</string>
++    <string name="hexplus_action_snippets" translatable="false">Snippets</string>
++    <string name="hexplus_action_snippets_detail" translatable="false">Insert a saved text snippet</string>
++    <string name="hexplus_snippets" translatable="false">Snippets</string>
++    <string name="hexplus_snippets_detail" translatable="false">Reusable text snippets with optional keyword shortcuts</string>
++    <string name="hexplus_snippets_count" translatable="false">%1$d saved · Stored only on this phone</string>
++    <string name="hexplus_snippets_intro" translatable="false">Save reusable text to insert from the action row, strip or menu. Add an optional keyword to expand it when typed followed by space. Stored only on this phone and excluded from cloud backup.</string>
++    <string name="hexplus_snippets_empty" translatable="false">No snippets saved yet. Add in Settings</string>
++    <string name="hexplus_snippet_title_hint" translatable="false">Title (optional)</string>
++    <string name="hexplus_snippet_keyword_hint" translatable="false">Keyword shortcut (optional, expands on space)</string>
++    <string name="hexplus_snippet_body_hint" translatable="false">Snippet text</string>
++    <string name="hexplus_snippet_save" translatable="false">Save</string>
++    <string name="hexplus_snippet_edit" translatable="false">Edit</string>
++    <string name="hexplus_snippet_title_with_keyword" translatable="false">%1$s · %2$s</string>
++    <string name="hexplus_snippet_err_empty" translatable="false">Enter the snippet text to save</string>
++    <string name="hexplus_snippet_err_body_long" translatable="false">Snippet text must be 4,000 characters or fewer</string>
++    <string name="hexplus_snippet_err_title_long" translatable="false">Title must be 80 characters or fewer</string>
++    <string name="hexplus_snippet_err_keyword_space" translatable="false">Keyword cannot contain spaces</string>
++    <string name="hexplus_snippet_err_keyword_long" translatable="false">Keyword must be 32 characters or fewer</string>
++    <string name="hexplus_snippet_err_keyword_duplicate" translatable="false">Another snippet already uses this keyword</string>
++    <string name="hexplus_snippet_err_full" translatable="false">You can save up to 100 snippets</string>
+     <string name="hexplus_ai" translatable="false">AI tools</string>
+     <string name="hexplus_ai_title" translatable="false">AI</string>
+     <string name="hexplus_ai_button" translatable="false">AI Quick Fix &amp; Rewrite</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/TextSnippetsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/TextSnippetsTest.kt
+new file mode 100644
+index 000000000..61525318c
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/TextSnippetsTest.kt
+@@ -0,0 +1,127 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class TextSnippetsTest {
++    @Test
++    fun encodeDecodeRoundTripPreservesMultilineTabsAndEscapes() {
++        val original = listOf(
++            TextSnippet(id = "1", title = "Work address", body = "123 Main St\nSuite 400\tCA", keyword = ";addr"),
++            TextSnippet(id = "2", title = "Path", body = "C:\\Users\\alec\\notes", keyword = ""),
++            TextSnippet(id = "3", title = "", body = "On my way! 🚗", keyword = "omw"),
++        )
++        val encoded = TextSnippets.encode(original)
++        val decoded = TextSnippets.decode(encoded)
++        assertEquals(original, decoded)
++        assertEquals(emptyList<TextSnippet>(), TextSnippets.decode(null))
++        assertEquals(emptyList<TextSnippet>(), TextSnippets.decode(""))
++        assertEquals(emptyList<TextSnippet>(), TextSnippets.decode("bad-header\n1\ta\tb\tc"))
++    }
++
++    @Test
++    fun validationChecksRequiredBodyKeywordSpacesAndDuplicates() {
++        val existing = listOf(
++            TextSnippet(id = "1", title = "Email", body = "alec@example.com", keyword = "myemail"),
++        )
++        assertEquals(TextSnippets.Problem.EmptyBody, TextSnippets.validate("Title", "   ", "kw", existing))
++        assertEquals(TextSnippets.Problem.KeywordHasSpace, TextSnippets.validate("Title", "hello", "my kw", existing))
++        assertEquals(TextSnippets.Problem.DuplicateKeyword, TextSnippets.validate("Other", "other@example.com", "MYEMAIL", existing))
++        // Editing the same snippet allows keeping its own keyword.
++        assertNull(TextSnippets.validate("Email", "new@example.com", "MYEMAIL", existing, editingId = "1"))
++        assertNull(TextSnippets.validate("", "Simple text", "", existing))
++    }
++
++    @Test
++    fun upsertAddsAndUpdatesInPlaceAndRemoveDeletes() {
++        var next = 1
++        var list = TextSnippets.upsert(emptyList(), null, "Greeting", "Hello there!", "hi") { "id-${next++}" }
++        assertEquals(1, list.size)
++        assertEquals("id-1", list[0].id)
++
++        list = TextSnippets.upsert(list, "id-1", "Warm greeting", "Hey there!", "hey") { "id-${next++}" }
++        assertEquals(1, list.size)
++        assertEquals("Warm greeting", list[0].title)
++        assertEquals("Hey there!", list[0].body)
++        assertEquals("hey", list[0].keyword)
++
++        list = TextSnippets.remove(list, "id-1")
++        assertTrue(list.isEmpty())
++    }
++
++    @Test
++    fun matchAtEndRespectsWordBoundariesCaseInsensitivityAndLongestMatch() {
++        val snippets = listOf(
++            TextSnippet(id = "1", title = "Short", body = "short body", keyword = "sig"),
++            TextSnippet(id = "2", title = "Long", body = "long body", keyword = "mysig"),
++            TextSnippet(id = "3", title = "Punct", body = "alec@example.com", keyword = ";em"),
++            TextSnippet(id = "4", title = "NoKw", body = "manual only", keyword = ""),
++        )
++        // Exact match at start of field with capitalized first letter preserves exact matched slice.
++        val startMatch = TextSnippets.matchAtEnd("Sig", snippets)
++        assertEquals("1", startMatch?.snippet?.id)
++        assertEquals("Sig", startMatch?.matchedText)
++
++        // Longest keyword wins when suffixes overlap at boundary.
++        val longMatch = TextSnippets.matchAtEnd("Best, mysig", snippets)
++        assertEquals("2", longMatch?.snippet?.id)
++        assertEquals("mysig", longMatch?.matchedText)
++
++        // Does not expand inside another word.
++        assertNull(TextSnippets.matchAtEnd("assign", snippets))
++        assertNull(TextSnippets.matchAtEnd("nosig", snippets))
++
++        // Expands after newline or opening punctuation.
++        val parenMatch = TextSnippets.matchAtEnd("email (;em", snippets)
++        assertEquals("3", parenMatch?.snippet?.id)
++        assertEquals(";em", parenMatch?.matchedText)
++
++        val newlineMatch = TextSnippets.matchAtEnd("Line 1\n;EM", snippets)
++        assertEquals("3", newlineMatch?.snippet?.id)
++        assertEquals(";EM", newlineMatch?.matchedText)
++    }
++
++    @Test
++    fun expandedWithSpaceAvoidsDoubleTrailingWhitespace() {
++        assertEquals("Hello world ", TextSnippets.expandedWithSpace("Hello world"))
++        assertEquals("Line 1\n", TextSnippets.expandedWithSpace("Line 1\n"))
++        assertEquals("Already spaced ", TextSnippets.expandedWithSpace("Already spaced "))
++    }
++
++    @Test
++    fun actionRowAndStripToolsIncludeSnippetsOnlyWhenSavedAndNotSecure() {
++        val items = listOf(ActionRowItem.Snippets, ActionRowItem.Settings)
++        val shown = ActionRow.visibleItems(
++            enabled = true, compact = false, items = items, secure = false, wideScreen = false,
++            aiEligible = false, clipboardHistory = false, clipboardPreviewAllowed = true,
++            hasClipboardOrQueue = false, emojiAvailable = true, literalEligible = true, canUndo = false,
++            hasSnippets = true,
++        )
++        assertEquals(listOf(ActionRowItem.Snippets, ActionRowItem.Settings), shown)
++
++        val empty = ActionRow.visibleItems(
++            enabled = true, compact = false, items = items, secure = false, wideScreen = false,
++            aiEligible = false, clipboardHistory = false, clipboardPreviewAllowed = true,
++            hasClipboardOrQueue = false, emojiAvailable = true, literalEligible = true, canUndo = false,
++            hasSnippets = false,
++        )
++        assertEquals(listOf(ActionRowItem.Settings), empty)
++
++        val secure = ActionRow.visibleItems(
++            enabled = true, compact = false, items = items, secure = true, wideScreen = false,
++            aiEligible = false, clipboardHistory = false, clipboardPreviewAllowed = true,
++            hasClipboardOrQueue = false, emojiAvailable = true, literalEligible = true, canUndo = false,
++            hasSnippets = true,
++        )
++        assertEquals(listOf(ActionRowItem.Settings), secure)
++
++        val stripWithSnippets = KeyboardTools.tools(
++            enabled = true, busy = false, secure = { false }, emoji = { true },
++            canUndo = { false }, clipboard = { false }, history = { false },
++            snippets = { true },
++        )
++        assertTrue(StripTool.Snippets in stripWithSnippets)
++    }
++}
