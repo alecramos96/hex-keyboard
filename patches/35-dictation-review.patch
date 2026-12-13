@@ -1,0 +1,649 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index daafd9623..2c79a3f0a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -190,6 +190,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     }
+     val lowercase = remember(revision) { speech.lowercase }
+     val endWithPeriod = remember(revision) { speech.endWithPeriod }
++    val reviewDictation = remember(revision) { speech.reviewBeforeInsert }
+     val formatLists = remember(revision) { speech.formatLists }
+     val spokenPunctuation = remember(revision) { speech.spokenPunctuation }
+     val customVocabulary = remember(revision) { speech.customVocabulary }
+@@ -424,6 +425,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 spokenPunctuation) { speech.spokenPunctuation = it }
+                             Rule(); Toggle(stringResource(R.string.dictation_end_with_period), stringResource(R.string.dictation_end_with_period_detail),
+                                 endWithPeriod) { speech.endWithPeriod = it }
++                            // Hex+ › Review before inserting dictation: opt-in confirmation with Insert, Retry and Discard.
++                            Rule(); Toggle(stringResource(R.string.hexplus_dictation_review), stringResource(R.string.hexplus_dictation_review_detail),
++                                reviewDictation) { speech.reviewBeforeInsert = it }
+                             Rule(); Entry(stringResource(R.string.settings_dictation_language),
+                                 if (selectedLanguage == null) languageList else null,
+                                 selectedLanguage?.label ?: stringResource(R.string.settings_automatic), { open(Page.Language) })
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/DictationReview.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/DictationReview.kt
+new file mode 100644
+index 000000000..9a6a6c7c5
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/DictationReview.kt
+@@ -0,0 +1,67 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.speech.SpeechOptions
++
++/** Hex+ › Review before inserting dictation: holds a completed transcript in memory until Insert, Retry or Discard. */
++internal data class PendingDictation(
++    val text: String,
++    val heard: String,
++    val options: SpeechOptions,
++    val spokenIn: Int,
++)
++
++internal class DictationReviewState {
++    var pending: PendingDictation? = null
++        private set
++
++    val active: Boolean get() = pending != null
++
++    /** Whether a completed dictation should pause for review instead of inserting immediately. */
++    fun shouldReview(
++        enabled: Boolean,
++        fieldTakes: Boolean,
++        hasKeyboardView: Boolean,
++        voiceBarActive: Boolean,
++        text: String,
++    ): Boolean = enabled && fieldTakes && hasKeyboardView && !voiceBarActive && text.isNotBlank()
++
++    /** Stores [text] for review. If another dictation completed for the same field while reviewing, joins them. */
++    fun offer(text: String, heard: String, options: SpeechOptions, spokenIn: Int): PendingDictation {
++        val prev = pending?.takeIf { it.spokenIn == spokenIn }
++        val next = if (prev != null) {
++            PendingDictation(
++                text = prev.text + " " + text,
++                heard = prev.heard + " " + heard,
++                options = options,
++                spokenIn = spokenIn,
++            )
++        } else {
++            PendingDictation(text = text, heard = heard, options = options, spokenIn = spokenIn)
++        }
++        pending = next
++        return next
++    }
++
++    /** Clears and returns the pending dictation if [fieldTakes] still allows inserting into its original field. */
++    fun consumeForInsert(fieldTakes: (Int) -> Boolean): PendingDictation? {
++        val current = pending ?: return null
++        pending = null
++        return if (fieldTakes(current.spokenIn)) current else null
++    }
++
++    /** Clears and returns the pending dictation without inserting it. */
++    fun discard(): PendingDictation? {
++        val current = pending
++        pending = null
++        return current
++    }
++
++    fun clear() {
++        pending = null
++    }
++
++    companion object {
++        /** Compact single-line summary for compact strip mode and accessibility. */
++        fun compactPreview(text: String): String = text.trim().replace(Regex("\\s+"), " ")
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 1fde1213a..e0a530a56 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -115,6 +115,8 @@ class HexKeyboard : InputMethodService() {
+     private lateinit var capture: MicCapture
+     /** The field dictations are spoken in, so a text only ever goes back into its own. */
+     private val field = DictationField()
++    /** Hex+ › Review before inserting dictation: pending transcript awaiting Insert, Retry or Discard. */
++    private val dictationReview = DictationReviewState()
+     internal val preferences by lazy { SpeechPreferences(this) }
+     /** Labs › Learn from my fixes: the word pairs, their counts and when each was last made, and the
+      * tracker's reports. */
+@@ -468,6 +470,7 @@ class HexKeyboard : InputMethodService() {
+         matchNavigationBar()
+         if (!isInputViewShown) return
+         engine.configureTyping(keepWord = true); view?.status(capture.phase, idleHint())
++        dictationReview.pending?.let { view?.showDictationReview(it.text) }
+         viewing = true; watchClipboard()
+     }
+ 
+@@ -595,6 +598,7 @@ class HexKeyboard : InputMethodService() {
+         matchNavigationBar()
+         if (!isInputViewShown) return
+         engine.configureTyping(keepWord = true); view?.status(capture.phase, idleHint())
++        dictationReview.pending?.let { view?.showDictationReview(it.text) }
+         viewing = true; watchClipboard()
+     }
+ 
+@@ -613,7 +617,7 @@ class HexKeyboard : InputMethodService() {
+             (attribute.fieldId > 0 || (attribute.initialSelStart == engine.selectionStart && attribute.initialSelEnd == engine.selectionEnd))
+         fieldPackage = attribute.packageName
+         fieldId = attribute.fieldId
+-        if (!sameEditor) { nextEnglish = null; cancelAi() }
++        if (!sameEditor) { nextEnglish = null; cancelAi(); clearDictationReview() }
+         // Another field never receives an old result: its dictation is kept to offer. An in-place restart on the
+         // exact same editor while dictating (Compose recomposition, window resize) preserves the active dictation.
+         field.started(attribute.packageName, sameField = sameEditor)
+@@ -807,6 +811,7 @@ class HexKeyboard : InputMethodService() {
+             view?.status(capture.phase, idleHint())
+             return false
+         }
++        clearDictationReview()
+         engine.clearForDictation()
+         capture.start(preferences.options(nextEnglish), field.current)
+         nextEnglish = null
+@@ -913,12 +918,39 @@ class HexKeyboard : InputMethodService() {
+         bar?.setLevel(level); view?.setLevel(level)
+     }
+     /** A dictation's text, for the field it was spoken in ([spokenIn]): typed there even with the keyboard hidden, or
+-     * dropped when that field is gone. */
++     * dropped when that field is gone. With Review before inserting dictation enabled, pauses for Insert, Retry or Discard. */
+     private fun commitSpeech(text: String, heard: String, options: SpeechOptions, spokenIn: Int) {
+-        if (field.takes(spokenIn, currentInputConnection != null, engine.secure)) insertSpoken(text, heard, options)
++        val takes = field.takes(spokenIn, currentInputConnection != null, engine.secure)
++        if (dictationReview.shouldReview(preferences.reviewBeforeInsert, takes, view != null, bar != null, text)) {
++            val offered = dictationReview.offer(text, heard, options, spokenIn)
++            view?.showDictationReview(offered.text)
++            return
++        }
++        if (takes) insertSpoken(text, heard, options)
+         else keep(text, heard, options, field.appOf(spokenIn))
+         leaveVoiceOnly()
+     }
++    internal fun insertDictationReview() {
++        val pending = dictationReview.consumeForInsert { spokenIn ->
++            field.takes(spokenIn, currentInputConnection != null, engine.secure)
++        }
++        view?.hideDictationReview()
++        if (pending != null) insertSpoken(pending.text, pending.heard, pending.options)
++    }
++    internal fun retryDictationReview() {
++        dictationReview.discard()
++        view?.hideDictationReview()
++        beginSpeech()
++    }
++    internal fun discardDictationReview() {
++        dictationReview.discard()
++        view?.hideDictationReview()
++    }
++    private fun clearDictationReview() {
++        if (!dictationReview.active) return
++        dictationReview.clear()
++        view?.hideDictationReview()
++    }
+     private fun insertSpoken(text: String, heard: String, options: SpeechOptions) {
+         // Read now, so a toggle or text changed while it transcribed applies to this dictation. Hex's own
+         // fields, such as Settings' practice box, never get the signature.
+@@ -980,7 +1012,7 @@ class HexKeyboard : InputMethodService() {
+         bar?.removeCallbacks(pendingLeave)
+         viewing = false; watchClipboard()
+         taken.clear()
+-        clearInline(); view?.reset(); view?.cancelGestures(); engine.leave(); nextEnglish = null; cancelAi()
++        clearInline(); clearDictationReview(); view?.reset(); view?.cancelGestures(); engine.leave(); nextEnglish = null; cancelAi()
+         if (fieldGone) capture.leave() else finishSpeech()
+         if (kept?.offered == true) { dropKept(); view?.notice(null) }
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt
+index 46b3550e7..ed3223731 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt
+@@ -47,6 +47,7 @@ internal enum class StripState {
+     Tools,
+     Copy,
+     Queue,
++    Review,
+     Recording;
+ 
+     companion object {
+@@ -60,8 +61,10 @@ internal enum class StripState {
+             hasTools: Boolean,
+             hasCopy: Boolean,
+             hasQueue: Boolean = false,
++            reviewing: Boolean = false,
+         ): StripState = when {
+             !idle -> Recording
++            reviewing -> Review
+             noted -> Notice
+             shared -> UndoWithNote
+             undo -> Undo
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 611b69e9e..4896c5e9e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -2,17 +2,26 @@ package ly.anoma.hex.keyboard
+ 
+ import android.content.Context
+ import android.graphics.Rect
++import android.graphics.drawable.GradientDrawable
++import android.graphics.drawable.StateListDrawable
++import android.util.TypedValue
++import android.view.Gravity
+ import android.view.View
+ import android.view.ViewGroup
+ import android.view.WindowInsets
+ import android.view.accessibility.AccessibilityNodeInfo
+ import android.widget.LinearLayout
++import android.widget.ScrollView
++import android.widget.TextView
+ import androidx.core.view.children
+ import androidx.core.view.doOnPreDraw
++import kotlin.math.roundToInt
++import ly.anoma.hex.HexWeights
+ import ly.anoma.hex.R
+ import ly.anoma.hex.speech.SpeechPhase
+ import ly.anoma.hex.typing.Suggestion
+ import ly.anoma.hex.typing.UnfoldedWidth
++import ly.anoma.hex.useInter
+ 
+ /** The keyboard's root view: the strip, then the keys or the Hex menu in their place. [compact] is Labs › Keyboard ›
+  * Hardware keyboard: the strip alone, the keys left out, while a Bluetooth or USB keyboard is attached. */
+@@ -36,6 +45,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     private val strip = StripView(context, ime, this, compact)
+     private val keys = KeyPlaneView(context, ime, this, feedback, size)
+     private val menu: SpeechMenu
++    // Hex+ › Review before inserting dictation: full scrollable transcript with Insert, Retry and Discard.
++    private val reviewPanel = LinearLayout(context)
++    private val reviewScroll = ScrollView(context)
++    private val reviewText = TextView(context)
+     private var phase = SpeechPhase.Idle
+     /** Where the key held for More characters was, so TalkBack's focus can go back to it. */
+     private var heldAt: IntArray? = null
+@@ -64,9 +77,66 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         if (compact) keys.visibility = GONE
+         menu = SpeechMenu(context, ime, strip::title, ::closeMenu, paints.stripInk, paints.stripQuiet).apply { visibility = GONE }
+         addView(menu, LayoutParams(-1, keys.menuHeight))
++        buildReviewPanel()
++        addView(reviewPanel, LayoutParams(-1, keys.menuHeight))
+         status(SpeechPhase.Idle, context.getString(if (compact) R.string.keyboard_hint_hardware else R.string.keyboard_hint_hold))
+     }
+ 
++    private fun buildReviewPanel() {
++        val density = resources.displayMetrics.density
++        fun dp(n: Float) = (n * density).roundToInt()
++        fun pill(fill: Int, pressed: Int, radius: Float) = StateListDrawable().apply {
++            addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { setColor(pressed); cornerRadius = radius })
++            addState(intArrayOf(), GradientDrawable().apply { setColor(fill); cornerRadius = radius })
++        }
++        reviewPanel.apply {
++            orientation = VERTICAL
++            visibility = GONE
++            setPadding(dp(12f), dp(6f), dp(12f), dp(10f))
++        }
++        reviewText.apply {
++            useInter(450)
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f)
++            setTextColor(paints.stripInk)
++            setLineSpacing(dp(2f).toFloat(), 1.15f)
++            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
++        }
++        reviewScroll.apply {
++            isFillViewport = true
++            background = GradientDrawable().apply {
++                setColor(paints.stripKey)
++                cornerRadius = dp(14f).toFloat()
++            }
++            clipToOutline = true
++            addView(reviewText, ViewGroup.LayoutParams(-1, -2))
++        }
++        reviewPanel.addView(reviewScroll, LayoutParams(-1, 0, 1f))
++
++        val actions = LinearLayout(context).apply {
++            orientation = HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++        }
++        fun button(label: Int, accent: Boolean, onClick: () -> Unit) = TextView(context).apply {
++            text = context.getString(label)
++            useInter(if (accent) HexWeights.CORRECTION else HexWeights.FUNCTION)
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f)
++            setTextColor(if (accent) paints.hexAccent.ink else paints.stripInk)
++            gravity = Gravity.CENTER
++            includeFontPadding = false
++            isFocusable = true
++            background = if (accent) pill(paints.hexAccent.fill, paints.hexAccent.pressed, dp(22f).toFloat())
++            else pill(paints.stripTonal, paints.stripPressed, dp(22f).toFloat())
++            setOnClickListener { onClick() }
++        }
++        actions.addView(button(R.string.hexplus_dictation_discard, accent = false) { ime.discardDictationReview() },
++            LayoutParams(0, dp(44f), 1f).apply { marginEnd = dp(8f) })
++        actions.addView(button(R.string.hexplus_dictation_retry, accent = false) { ime.retryDictationReview() },
++            LayoutParams(0, dp(44f), 1f).apply { marginEnd = dp(8f) })
++        actions.addView(button(R.string.hexplus_dictation_insert, accent = true) { ime.insertDictationReview() },
++            LayoutParams(0, dp(44f), 1f))
++        reviewPanel.addView(actions, LayoutParams(-1, dp(44f)).apply { topMargin = dp(10f) })
++    }
++
+     /** The side paddings that keep the keys a phone's width on a wide screen, beside the system's own [left] and [right]. */
+     private fun unfoldedSides(left: Int, right: Int): Pair<Int, Int> {
+         if (unfoldedChoice == UnfoldedWidth.Full || unfoldedChoice == UnfoldedWidth.Split || resources.configuration.smallestScreenWidthDp < UnfoldedWidth.WIDE_DP)
+@@ -117,13 +187,41 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     }
+     /** The menu takes the keys' height for the page, the number row included: opening it never resizes. */
+     private fun resizeMenu() {
+-        val params = menu.layoutParams ?: return
+-        if (params.height == keys.menuHeight) return
+-        params.height = keys.menuHeight
+-        menu.layoutParams = params
++        val params = menu.layoutParams
++        if (params != null && params.height != keys.menuHeight) {
++            params.height = keys.menuHeight
++            menu.layoutParams = params
++        }
++        val reviewParams = reviewPanel.layoutParams
++        if (reviewParams != null && reviewParams.height != keys.menuHeight) {
++            reviewParams.height = keys.menuHeight
++            reviewPanel.layoutParams = reviewParams
++        }
++    }
++    /** Hex+ › Review before inserting dictation: shows the completed transcript with Insert, Retry and Discard. */
++    fun showDictationReview(transcript: String) {
++        if (strip.recording) return
++        closeMenu(configure = false)
++        closeEmoji()
++        if (!compact) {
++            resizeMenu()
++            reviewText.text = transcript
++            reviewScroll.scrollTo(0, 0)
++            keys.visibility = GONE
++            reviewPanel.visibility = VISIBLE
++        }
++        strip.review(transcript)
++    }
++    fun hideDictationReview() {
++        if (reviewPanel.visibility == VISIBLE) {
++            reviewPanel.visibility = GONE
++            if (!compact && menu.visibility != VISIBLE) keys.visibility = VISIBLE
++        }
++        strip.review(null)
+     }
+     fun openMenu() {
+         if (compact || strip.recording) return
++        ime.discardDictationReview()
+         closeEmoji()
+         resizeMenu()
+         keys.visibility = GONE; menu.visibility = VISIBLE
+@@ -162,7 +260,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         cue(this.phase, phase); this.phase = phase
+         val idle = phase == SpeechPhase.Idle
+         strip.prepare(phase, hint)
+-        if (!idle) { heldAt = null; closeMenu() }
++        if (!idle) { heldAt = null; hideDictationReview(); closeMenu() }
+         strip.status(phase, hint, menu.visibility == VISIBLE, note)
+         // Keep the snapshotted paste language visible until this dictation has finished.
+         if (idle) keys.refreshSpace()
+@@ -189,5 +287,5 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun flushRollover() = keys.flushRollover()
+     fun cancelGestures() { strip.cancelGestures(); keys.cancelGestures() }
+     /** The editor went away: the next one starts on the letters. */
+-    fun reset() { heldAt = null; closeMenu(); closeEmoji() }
++    fun reset() { heldAt = null; hideDictationReview(); closeMenu(); closeEmoji() }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 2914487e9..675351a2b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -145,6 +145,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val queueRow = LinearLayout(context)
+     private val queueChip = TextView(context)
+     private val queueClose = FrameLayout(context)
++    // Hex+ › Review before inserting dictation: compact strip bar when keys are hidden (hardware keyboard).
++    private val reviewRow = LinearLayout(context)
++    private val reviewPreview = TextView(context)
++    private var reviewing = false
+ 
+     private val well = FrameLayout(context)
+     private val scope = DotScopeView(context)
+@@ -316,6 +320,30 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         queueRow.addView(queueClose, LinearLayout.LayoutParams(dp(40), -1))
+         queueRow.visibility = GONE
+         suggestionsHost.addView(queueRow, LinearLayout.LayoutParams(0, -1, 1f))
++        reviewPreview.apply {
++            useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f); setTextColor(ink)
++            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
++            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, dp(6), 0)
++        }
++        fun reviewChip(label: Int, accent: Boolean, onClick: () -> Unit) = TextView(context).apply {
++            text = context.getString(label); useInter(if (accent) 600 else 500)
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
++            setTextColor(if (accent) hexAccent.ink else ink)
++            gravity = Gravity.CENTER; includeFontPadding = false; isFocusable = true
++            background = pillPressable(if (accent) hexAccent.fill else stripTonal)
++            setPadding(dp(10), 0, dp(10), 0)
++            setOnClickListener { host.flushRollover(); onClick() }
++        }
++        reviewRow.gravity = Gravity.CENTER_VERTICAL
++        reviewRow.addView(reviewPreview, LinearLayout.LayoutParams(0, -1, 1f))
++        reviewRow.addView(reviewChip(R.string.hexplus_dictation_insert, accent = true) { ime.insertDictationReview() },
++            LinearLayout.LayoutParams(-2, dp(30)).apply { marginEnd = dp(4) })
++        reviewRow.addView(reviewChip(R.string.hexplus_dictation_retry, accent = false) { ime.retryDictationReview() },
++            LinearLayout.LayoutParams(-2, dp(30)).apply { marginEnd = dp(4) })
++        reviewRow.addView(reviewChip(R.string.hexplus_dictation_discard, accent = false) { ime.discardDictationReview() },
++            LinearLayout.LayoutParams(-2, dp(30)))
++        reviewRow.visibility = GONE
++        idleRow.addView(reviewRow, LinearLayout.LayoutParams(0, -1, 1f))
+         aiKey.visibility = GONE
+         toolsHost.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         menuKey.apply {
+@@ -583,39 +611,42 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         }
+     }
+     fun update() {
++        val reviewActive = idle && !choosing && reviewing
++        val compactReview = reviewActive && compact
+         // A dictation's note wins over the notice (Hex Preview's update line), which returns with the idle hint:
+         // after typing, a tap or the next dictation.
+-        val spoken = idle && !choosing && noting
+-        val noted = idle && !choosing && notice != null && !spoken
+-        val undo = idle && !choosing && undoing && !noted
++        val spoken = idle && !choosing && !reviewActive && noting
++        val noted = idle && !choosing && !reviewActive && notice != null && !spoken
++        val undo = idle && !choosing && !reviewActive && undoing && !noted
+         // The service's own chips take the slots' place while it has any, and the strip shows nothing
+         // else beside them.
+-        val chips = idle && !choosing && !spoken && !noted && !undo &&
++        val chips = idle && !choosing && !reviewActive && !spoken && !noted && !undo &&
+             (inlineChips.childCount > 0 || inlinePinned.childCount > 0)
+-        val line = idle && !choosing && !chips && !undo && !noted && offered.any { it != null }
++        val line = idle && !choosing && !reviewActive && !chips && !undo && !noted && offered.any { it != null }
+         val swap = !splitStrip && line && ime.feedback.toolsBetweenWords && ime.feedback.keyboardTools && !ime.engine.secure && !compact
+         val pinned = swap && toolsPinned
+         val show = line && !pinned
+-        val busy = !idle || choosing || show || chips || undo || noted || hint != holdHint
+-        val queueNext = if (idle && !choosing && !chips && !undo && !noted && !show && !pinned && !ime.engine.secure)
++        val busy = !idle || choosing || reviewActive || show || chips || undo || noted || hint != holdHint
++        val queueNext = if (idle && !choosing && !reviewActive && !chips && !undo && !noted && !show && !pinned && !ime.engine.secure)
+             ime.pasteQueue.peek() else null
+         showQueue(queueNext)
+-        val toolsBusy = SplitStripLayout.toolsBusy(splitStrip, idle, choosing, show, chips, undo, noted, hint != holdHint)
++        val toolsBusy = reviewActive || SplitStripLayout.toolsBusy(splitStrip, idle, choosing, show, chips, undo, noted, hint != holdHint)
+         // Suggestions taking the line (typing started) use up the copy it offered, as a tap or its ✕ does.
+         if (show) copy?.let { ClipboardHistory.offered(it.copiedAt) }
+         val fresh = JustCopied.offer(enabled = ime.feedback.offerCopied, history = ime.feedback.clipboardHistory,
+             tools = ime.feedback.keyboardTools, busy = busy || queueNext != null, secure = { ime.engine.secure }, fresh = { ClipboardHistory.fresh(context) })
+         showCopy(fresh)
+-        val tools = if (!splitStrip && (fresh != null || queueNext != null)) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
++        val tools = if (reviewActive || (!splitStrip && (fresh != null || queueNext != null))) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
+             busy = toolsBusy, secure = { ime.engine.secure },
+             emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection },
+             clipboard = { ime.hasClipboard() || ime.hasPasteQueue() }, history = { ime.feedback.clipboardHistory })
+             // The strip without keys has no page for the clipboard history (it opens the Hex menu's page).
+             .filter { !compact || it != StripTool.Clipboard }
+         if (splitStrip) {
+-            splitFullOverlay = noted || chips
++            splitFullOverlay = noted || chips || compactReview
+             syncIdleContainers()
+         }
++        reviewRow.visibility = if (compactReview) VISIBLE else GONE
+         noticeRow.visibility = if (noted) VISIBLE else GONE
+         undoBox.visibility = if (undo) VISIBLE else GONE
+         // A note that came with text ("Stopped at 1 minute") shares the line with Undo, which then takes only its width,
+@@ -655,8 +686,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolClipboard.visibility = if (StripTool.Clipboard in tools) VISIBLE else GONE
+         toolUndo.visibility = if (StripTool.Undo in tools) VISIBLE else GONE
+         val hideStatusForTools = !splitStrip && tools.isNotEmpty()
+-        statusText.visibility = if (idle && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null && queueNext == null) VISIBLE else GONE
+-        aiKey.visibility = if (idle && !choosing && !chips && !compact && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
++        statusText.visibility = if (idle && !compactReview && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null && queueNext == null) VISIBLE else GONE
++        aiKey.visibility = if (idle && !choosing && !reviewActive && !chips && !compact && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
++        menuKey.visibility = if (compact || reviewActive) GONE else VISIBLE
+         menuKey.text = context.getString(when {
+             choosing -> R.string.keyboard_menu_done
+             show || shared || chips || (splitStrip && tools.isNotEmpty()) -> R.string.keyboard_menu_more
+@@ -673,12 +705,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             hasTools = tools.isNotEmpty(),
+             hasCopy = fresh != null,
+             hasQueue = queueNext != null,
++            reviewing = reviewActive,
+         ))
+     }
+ 
+     /** Hex+ › Smooth 165 ms fade transitions between strip states; respects disabled animations and never delays input. */
+     private fun transitionStrip(nextState: StripState) {
+-        for (v in arrayOf<View>(statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, queueRow)) {
++        for (v in arrayOf<View>(statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, queueRow, reviewRow)) {
+             if (v.visibility != VISIBLE) { v.animate().cancel(); v.alpha = 1f }
+         }
+         val prevState = lastStripState
+@@ -698,6 +731,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             StripState.Tools -> animateStripIn(toolsRow)
+             StripState.Copy -> animateStripIn(copyRow)
+             StripState.Queue -> animateStripIn(queueRow)
++            StripState.Review -> animateStripIn(if (compact) reviewRow else statusText)
+             StripState.Recording -> Unit
+         }
+     }
+@@ -716,11 +750,22 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     }
+ 
+     private fun clearStripAnimations() {
+-        for (v in arrayOf<View>(idleRow, statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, queueRow)) {
++        for (v in arrayOf<View>(idleRow, statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, queueRow, reviewRow)) {
+             v.animate().cancel()
+             v.alpha = 1f
+         }
+     }
++    /** Hex+ › Review before inserting dictation: enters or leaves review mode in the strip. */
++    fun review(transcript: String?) {
++        reviewing = transcript != null
++        reviewPreview.text = transcript?.let(DictationReviewState::compactPreview).orEmpty()
++        if (transcript != null && !compact) {
++            statusText.text = context.getString(R.string.hexplus_dictation_review_title)
++        } else if (transcript == null && !choosing) {
++            statusText.text = hint
++        }
++        update()
++    }
+     /** Updates the paste queue chip with the next item and remaining count. */
+     private fun showQueue(next: String?) {
+         if (next != null) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+index c0f8fc33d..878fd12bd 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+@@ -220,6 +220,10 @@ internal class SpeechPreferences(private val context: Context) {
+     var endWithPeriod: Boolean
+         get() = prefs.getBoolean("endWithPeriod", true)
+         set(value) { prefs.edit().putBoolean("endWithPeriod", value).apply() }
++    /** Hex+ › Review before inserting dictation: show Insert, Retry and Discard before committing transcript. Off by default. */
++    var reviewBeforeInsert: Boolean
++        get() = prefs.getBoolean("hexPlusReviewDictation", false)
++        set(value) { prefs.edit().putBoolean("hexPlusReviewDictation", value).apply() }
+     // Say "first, second" or "bullet" for a list (English and Spanish).
+     var formatLists: Boolean
+         get() = prefs.getBoolean("formatLists", true)
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 0053faeac..1af6a3045 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -161,6 +161,12 @@
+     <string name="hexplus_paste_queue_chip" translatable="false">%1$d · %2$s</string>
+     <string name="hexplus_paste_queue_paste" translatable="false">Paste next (%1$d left): %2$s</string>
+     <string name="hexplus_paste_queue_clear" translatable="false">Clear paste queue</string>
++    <string name="hexplus_dictation_review" translatable="false">Review before inserting</string>
++    <string name="hexplus_dictation_review_detail" translatable="false">Show the completed transcript with Insert, Retry and Discard before inserting it</string>
++    <string name="hexplus_dictation_review_title" translatable="false">Review dictation</string>
++    <string name="hexplus_dictation_insert" translatable="false">Insert</string>
++    <string name="hexplus_dictation_retry" translatable="false">Retry</string>
++    <string name="hexplus_dictation_discard" translatable="false">Discard</string>
+     <string name="hexplus_ai" translatable="false">AI tools</string>
+     <string name="hexplus_ai_title" translatable="false">AI</string>
+     <string name="hexplus_ai_button" translatable="false">AI Quick Fix &amp; Rewrite</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DictationReviewTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DictationReviewTest.kt
+new file mode 100644
+index 000000000..6725a70de
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DictationReviewTest.kt
+@@ -0,0 +1,67 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.speech.DictationLanguage
++import ly.anoma.hex.speech.SpeechOptions
++import ly.anoma.hex.speech.Style
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class DictationReviewTest {
++    private val options = SpeechOptions(
++        style = Style.Polished,
++        spoken = DictationLanguage.English,
++        clean = true,
++        translate = false,
++    )
++
++    @Test
++    fun reviewsOnlyWhenEnabledInEligibleKeyboardView() {
++        val state = DictationReviewState()
++        assertTrue(state.shouldReview(enabled = true, fieldTakes = true, hasKeyboardView = true, voiceBarActive = false, text = "Hello"))
++        assertFalse(state.shouldReview(enabled = false, fieldTakes = true, hasKeyboardView = true, voiceBarActive = false, text = "Hello"))
++        assertFalse(state.shouldReview(enabled = true, fieldTakes = false, hasKeyboardView = true, voiceBarActive = false, text = "Hello"))
++        assertFalse(state.shouldReview(enabled = true, fieldTakes = true, hasKeyboardView = false, voiceBarActive = false, text = "Hello"))
++        assertFalse(state.shouldReview(enabled = true, fieldTakes = true, hasKeyboardView = true, voiceBarActive = true, text = "Hello"))
++        assertFalse(state.shouldReview(enabled = true, fieldTakes = true, hasKeyboardView = true, voiceBarActive = false, text = "   "))
++    }
++
++    @Test
++    fun offerInsertDiscardAndSameFieldJoiningWorkAsExpected() {
++        val state = DictationReviewState()
++        assertFalse(state.active)
++
++        state.offer("First sentence.", "first sentence", options, spokenIn = 7)
++        assertTrue(state.active)
++        assertEquals("First sentence.", state.pending?.text)
++
++        // Second dictation finishing in the same field appends cleanly.
++        state.offer("Second sentence.", "second sentence", options, spokenIn = 7)
++        assertEquals("First sentence. Second sentence.", state.pending?.text)
++        assertEquals("first sentence second sentence", state.pending?.heard)
++
++        // Insert consumes and returns when field still matches.
++        val inserted = state.consumeForInsert { it == 7 }
++        assertNotNull(inserted)
++        assertEquals("First sentence. Second sentence.", inserted?.text)
++        assertFalse(state.active)
++
++        // Insert refuses and clears when field moved away.
++        state.offer("Stale text", "stale text", options, spokenIn = 8)
++        assertNull(state.consumeForInsert { it == 9 })
++        assertFalse(state.active)
++
++        // Discard clears pending transcript.
++        state.offer("Drop me", "drop me", options, spokenIn = 9)
++        assertEquals("Drop me", state.discard()?.text)
++        assertFalse(state.active)
++    }
++
++    @Test
++    fun compactPreviewCollapsesWhitespace() {
++        assertEquals("Hello world today", DictationReviewState.compactPreview("  Hello\n  world\t\ttoday  "))
++    }
++}
