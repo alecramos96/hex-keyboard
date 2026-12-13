@@ -1,0 +1,646 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/AppProfilesSettings.kt b/android/app/src/main/java/ly/anoma/hex/AppProfilesSettings.kt
+new file mode 100644
+index 000000000..0ef230363
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/AppProfilesSettings.kt
+@@ -0,0 +1,94 @@
++package ly.anoma.hex
++
++import android.content.Context
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.remember
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import ly.anoma.hex.keyboard.AppProfile
++import ly.anoma.hex.keyboard.AppProfiles
++import ly.anoma.hex.typing.TypingPreferences
++
++/** Settings › Keyboard › Per-app profiles: inspect and clear keyboard overrides remembered per app. */
++@Composable
++internal fun AppProfilesPage(typing: TypingPreferences, revision: Int) {
++    val context = LocalContext.current
++    val profiles = remember(revision) { typing.appProfiles }
++    val sorted = remember(profiles) { profiles.values.sortedBy { appDisplayName(context, it.packageName).lowercase() } }
++
++    Label(stringResource(R.string.hexplus_app_profiles_intro), muted = true, size = 14, lines = Int.MAX_VALUE)
++
++    if (sorted.isEmpty()) {
++        Card {
++            Entry(
++                title = stringResource(R.string.hexplus_app_profiles_empty),
++                note = stringResource(R.string.hexplus_app_profiles_empty_detail),
++                value = "",
++                titleLines = 2,
++                noteLines = 3,
++            )
++        }
++    } else {
++        Card {
++            sorted.forEachIndexed { index, profile ->
++                if (index != 0) Rule()
++                val name = appDisplayName(context, profile.packageName)
++                val summary = profileSummary(context, profile)
++                Row(
++                    Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
++                    verticalAlignment = Alignment.CenterVertically,
++                    horizontalArrangement = Arrangement.spacedBy(4.dp),
++                ) {
++                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
++                        Label(name, weight = FontWeight.Medium, lines = 1)
++                        if (name != profile.packageName) {
++                            Label(profile.packageName, size = 12, muted = true, lines = 1)
++                        }
++                        if (summary.isNotEmpty()) {
++                            Label(summary, size = 13, muted = true, lines = 2)
++                        }
++                    }
++                    Action(stringResource(R.string.hexplus_gemini_key_clear)) {
++                        typing.appProfiles = AppProfiles.remove(profiles, profile.packageName)
++                    }
++                }
++            }
++        }
++        Card {
++            Entry(
++                title = stringResource(R.string.hexplus_app_profiles_clear_all),
++                value = "",
++                action = { typing.appProfiles = emptyMap() },
++            )
++        }
++    }
++}
++
++internal fun appDisplayName(context: Context, packageName: String): String = runCatching {
++    val info = context.packageManager.getApplicationInfo(packageName, 0)
++    context.packageManager.getApplicationLabel(info).toString().takeIf { it.isNotBlank() }
++}.getOrNull() ?: packageName
++
++private fun profileSummary(context: Context, profile: AppProfile): String {
++    val parts = ArrayList<String>()
++    profile.unfoldedWidth?.let {
++        parts.add(context.getString(R.string.hexplus_app_profile_summary_layout, context.getString(it.label)))
++    }
++    profile.height?.let {
++        parts.add(context.getString(R.string.hexplus_app_profile_summary_height, context.getString(it.label)))
++    }
++    profile.actionRow?.let { on ->
++        parts.add(context.getString(if (on) R.string.hexplus_app_profile_summary_action_on else R.string.hexplus_app_profile_summary_action_off))
++    }
++    return parts.joinToString(" · ")
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index e65b086f6..26bc4d26c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -73,6 +73,7 @@ private enum class Page(val title: Int) {
+     UnfoldedHeight(R.string.hexplus_unfolded_height), SplitWidth(R.string.hexplus_split_width),
+     ActionRow(R.string.hexplus_action_row), Snippets(R.string.hexplus_snippets),
+     LetterHotkeys(R.string.hexplus_letter_hotkeys), LetterHotkeyPick(R.string.hexplus_letter_hotkeys),
++    AppProfiles(R.string.hexplus_app_profiles),
+     Styles(R.string.settings_style),
+     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
+     Feedback(R.string.feedback_send_feedback), Diagnostics(R.string.diagnostics),
+@@ -81,7 +82,7 @@ private enum class Page(val title: Int) {
+     val parent get() = when (this) {
+         Diagnostics, KeyColors, HoldDelays, Holds, Sounds -> Labs
+         Language, Styles, Replacements, WordsFile -> Dictation
+-        Layout, Height, UnfoldedHeight, SplitWidth, ActionRow, Snippets, LetterHotkeys -> Keyboard
++        Layout, Height, UnfoldedHeight, SplitWidth, ActionRow, Snippets, LetterHotkeys, AppProfiles -> Keyboard
+         LetterHotkeyPick -> LetterHotkeys
+         Policy, Licences -> Privacy
+         Licence -> Licences
+@@ -300,6 +301,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val letterHotkeysCount = remember(revision) {
+         LetterHotkeys.pruneMissingSnippets(typing.letterHotkeys, typing.snippets).size
+     }
++    val appProfilesCount = remember(revision) { typing.appProfiles.size }
+     val aiQuickFix = remember(revision) { typing.aiQuickFix }
+     val aiGeminiFallback = remember(revision) { typing.aiGeminiFallback }
+     var geminiKeyDraft by remember { mutableStateOf(typing.aiGeminiApiKey) }
+@@ -535,6 +537,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 else stringResource(R.string.hexplus_letter_hotkeys_count, letterHotkeysCount),
+                                 action = { open(Page.LetterHotkeys) },
+                             )
++                            // Hex+ › Per-app profiles: view and clear layout, height and action row overrides per app.
++                            Rule(); Entry(
++                                stringResource(R.string.hexplus_app_profiles),
++                                if (appProfilesCount == 0) stringResource(R.string.hexplus_app_profiles_detail)
++                                else stringResource(R.string.hexplus_app_profiles_count, appProfilesCount),
++                                action = { open(Page.AppProfiles) },
++                            )
+                             // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano button in the strip.
+                             Rule(); Toggle(stringResource(R.string.hexplus_ai_button), stringResource(R.string.hexplus_ai_button_detail),
+                                 aiQuickFix) { typing.aiQuickFix = it }
+@@ -1005,6 +1014,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                     Page.LetterHotkeyPick -> LetterHotkeyPickPage(hotkeyLetter, typing, revision) {
+                         open(Page.LetterHotkeys)
+                     }
++                    Page.AppProfiles -> AppProfilesPage(typing, revision)
+                     Page.KeyColors -> Card {
+                         KeyColor.entries.forEachIndexed { i, it ->
+                             if (i != 0) Rule()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AppProfiles.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AppProfiles.kt
+new file mode 100644
+index 000000000..201fd636e
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AppProfiles.kt
+@@ -0,0 +1,115 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.typing.UnfoldedWidth
++
++/** Hex+ › Per-app keyboard overrides keyed by EditorInfo.packageName. Null fields inherit global settings. */
++internal data class AppProfile(
++    val packageName: String,
++    val unfoldedWidth: UnfoldedWidth? = null,
++    val height: KeyboardHeight? = null,
++    val actionRow: Boolean? = null,
++) {
++    val isEmpty: Boolean get() = unfoldedWidth == null && height == null && actionRow == null
++}
++
++/** Pure logic for per-app profile serialization, resolution and updates. */
++internal object AppProfiles {
++    const val MAX_PROFILES = 200
++    private const val FORMAT_HEADER = "v1"
++
++    fun normalizePackage(packageName: String?): String? {
++        val trimmed = packageName?.trim() ?: return null
++        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
++        return trimmed
++    }
++
++    fun resolveLayout(
++        packageName: String?,
++        profiles: Map<String, AppProfile>,
++        fallback: UnfoldedWidth,
++    ): UnfoldedWidth = normalizePackage(packageName)?.let { profiles[it]?.unfoldedWidth } ?: fallback
++
++    fun resolveHeight(
++        packageName: String?,
++        profiles: Map<String, AppProfile>,
++        fallback: KeyboardHeight,
++    ): KeyboardHeight = normalizePackage(packageName)?.let { profiles[it]?.height } ?: fallback
++
++    fun resolveActionRow(
++        packageName: String?,
++        profiles: Map<String, AppProfile>,
++        fallback: Boolean,
++    ): Boolean = normalizePackage(packageName)?.let { profiles[it]?.actionRow } ?: fallback
++
++    fun upsert(profiles: Map<String, AppProfile>, profile: AppProfile): Map<String, AppProfile> {
++        val pkg = normalizePackage(profile.packageName) ?: return profiles
++        val clean = profile.copy(packageName = pkg)
++        val next = LinkedHashMap(profiles)
++        if (clean.isEmpty) {
++            next.remove(pkg)
++            return next
++        }
++        if (pkg !in next && next.size >= MAX_PROFILES) return profiles
++        next[pkg] = clean
++        return next
++    }
++
++    fun remove(profiles: Map<String, AppProfile>, packageName: String?): Map<String, AppProfile> {
++        val pkg = normalizePackage(packageName) ?: return profiles
++        if (pkg !in profiles) return profiles
++        val next = LinkedHashMap(profiles)
++        next.remove(pkg)
++        return next
++    }
++
++    fun encode(profiles: Map<String, AppProfile>): String {
++        val valid = profiles.values.filter { !it.isEmpty && normalizePackage(it.packageName) != null }
++            .sortedBy { it.packageName }
++        if (valid.isEmpty()) return ""
++        return buildString {
++            append(FORMAT_HEADER)
++            for (p in valid) {
++                append('\n')
++                append(p.packageName).append('\t')
++                append(p.unfoldedWidth?.key.orEmpty()).append('\t')
++                append(p.height?.key.orEmpty()).append('\t')
++                append(when (p.actionRow) {
++                    true -> "1"
++                    false -> "0"
++                    null -> ""
++                })
++            }
++        }
++    }
++
++    fun decode(raw: String?): Map<String, AppProfile> {
++        if (raw.isNullOrBlank()) return emptyMap()
++        val lines = raw.split('\n')
++        if (lines.firstOrNull() != FORMAT_HEADER) return emptyMap()
++        val out = LinkedHashMap<String, AppProfile>()
++        for (i in 1 until lines.size) {
++            val line = lines[i]
++            if (line.isEmpty()) continue
++            val parts = line.split('\t')
++            if (parts.size != 4) continue
++            val pkg = normalizePackage(parts[0]) ?: continue
++            val unfolded = parts[1].takeIf { it.isNotEmpty() }?.let { key ->
++                UnfoldedWidth.entries.firstOrNull { it.key == key }
++            }
++            val height = parts[2].takeIf { it.isNotEmpty() }?.let { key ->
++                KeyboardHeight.entries.firstOrNull { it.key == key }
++            }
++            val actionRow = when (parts[3]) {
++                "1" -> true
++                "0" -> false
++                else -> null
++            }
++            val profile = AppProfile(pkg, unfolded, height, actionRow)
++            if (!profile.isEmpty) {
++                out[pkg] = profile
++                if (out.size >= MAX_PROFILES) break
++            }
++        }
++        return out
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index a90eee95c..e1830f1d3 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -65,6 +65,7 @@ import ly.anoma.hex.typing.PersonalWords
+ import ly.anoma.hex.typing.SpatialDecoder
+ import ly.anoma.hex.typing.TypingModel
+ import ly.anoma.hex.typing.TypingPreferences
++import ly.anoma.hex.typing.UnfoldedWidth
+ import ly.anoma.hex.updates.Updates
+ 
+ /** The input method: the editor's lifecycle, the views and dictation. Typing lives in [KeyboardEngine]. */
+@@ -157,10 +158,59 @@ class HexKeyboard : InputMethodService() {
+     }
+     /** Hex+ › Per-screen preferences: whether the current display is wide (600 dp+, e.g. inner Fold screen). */
+     internal val wideScreen: Boolean get() = KeySize.isWide(resources.configuration.smallestScreenWidthDp)
+-    /** Hex+ › Per-screen keyboard height for the active display. */
+-    internal val activeHeight: KeyboardHeight get() = feedback.heightFor(wideScreen)
+-    /** Hex+ › Action row enabled state for the active field. */
+-    internal val activeActionRow: Boolean get() = feedback.actionRow
++    /** Hex+ › Per-app profiles: active editor package name and resolved per-app settings. */
++    internal val activePackage: String?
++        get() = AppProfiles.normalizePackage(fieldPackage ?: currentInputEditorInfo?.packageName)
++    internal fun currentAppProfile(): AppProfile? = activePackage?.let { feedback.appProfiles[it] }
++    /** Hex+ › Active unfolded layout, respecting any per-app override. */
++    internal val activeUnfoldedWidth: UnfoldedWidth
++        get() = AppProfiles.resolveLayout(activePackage, feedback.appProfiles, feedback.unfoldedWidth)
++    /** Hex+ › Per-screen keyboard height for the active display, respecting any per-app override. */
++    internal val activeHeight: KeyboardHeight
++        get() = AppProfiles.resolveHeight(activePackage, feedback.appProfiles, feedback.heightFor(wideScreen))
++    /** Hex+ › Action row enabled state for the active field, respecting any per-app override. */
++    internal val activeActionRow: Boolean
++        get() = AppProfiles.resolveActionRow(activePackage, feedback.appProfiles, feedback.actionRow)
++    internal fun rememberCurrentAppProfile() {
++        val pkg = activePackage ?: return
++        val existing = feedback.appProfiles[pkg]
++        val snapshot = AppProfile(
++            packageName = pkg,
++            unfoldedWidth = existing?.unfoldedWidth ?: feedback.unfoldedWidth,
++            height = existing?.height ?: feedback.heightFor(wideScreen),
++            actionRow = existing?.actionRow ?: feedback.actionRow,
++        )
++        feedback.appProfiles = AppProfiles.upsert(feedback.appProfiles, snapshot)
++    }
++    internal fun updateCurrentAppProfile(transform: (AppProfile) -> AppProfile) {
++        val pkg = activePackage ?: return
++        val base = feedback.appProfiles[pkg] ?: AppProfile(pkg)
++        feedback.appProfiles = AppProfiles.upsert(feedback.appProfiles, transform(base))
++        applyAppProfileChanges()
++    }
++    internal fun clearCurrentAppProfile() {
++        val pkg = activePackage ?: return
++        feedback.appProfiles = AppProfiles.remove(feedback.appProfiles, pkg)
++        applyAppProfileChanges()
++    }
++    internal fun setLayoutChoice(value: UnfoldedWidth) {
++        if (currentAppProfile() != null) {
++            updateCurrentAppProfile { it.copy(unfoldedWidth = value) }
++        } else {
++            feedback.unfoldedWidth = value
++            relayout()
++        }
++    }
++    internal fun applyAppProfileChanges() {
++        watchClipboard()
++        val old = view
++        if (old != null && capture.phase == SpeechPhase.Idle &&
++            (!old.sized(activeHeight) || old.unfolded != activeUnfoldedWidth)) {
++            rebuildView()
++        } else {
++            old?.toolsChanged()
++        }
++    }
+     internal val engine by lazy {
+         KeyboardEngine(InputConnectionTarget(this), feedback, { layoutLanguage }, { typingLanguage },
+             { SpatialDecoder(TypingModel.sharedAsset(assets, it)) },
+@@ -216,6 +266,7 @@ class HexKeyboard : InputMethodService() {
+             watchClipboard()
+             view?.toolsChanged()
+         }
++        if (key == TypingPreferences.APP_PROFILES) applyAppProfileChanges()
+     }
+     // The strip's Paste tool comes and goes with the clipboard (Labs › Keyboard › Keyboard tools): the
+     // listener exists only while the lab is on and the input view is shown.
+@@ -624,7 +675,7 @@ class HexKeyboard : InputMethodService() {
+     /** Hex+ › Unfolded width or Split half width changed: rebuild the keyboard at once unless a dictation is running. */
+     internal fun relayout() {
+         val old = view ?: return
+-        if ((old.unfolded == feedback.unfoldedWidth && old.splitHalfDp == feedback.splitHalfDp) ||
++        if ((old.unfolded == activeUnfoldedWidth && old.splitHalfDp == feedback.splitHalfDp) ||
+             capture.phase != SpeechPhase.Idle) return
+         rebuildView()
+     }
+@@ -706,7 +757,7 @@ class HexKeyboard : InputMethodService() {
+         // now, before they show. Labs › Keyboard › Hardware keyboard's lab may have changed too: the strip or the keys.
+         if (view?.sized(activeHeight) == false || view?.wide != wideScreen || view?.colored(feedback.drawnKeyColor) == false ||
+             view?.shaped(feedback.expressiveShapes) == false || view?.spaced(feedback.refinedSpacing) == false ||
+-            (view != null && (view?.unfolded != feedback.unfoldedWidth || view?.splitHalfDp != feedback.splitHalfDp)) ||
++            (view != null && (view?.unfolded != activeUnfoldedWidth || view?.splitHalfDp != feedback.splitHalfDp)) ||
+             (view != null && view?.compact != hardwareStrip())) {
+             setInputView(inputView())
+             matchNavigationBar()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 630224626..6920fe9f5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -115,7 +115,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+      * wide; 0 everywhere else. */
+     private val splitHalfDp: Int = ime.feedback.splitHalfDp
+     private val split: Int = UnfoldedWidth.splitGapPx(
+-        ime.feedback.unfoldedWidth,
++        ime.activeUnfoldedWidth,
+         resources.configuration.smallestScreenWidthDp,
+         resources.displayMetrics.widthPixels,
+         resources.displayMetrics.density,
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index b5d3349f1..dbfb5b53f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -33,7 +33,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** Hex+ › Keyboard › Refined key spacing as these keys were built: another choice builds a new view. */
+     val refinedSpacing = ime.feedback.refinedSpacing
+     /** Hex+ › Keyboard › Unfolded width and Split half width as these keys were built: another choice builds a new view. */
+-    private val unfoldedChoice = ime.feedback.unfoldedWidth
++    private val unfoldedChoice = ime.activeUnfoldedWidth
+     val unfolded: UnfoldedWidth get() = unfoldedChoice
+     private val splitHalfChoice = ime.feedback.splitHalfDp
+     val splitHalfDp: Int get() = splitHalfChoice
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 1550ecfde..d0f6cc107 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -8,6 +8,7 @@ import android.widget.LinearLayout
+ import android.widget.ScrollView
+ import android.widget.TextView
+ import ly.anoma.hex.R
++import ly.anoma.hex.appDisplayName
+ import ly.anoma.hex.label
+ import ly.anoma.hex.speech.DictationLanguage
+ import ly.anoma.hex.speech.SpokenCleanup
+@@ -28,6 +29,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+         CropScreenshot(R.string.hexplus_crop_title),
+         Ai(R.string.hexplus_ai_title), Layout(R.string.hexplus_layout_menu),
+         Snippets(R.string.hexplus_snippets),
++        AppProfile(R.string.hexplus_app_profile_menu),
+     }
+     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+     private var page = Page.Home
+@@ -102,7 +104,15 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                     row(s(R.string.hexplus_snippets), s(R.string.keyboard_menu_arrow)) { snippetsPage(direct = false) }
+                 // Hex+ › Instant layout switcher: switch Unfolded width directly from the keyboard menu on wide screens.
+                 if (UnfoldedWidth.applies(resources.configuration.smallestScreenWidthDp))
+-                    row(s(R.string.hexplus_layout_menu), more(s(ime.feedback.unfoldedWidth.label))) { show(Page.Layout) }
++                    row(s(R.string.hexplus_layout_menu), more(s(ime.activeUnfoldedWidth.label))) { show(Page.Layout) }
++                // Hex+ › Per-app profiles: remember layout, height and action row for the current app.
++                if (ime.activePackage != null) {
++                    val saved = ime.currentAppProfile() != null
++                    row(
++                        s(R.string.hexplus_app_profile_menu),
++                        more(s(if (saved) R.string.hexplus_app_profile_saved else R.string.hexplus_app_profile_default)),
++                    ) { show(Page.AppProfile) }
++                }
+                 row(s(R.string.keyboard_menu_style), more(s(prefs.style.label))) { show(Page.Style) }
+                 row(s(R.string.keyboard_menu_language), more(prefs.language?.label ?: automatic())) { show(Page.Language) }
+                 if (prefs.translation && prefs.translatable)
+@@ -167,13 +177,55 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                 row(s(R.string.hexplus_ai_friendly), s(R.string.hexplus_ai_rewrite)) { close(); ime.runAi(AiAction.Friendly) }
+             }
+             Page.Layout -> UnfoldedWidth.menuOrder.forEach { value ->
+-                row(s(value.label), if (ime.feedback.unfoldedWidth == value) chosen else "") {
++                row(s(value.label), if (ime.activeUnfoldedWidth == value) chosen else "") {
+                     if (ime.feedback.subtleHaptics) {
+                         tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, subtle = true, role = HapticRole.Layout)
+                     }
+                     close()
+-                    ime.feedback.unfoldedWidth = value
+-                    ime.relayout()
++                    ime.setLayoutChoice(value)
++                }
++            }
++            Page.AppProfile -> {
++                val pkg = ime.activePackage
++                if (pkg == null) {
++                    home()
++                } else {
++                    val profile = ime.currentAppProfile()
++                    val appName = appDisplayName(context, pkg)
++                    row(appName, if (profile != null) s(R.string.hexplus_app_profile_saved) else s(R.string.hexplus_app_profile_default)) {}
++                    if (profile == null) {
++                        row(s(R.string.hexplus_app_profile_remember), "") {
++                            ime.rememberCurrentAppProfile()
++                            show(Page.AppProfile)
++                        }
++                    }
++                    if (UnfoldedWidth.applies(resources.configuration.smallestScreenWidthDp)) {
++                        val currentLayout = ime.activeUnfoldedWidth
++                        row(s(R.string.hexplus_layout_menu), s(currentLayout.label)) {
++                            val order = UnfoldedWidth.menuOrder
++                            val nextLayout = order[(order.indexOf(currentLayout) + 1) % order.size]
++                            close()
++                            ime.updateCurrentAppProfile { it.copy(unfoldedWidth = nextLayout) }
++                        }
++                    }
++                    val currentHeight = ime.activeHeight
++                    row(s(R.string.settings_keyboard_height), s(currentHeight.label)) {
++                        val entries = KeyboardHeight.entries
++                        val nextHeight = entries[(currentHeight.ordinal + 1) % entries.size]
++                        close()
++                        ime.updateCurrentAppProfile { it.copy(height = nextHeight) }
++                    }
++                    val currentActionRow = ime.activeActionRow
++                    row(s(R.string.hexplus_action_row), onOff(currentActionRow)) {
++                        ime.updateCurrentAppProfile { it.copy(actionRow = !currentActionRow) }
++                        show(Page.AppProfile)
++                    }
++                    if (profile != null) {
++                        row(s(R.string.hexplus_app_profile_reset), "") {
++                            close()
++                            ime.clearCurrentAppProfile()
++                        }
++                    }
+                 }
+             }
+             Page.Snippets -> {
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index eed1e85e6..442cb028b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -7,6 +7,8 @@ import java.util.Base64
+ import java.util.Locale
+ import ly.anoma.hex.keyboard.ActionRow
+ import ly.anoma.hex.keyboard.ActionRowItem
++import ly.anoma.hex.keyboard.AppProfile
++import ly.anoma.hex.keyboard.AppProfiles
+ import ly.anoma.hex.keyboard.HeldDeleteWords
+ import ly.anoma.hex.keyboard.LetterHotkeyAction
+ import ly.anoma.hex.keyboard.LetterHotkeys
+@@ -329,6 +331,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var letterHotkeys: Map<Char, LetterHotkeyAction>
+         get() = LetterHotkeys.decode(prefs.getString(LETTER_HOTKEYS, null))
+         set(value) { prefs.edit().putString(LETTER_HOTKEYS, LetterHotkeys.encode(value)).apply() }
++    /** Hex+ › Per-app profiles keyed by EditorInfo.packageName (stored only on this phone). */
++    var appProfiles: Map<String, AppProfile>
++        get() = AppProfiles.decode(prefs.getString(APP_PROFILES, null))
++        set(value) { prefs.edit().putString(APP_PROFILES, AppProfiles.encode(value)).apply() }
+     /** Hex+ › AI Quick Fix & Rewrite: shows the AI button in the strip on eligible fields. On by default. */
+     var aiQuickFix: Boolean
+         get() = prefs.getBoolean(AI_QUICK_FIX, true)
+@@ -409,6 +415,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val ACTION_ROW_ITEMS = "hexPlusActionRowItems"
+         const val SNIPPETS = "hexPlusSnippets"
+         const val LETTER_HOTKEYS = "hexPlusLetterHotkeys"
++        const val APP_PROFILES = "hexPlusAppProfiles"
+         const val AI_QUICK_FIX = "hexPlusAiQuickFix"
+         const val AI_GEMINI_FALLBACK = "hexPlusAiGeminiFallback"
+         const val AI_GEMINI_API_KEY = "hexPlusAiGeminiApiKey"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 015fb83ec..66f0282b8 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -233,6 +233,22 @@
+     <string name="hexplus_letter_hotkey_rewrite" translatable="false">Rewrite: %1$s</string>
+     <string name="hexplus_letter_hotkey_snippet" translatable="false">Snippet: %1$s</string>
+     <string name="hexplus_letter_hotkey_action_desc" translatable="false">run assigned hotkey</string>
++    <string name="hexplus_app_profiles" translatable="false">Per-app profiles</string>
++    <string name="hexplus_app_profiles_detail" translatable="false">Remember layout, height and action row for specific apps</string>
++    <string name="hexplus_app_profiles_count" translatable="false">%1$d saved</string>
++    <string name="hexplus_app_profiles_intro" translatable="false">Override unfolded layout, keyboard height or action row for individual apps. Open the Hex menu while typing in an app and tap This app to save its settings.</string>
++    <string name="hexplus_app_profiles_empty" translatable="false">No per-app overrides saved</string>
++    <string name="hexplus_app_profiles_empty_detail" translatable="false">Open the Hex menu in any app and tap This app to remember settings for that app</string>
++    <string name="hexplus_app_profiles_clear_all" translatable="false">Clear all per-app overrides</string>
++    <string name="hexplus_app_profile_menu" translatable="false">This app</string>
++    <string name="hexplus_app_profile_saved" translatable="false">Custom</string>
++    <string name="hexplus_app_profile_default" translatable="false">Default</string>
++    <string name="hexplus_app_profile_remember" translatable="false">Remember current settings for this app</string>
++    <string name="hexplus_app_profile_reset" translatable="false">Reset this app to defaults</string>
++    <string name="hexplus_app_profile_summary_layout" translatable="false">Layout: %1$s</string>
++    <string name="hexplus_app_profile_summary_height" translatable="false">Height: %1$s</string>
++    <string name="hexplus_app_profile_summary_action_on" translatable="false">Action row on</string>
++    <string name="hexplus_app_profile_summary_action_off" translatable="false">Action row off</string>
+     <string name="hexplus_ai" translatable="false">AI tools</string>
+     <string name="hexplus_ai_title" translatable="false">AI</string>
+     <string name="hexplus_ai_button" translatable="false">AI Quick Fix &amp; Rewrite</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/AppProfilesTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/AppProfilesTest.kt
+new file mode 100644
+index 000000000..105edde62
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/AppProfilesTest.kt
+@@ -0,0 +1,85 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.typing.UnfoldedWidth
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class AppProfilesTest {
++    @Test
++    fun encodeDecodeRoundTripHandlesFullAndPartialOverrides() {
++        val original = mapOf(
++            "com.example.chat" to AppProfile(
++                packageName = "com.example.chat",
++                unfoldedWidth = UnfoldedWidth.Split,
++                height = KeyboardHeight.Short,
++                actionRow = true,
++            ),
++            "com.example.notes" to AppProfile(
++                packageName = "com.example.notes",
++                unfoldedWidth = null,
++                height = KeyboardHeight.Tall,
++                actionRow = false,
++            ),
++        )
++        val encoded = AppProfiles.encode(original)
++        val decoded = AppProfiles.decode(encoded)
++        assertEquals(original, decoded)
++        assertEquals(emptyMap<String, AppProfile>(), AppProfiles.decode(null))
++        assertEquals(emptyMap<String, AppProfile>(), AppProfiles.decode("bad-header\ncom.a\tfull\tnormal\t1"))
++    }
++
++    @Test
++    fun resolveUsesOverridesWhenPresentAndFallsBackOtherwise() {
++        val profiles = mapOf(
++            "com.example.chat" to AppProfile(
++                packageName = "com.example.chat",
++                unfoldedWidth = UnfoldedWidth.Split,
++                height = KeyboardHeight.MidShort,
++                actionRow = true,
++            ),
++            "com.example.partial" to AppProfile(
++                packageName = "com.example.partial",
++                unfoldedWidth = UnfoldedWidth.Right,
++            ),
++        )
++        assertEquals(UnfoldedWidth.Split, AppProfiles.resolveLayout("com.example.chat", profiles, UnfoldedWidth.Full))
++        assertEquals(KeyboardHeight.MidShort, AppProfiles.resolveHeight("com.example.chat", profiles, KeyboardHeight.Normal))
++        assertTrue(AppProfiles.resolveActionRow("com.example.chat", profiles, fallback = false))
++
++        assertEquals(UnfoldedWidth.Right, AppProfiles.resolveLayout("com.example.partial", profiles, UnfoldedWidth.Full))
++        assertEquals(KeyboardHeight.Normal, AppProfiles.resolveHeight("com.example.partial", profiles, KeyboardHeight.Normal))
++        assertFalse(AppProfiles.resolveActionRow("com.example.partial", profiles, fallback = false))
++
++        assertEquals(UnfoldedWidth.Full, AppProfiles.resolveLayout("com.other.app", profiles, UnfoldedWidth.Full))
++        assertEquals(KeyboardHeight.Tall, AppProfiles.resolveHeight(null, profiles, KeyboardHeight.Tall))
++    }
++
++    @Test
++    fun upsertAndRemoveMaintainCleanMap() {
++        var map = AppProfiles.upsert(
++            emptyMap(),
++            AppProfile("com.example.app", unfoldedWidth = UnfoldedWidth.Left, actionRow = true),
++        )
++        assertEquals(1, map.size)
++
++        // Updating with an empty profile removes the entry cleanly.
++        map = AppProfiles.upsert(map, AppProfile("com.example.app"))
++        assertTrue(map.isEmpty())
++
++        map = AppProfiles.upsert(map, AppProfile("com.example.app", height = KeyboardHeight.Tall))
++        assertEquals(1, map.size)
++        map = AppProfiles.remove(map, "com.example.app")
++        assertTrue(map.isEmpty())
++    }
++
++    @Test
++    fun normalizePackageRejectsBlankAndWhitespace() {
++        assertNull(AppProfiles.normalizePackage(null))
++        assertNull(AppProfiles.normalizePackage("   "))
++        assertNull(AppProfiles.normalizePackage("com.bad package"))
++        assertEquals("com.example.ok", AppProfiles.normalizePackage("  com.example.ok  "))
++    }
++}
