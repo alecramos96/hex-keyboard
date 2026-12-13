@@ -47,6 +47,8 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 
 ## Changelog (newest first)
 
+- 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `17-split-width`. Adjustable Split half width
+  setting (240, 260, 280 or 300 dp per half, default 280 dp) under Keyboard settings, applied live in Split layout.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `16-layout-switcher`. Instant layout switcher in
   the Hex menu on wide screens to switch Full, Split, Left, Centre and Right without leaving the active editor.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `15-ai-gemini-key-fallback`. Opt-in Keyboard

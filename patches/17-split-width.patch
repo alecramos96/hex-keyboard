@@ -1,0 +1,256 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 1e7aaadf8..98d55dfcd 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -56,6 +56,7 @@ import ly.anoma.hex.speech.*
+ import ly.anoma.hex.typing.AdaptiveTouchModel
+ import ly.anoma.hex.typing.AdaptiveTouchStore
+ import ly.anoma.hex.typing.TypingPreferences
++import ly.anoma.hex.typing.UnfoldedWidth
+ import ly.anoma.hex.updates.Updates
+ import ly.anoma.hex.words.ImportedWordsRows
+ import ly.anoma.hex.words.WordReplacementsPage
+@@ -67,6 +68,7 @@ private enum class Page(val title: Int) {
+     Home(R.string.app_name), Dictation(R.string.settings_dictation), Keyboard(R.string.settings_keyboard), Privacy(R.string.settings_privacy),
+     Labs(R.string.settings_labs),
+     Language(R.string.settings_dictation_language), Layout(R.string.settings_keyboard_layout), Height(R.string.settings_keyboard_height),
++    SplitWidth(R.string.hexplus_split_width),
+     Styles(R.string.settings_style),
+     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
+     Feedback(R.string.feedback_send_feedback), Diagnostics(R.string.diagnostics),
+@@ -75,7 +77,7 @@ private enum class Page(val title: Int) {
+     val parent get() = when (this) {
+         Diagnostics, KeyColors, HoldDelays, Holds, Sounds -> Labs
+         Language, Styles, Replacements, WordsFile -> Dictation
+-        Layout, Height -> Keyboard
++        Layout, Height, SplitWidth -> Keyboard
+         Policy, Licences -> Privacy
+         Licence -> Licences
+         else -> Home
+@@ -277,6 +279,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val letterSymbols = remember(revision) { typing.letterSymbols }
+     val numberRow = remember(revision) { typing.numberRow }
+     var unfoldedWidth by remember(revision) { mutableStateOf(typing.unfoldedWidth) }
++    val splitHalfDp = remember(revision) { typing.splitHalfDp }
+     val aiQuickFix = remember(revision) { typing.aiQuickFix }
+     val aiGeminiFallback = remember(revision) { typing.aiGeminiFallback }
+     var geminiKeyDraft by remember { mutableStateOf(typing.aiGeminiApiKey) }
+@@ -466,9 +469,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 if (selectedLayout == null) stringResource(R.string.settings_layout_follows, automatic.label) else null,
+                                 selectedLayout?.label ?: stringResource(R.string.settings_automatic), { open(Page.Layout) })
+                             Rule(); Entry(stringResource(R.string.settings_keyboard_height), value = stringResource(height.label), action = { open(Page.Height) })
+-                            // Hex+ › Unfolded width: each tap moves to the next place (Full, Left, Centre, Right).
++                            // Hex+ › Unfolded width: each tap moves to the next place (Full, Left, Centre, Right, Split).
+                             Rule(); Entry(stringResource(R.string.hexplus_unfolded_width), stringResource(R.string.hexplus_unfolded_width_detail),
+                                 value = stringResource(unfoldedWidth.label), action = { typing.unfoldedWidth = unfoldedWidth.next(); unfoldedWidth = typing.unfoldedWidth })
++                            // Hex+ › Split half width: width of each half in Split layout (240, 260, 280 or 300 dp).
++                            Rule(); Entry(stringResource(R.string.hexplus_split_width), stringResource(R.string.hexplus_split_width_detail),
++                                value = stringResource(R.string.hexplus_split_width_dp, splitHalfDp), action = { open(Page.SplitWidth) })
+                             // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano button in the strip.
+                             Rule(); Toggle(stringResource(R.string.hexplus_ai_button), stringResource(R.string.hexplus_ai_button_detail),
+                                 aiQuickFix) { typing.aiQuickFix = it }
+@@ -901,6 +907,14 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             Entry(stringResource(it.label), value = if (it == height) "✓" else "", action = { typing.height = it; open(Page.Keyboard) })
+                         }
+                     }
++                    Page.SplitWidth -> Card {
++                        UnfoldedWidth.SPLIT_HALF_OPTIONS.forEachIndexed { i, dp ->
++                            if (i != 0) Rule()
++                            Entry(stringResource(R.string.hexplus_split_width_dp, dp),
++                                value = if (dp == splitHalfDp) "✓" else "",
++                                action = { typing.splitHalfDp = dp; open(Page.Keyboard) })
++                        }
++                    }
+                     Page.KeyColors -> Card {
+                         KeyColor.entries.forEachIndexed { i, it ->
+                             if (i != 0) Rule()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 5965c68e4..10db1c7b4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -175,7 +175,7 @@ class HexKeyboard : InputMethodService() {
+         }
+         if (key == TypingPreferences.PASSWORD_MANAGER_SUGGESTIONS) clearInline()
+         if (key == TypingPreferences.HEIGHT) resize()
+-        if (key == TypingPreferences.UNFOLDED_WIDTH) relayout()
++        if (key == TypingPreferences.UNFOLDED_WIDTH || key == TypingPreferences.SPLIT_HALF_DP) relayout()
+         if (key == TypingPreferences.ADAPTIVE_TOUCH) engine.adaptiveTouchChanged()
+         if (key == TypingPreferences.FAST_TAPS) engine.fastTapsChanged()
+         if (key == TypingPreferences.FAST_TAPS_GAIN) engine.fastTapsGainChanged(feedback.fastTapsGain)
+@@ -526,10 +526,11 @@ class HexKeyboard : InputMethodService() {
+         currentSubtype = newSubtype
+         modeChanged(newSubtype)
+     }
+-    /** Hex+ › Unfolded width changed: rebuild the keyboard at once unless a dictation is running. */
++    /** Hex+ › Unfolded width or Split half width changed: rebuild the keyboard at once unless a dictation is running. */
+     internal fun relayout() {
+         val old = view ?: return
+-        if (old.unfolded == feedback.unfoldedWidth || capture.phase != SpeechPhase.Idle) return
++        if ((old.unfolded == feedback.unfoldedWidth && old.splitHalfDp == feedback.splitHalfDp) ||
++            capture.phase != SpeechPhase.Idle) return
+         rebuildView()
+     }
+ 
+@@ -593,7 +594,7 @@ class HexKeyboard : InputMethodService() {
+         // Settings › Keyboard › Height or Labs › Keyboard › Key colors changed while a dictation ran: the new keys
+         // now, before they show. Labs › Keyboard › Hardware keyboard's lab may have changed too: the strip or the keys.
+         if (view?.sized(feedback.height) == false || view?.colored(feedback.drawnKeyColor) == false ||
+-            (view != null && view?.unfolded != feedback.unfoldedWidth) ||
++            (view != null && (view?.unfolded != feedback.unfoldedWidth || view?.splitHalfDp != feedback.splitHalfDp)) ||
+             (view != null && view?.compact != hardwareStrip())) setInputView(inputView())
+         view?.cancelGestures()
+         // Another type in the same box: back to its keys, as a new field opens (configureTyping draws them).
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index adf732661..9b999d40e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -35,6 +35,7 @@ import ly.anoma.hex.typing.KeyPoint
+ import ly.anoma.hex.typing.KeyRect
+ import ly.anoma.hex.typing.TouchPlane
+ import ly.anoma.hex.typing.TypingWord
++import ly.anoma.hex.typing.UnfoldedWidth
+ import ly.anoma.hex.useInter
+ import kotlin.math.roundToInt
+ 
+@@ -105,14 +106,16 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private var grid: KeyGrid? = null
+     private var pendingAccents: Runnable? = null
+     private val rows = LinearLayout(context)
+-    /** Hex+ › Unfolded width › Split on a wide screen: the gap between the keys' two halves, each half a phone's thumb
+-     * reach wide; 0 everywhere else. */
+-    private val split: Int = run {
+-        val metrics = resources.displayMetrics
+-        if (ime.feedback.unfoldedWidth != ly.anoma.hex.typing.UnfoldedWidth.Split ||
+-            resources.configuration.smallestScreenWidthDp < ly.anoma.hex.typing.UnfoldedWidth.WIDE_DP) 0
+-        else (metrics.widthPixels - 2 * ly.anoma.hex.typing.UnfoldedWidth.SPLIT_HALF_DP * metrics.density).toInt().coerceAtLeast(0)
+-    }
++    /** Hex+ › Unfolded width › Split on a wide screen: the gap between the keys' two halves, each half [splitHalfDp]
++     * wide; 0 everywhere else. */
++    private val splitHalfDp: Int = ime.feedback.splitHalfDp
++    private val split: Int = UnfoldedWidth.splitGapPx(
++        ime.feedback.unfoldedWidth,
++        resources.configuration.smallestScreenWidthDp,
++        resources.displayMetrics.widthPixels,
++        resources.displayMetrics.density,
++        splitHalfDp,
++    )
+     private val bottom = KeyRowLayout(context, 10f, side, gap, insetTop, insetBottom + bottomExtra, split)
+     private val modeKey: KeyCap
+     private val enterKey: KeyCap
+@@ -1277,8 +1280,13 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             val top = (cap.parent as View).top
+             KeyRect(cap.left.toDouble(), (top + cap.top).toDouble(), cap.right.toDouble(), (top + cap.bottom).toDouble())
+         }
++        val splitTag = when {
++            split <= 0 -> ""
++            splitHalfDp == UnfoldedWidth.SPLIT_HALF_DP -> "|split"
++            else -> "|split-$splitHalfDp"
++        }
+         val signature = "${(width / density / 10).roundToInt()}|${if (landscape) "landscape" else "portrait"}|" +
+-            (if (current?.digits != null) "digits" else "") + if (split > 0) "|split" else ""
++            (if (current?.digits != null) "digits" else "") + splitTag
+         return TouchPlane(signature, keys.map { it.key }.toCharArray(), caps.toTypedArray(), cells.toTypedArray(),
+             keys.map { (c, _) -> lines.indexOfFirst { c in it } }.toIntArray(), pitchX, pitchY)
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 909a1a43d..cc19c7a27 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -56,9 +56,11 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         status(SpeechPhase.Idle, context.getString(if (compact) R.string.keyboard_hint_hardware else R.string.keyboard_hint_hold))
+     }
+ 
+-    /** Hex+ › Keyboard › Unfolded width as these keys were built: another choice builds a new view. */
++    /** Hex+ › Keyboard › Unfolded width and Split half width as these keys were built: another choice builds a new view. */
+     val unfolded: UnfoldedWidth get() = unfoldedChoice
+     private val unfoldedChoice = ime.feedback.unfoldedWidth
++    val splitHalfDp: Int get() = splitHalfChoice
++    private val splitHalfChoice = ime.feedback.splitHalfDp
+     /** The side paddings that keep the keys a phone's width on a wide screen, beside the system's own [left] and [right]. */
+     private fun unfoldedSides(left: Int, right: Int): Pair<Int, Int> {
+         if (unfoldedChoice == UnfoldedWidth.Full || unfoldedChoice == UnfoldedWidth.Split || resources.configuration.smallestScreenWidthDp < UnfoldedWidth.WIDE_DP)
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 878dd18d0..b01c3b1c3 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -275,6 +275,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var unfoldedWidth: UnfoldedWidth
+         get() = UnfoldedWidth.of(prefs.getString(UNFOLDED_WIDTH, null))
+         set(value) { prefs.edit().putString(UNFOLDED_WIDTH, value.key).apply() }
++    /** Hex+ › Keyboard › Split half width: width of each half in Split layout (240, 260, 280 or 300 dp; default 280). */
++    var splitHalfDp: Int
++        get() = UnfoldedWidth.clampSplitHalfDp(prefs.getInt(SPLIT_HALF_DP, UnfoldedWidth.SPLIT_HALF_DP))
++        set(value) { prefs.edit().putInt(SPLIT_HALF_DP, UnfoldedWidth.clampSplitHalfDp(value)).apply() }
+     /** Hex+ › Screenshots in clipboard: the Clipboard page shows the last hour's screenshots. Off by default. */
+     var screenshotsInClipboard: Boolean
+         get() = prefs.getBoolean(SCREENSHOTS_IN_CLIPBOARD, false)
+@@ -339,6 +343,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val SUGGEST_SWEAR_WORDS = "suggestSwearWords"
+         const val NUMBER_ROW = "numberRow"
+         const val UNFOLDED_WIDTH = "hexPlusUnfoldedWidth"
++        const val SPLIT_HALF_DP = "hexPlusSplitHalfDp"
+         const val SCREENSHOTS_IN_CLIPBOARD = "hexPlusScreenshots"
+         const val AI_QUICK_FIX = "hexPlusAiQuickFix"
+         const val AI_GEMINI_FALLBACK = "hexPlusAiGeminiFallback"
+@@ -415,5 +420,13 @@ internal enum class UnfoldedWidth(val key: String) {
+         const val KEYS_DP = 430
+         /** Split: each half's width, about a thumb's reach. */
+         const val SPLIT_HALF_DP = 280
++        /** Split: supported per-half widths in dp. */
++        val SPLIT_HALF_OPTIONS = listOf(240, 260, 280, 300)
++        fun clampSplitHalfDp(dp: Int) = if (dp in SPLIT_HALF_OPTIONS) dp else SPLIT_HALF_DP
++        /** Empty gap between the two halves in pixels for Split layout on a wide screen, or 0 otherwise. */
++        fun splitGapPx(width: UnfoldedWidth, smallestScreenWidthDp: Int, widthPx: Int, density: Float, halfDp: Int): Int {
++            if (width != Split || !applies(smallestScreenWidthDp)) return 0
++            return (widthPx - 2f * clampSplitHalfDp(halfDp) * density).toInt().coerceAtLeast(0)
++        }
+     }
+ }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 7a43c6120..8c6ecfbdd 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -122,6 +122,9 @@
+     <string name="hexplus_unfolded_right" translatable="false">Right</string>
+     <string name="hexplus_unfolded_split" translatable="false">Split</string>
+     <string name="hexplus_layout_menu" translatable="false">Layout</string>
++    <string name="hexplus_split_width" translatable="false">Split half width</string>
++    <string name="hexplus_split_width_detail" translatable="false">Width of each half in Split layout</string>
++    <string name="hexplus_split_width_dp" translatable="false">%1$d dp</string>
+     <string name="hexplus_screenshots" translatable="false">Screenshots in clipboard</string>
+     <string name="hexplus_screenshots_detail" translatable="false">The Clipboard page shows screenshots from the last hour. Tap one to paste it. Needs access to your photos</string>
+     <string name="hexplus_screenshot" translatable="false">Screenshot</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/typing/UnfoldedWidthTest.kt b/android/app/src/test/java/ly/anoma/hex/typing/UnfoldedWidthTest.kt
+index dc421906d..2da87faf7 100644
+--- a/android/app/src/test/java/ly/anoma/hex/typing/UnfoldedWidthTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/typing/UnfoldedWidthTest.kt
+@@ -37,4 +37,29 @@ class UnfoldedWidthTest {
+         assertEquals(UnfoldedWidth.Full, UnfoldedWidth.of(null))
+         assertEquals(UnfoldedWidth.Full, UnfoldedWidth.of("unknown"))
+     }
++
++    @Test
++    fun clampSplitHalfDpAcceptsSupportedOptionsAndDefaultsTo280() {
++        assertEquals(listOf(240, 260, 280, 300), UnfoldedWidth.SPLIT_HALF_OPTIONS)
++        for (dp in UnfoldedWidth.SPLIT_HALF_OPTIONS) {
++            assertEquals(dp, UnfoldedWidth.clampSplitHalfDp(dp))
++        }
++        assertEquals(280, UnfoldedWidth.clampSplitHalfDp(0))
++        assertEquals(280, UnfoldedWidth.clampSplitHalfDp(250))
++        assertEquals(280, UnfoldedWidth.clampSplitHalfDp(400))
++    }
++
++    @Test
++    fun splitGapPxUsesConfiguredHalfWidthOnWideScreens() {
++        // 800 dp wide screen at density 2.0 = 1600 px
++        assertEquals(640, UnfoldedWidth.splitGapPx(UnfoldedWidth.Split, 700, 1600, 2f, 240))
++        assertEquals(560, UnfoldedWidth.splitGapPx(UnfoldedWidth.Split, 700, 1600, 2f, 260))
++        assertEquals(480, UnfoldedWidth.splitGapPx(UnfoldedWidth.Split, 700, 1600, 2f, 280))
++        assertEquals(400, UnfoldedWidth.splitGapPx(UnfoldedWidth.Split, 700, 1600, 2f, 300))
++        // Non-split or narrow screen returns 0
++        assertEquals(0, UnfoldedWidth.splitGapPx(UnfoldedWidth.Full, 700, 1600, 2f, 240))
++        assertEquals(0, UnfoldedWidth.splitGapPx(UnfoldedWidth.Split, 411, 1600, 2f, 240))
++        // Two 300 dp halves on a 580 dp screen width clamp to 0 instead of negative
++        assertEquals(0, UnfoldedWidth.splitGapPx(UnfoldedWidth.Split, 600, 1160, 2f, 300))
++    }
+ }
