@@ -1,0 +1,740 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 26bc4d26c..255a03895 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -280,6 +280,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     LaunchedEffect(page, learnFixes) { if (page != Page.Labs || !learnFixes) forgetting = false }
+     LaunchedEffect(page) { if (page != Page.Labs) resettingTouch = false }
+     val autoCapitalize = remember(revision) { typing.autoCapitalize }
++    val shiftRecase = remember(revision) { typing.shiftRecase }
+     val autocorrect = remember(revision) { typing.autocorrect }
+     val swearWords = remember(revision) { typing.suggestSwearWords }
+     val spatial = remember(revision) { typing.spatial }
+@@ -575,6 +576,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             }
+                             Rule(); Toggle(stringResource(R.string.settings_auto_capitalisation), stringResource(R.string.settings_auto_capitalisation_detail),
+                                 autoCapitalize) { typing.autoCapitalize = it }
++                            // Hex+ › Tap Shift to recase word: single tap capitalizes the word before the cursor; double-tap makes it ALL CAPS.
++                            Rule(); Toggle(stringResource(R.string.hexplus_shift_recase), stringResource(R.string.hexplus_shift_recase_detail),
++                                shiftRecase) { typing.shiftRecase = it }
+                             Rule(); Toggle(stringResource(R.string.settings_autocorrect), stringResource(R.string.settings_autocorrect_detail), autocorrect) { typing.autocorrect = it }
+                             // Shown under Autocorrect while it is on, as on iPhone (it was alone on an Experiments page, on by default).
+                             if (autocorrect) { Rule(); Toggle(stringResource(R.string.settings_spatial), stringResource(R.string.settings_spatial_detail), spatial) { typing.spatial = it } }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 6920fe9f5..a511a6e69 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -552,7 +552,11 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                                     roll.up(v)
+                                     val onto = slidOnto; endSlide()
+                                     if (onto != null && e.actionMasked == MotionEvent.ACTION_UP) typeSlid(onto, e)
+-                                    if (v.isPressed) { v.isPressed = false; ime.engine.shiftUp() }
++                                    if (v.isPressed) {
++                                        v.isPressed = false
++                                        if (e.actionMasked == MotionEvent.ACTION_CANCEL) ime.engine.cancelShift()
++                                        else ime.engine.shiftUp()
++                                    }
+                                 }
+                             }
+                         }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 00e65e96e..384902ff6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -178,6 +178,17 @@ internal class KeyboardEngine(
+     // closing mark); any delete, letter or other edit drops it, so holding Delete never teaches a typo.
+     private val kept = PendingKeep()
+     private val shift = ShiftState()
++    /** Hex+ › Shift recase: remembers the mode before Shift went down and a recent recased word for double-tap ALL CAPS. */
++    private var shiftModeBeforeDown: ShiftState.Mode? = null
++    private var shiftDownAt: Long = -1L
++    private data class RecasePending(
++        val word: String,
++        val trailing: String,
++        val anchor: String,
++        val at: Long,
++        val fromTapCapitalize: Boolean,
++    )
++    private var recasePending: RecasePending? = null
+     private var symbols = false
+     private var more = false
+     // A number, phone or date field's pad, or the number pad the symbol page's 1234 key opens.
+@@ -329,7 +340,7 @@ internal class KeyboardEngine(
+         fast = fastTaps()
+         pad = Pad.of(attribute.inputType)
+         symbols = pad != null
+-        more = false; shift.reset()
++        more = false; shift.reset(); clearShiftRecase()
+         selStart = attribute.initialSelStart; selEnd = attribute.initialSelEnd
+         refreshCaps(force = true)
+     }
+@@ -492,12 +503,25 @@ internal class KeyboardEngine(
+     /** Shift went down: it acts at once, so a held shift and a letter type a capital. */
+     fun shiftDown() {
+         if (symbols) return
+-        shift.down(clock()); showPlane()
++        shiftModeBeforeDown = shift.mode
++        shiftDownAt = clock()
++        shift.down(shiftDownAt); showPlane()
+     }
+-    /** Shift lifted: releases a held shift or tap, never toggling symbol pages. */
++    /** Shift lifted: releases a held shift or tap, never toggling symbol pages. With Hex+ Shift recase on,
++     * a clean tap right after a word (or its single trailing space) capitalizes it, and a quick double-tap
++     * makes it ALL CAPS without breaking normal Shift chords, selections, or Caps Lock. */
+     fun shiftUp() {
++        val beforeMode = shiftModeBeforeDown
++        val downAt = shiftDownAt
++        val chorded = shift.typedDuringHold
++        shiftModeBeforeDown = null
++        shiftDownAt = -1L
+         val was = shift.uppercase
+         shift.up()
++        if (!symbols && !chorded && beforeMode != null && tryShiftRecase(beforeMode, downAt)) {
++            showPlane()
++            return
++        }
+         if (!symbols && was != shift.uppercase) showPlane()
+     }
+     /** Symbol page switch (=< and ?123 on row 3 of the symbol pages). */
+@@ -508,6 +532,7 @@ internal class KeyboardEngine(
+     }
+     /** Cancels a held shift without locking or toggling symbol pages. */
+     fun cancelShift() {
++        clearShiftRecase()
+         if (!shift.held) return
+         val was = shift.uppercase
+         shift.typed()
+@@ -515,9 +540,115 @@ internal class KeyboardEngine(
+         if (!shift.locked) shift.auto(capsWanted())
+         if (!symbols && was != shift.uppercase) showPlane()
+     }
++    private fun clearShiftRecase() {
++        shiftModeBeforeDown = null
++        shiftDownAt = -1L
++        recasePending = null
++    }
++    private fun tryShiftRecase(beforeMode: ShiftState.Mode, downAt: Long): Boolean {
++        if (!feedback.shiftRecase || secure || keyEventEditor || emojiQuery != null || pad != null || !target.connected) {
++            recasePending = null
++            return false
++        }
++        // Only when nothing is selected; never while unlocking Caps Lock.
++        if (hasSelection() || beforeMode == ShiftState.Mode.Locked) {
++            recasePending = null
++            return false
++        }
++        val pending = recasePending
++        // Avoid reading the editor at all when turning off a manual Shift with no pending recase candidate.
++        if (beforeMode != ShiftState.Mode.Off && pending == null) return false
++        val lang = layoutLanguage().layoutCode
++        val b = before()
++
++        // Second tap right after Tap-1 capitalized a word -> ALL CAPS.
++        if (pending != null && pending.fromTapCapitalize &&
++            downAt - pending.at <= ShiftRecase.DOUBLE_TAP_MS &&
++            sameAnchor(pending.anchor, b)) {
++            recasePending = null
++            val upper = ShiftRecase.allCaps(pending.word, lang)
++            if (upper != pending.word && applyShiftRecase(pending.word, upper, pending.trailing, b)) {
++                shift.reset()
++                return true
++            }
++            return false
++        }
++
++        // Quick double-tap directly after an already-capitalized word (no trailing space) -> ALL CAPS.
++        if (pending != null && !pending.fromTapCapitalize &&
++            shift.locked &&
++            downAt - pending.at < ShiftState.DOUBLE_TAP_MS &&
++            sameAnchor(pending.anchor, b)) {
++            recasePending = null
++            val upper = ShiftRecase.allCaps(pending.word, lang)
++            if (upper != pending.word && applyShiftRecase(pending.word, upper, pending.trailing, b)) {
++                shift.reset()
++                return true
++            }
++            return false
++        }
++
++        // Turning off an already-active Shift never recases.
++        if (beforeMode != ShiftState.Mode.Off) {
++            recasePending = null
++            return false
++        }
++
++        recasePending = null
++        val targetWord = ShiftRecase.findTarget(b, { target.after(1) }, lang) ?: return false
++        return when (targetWord.kind) {
++            ShiftRecase.CaseKind.LowerOrMixed -> {
++                val cap = ShiftRecase.capitalize(targetWord.word, lang)
++                if (cap == targetWord.word || !applyShiftRecase(targetWord.word, cap, targetWord.trailing, b)) {
++                    false
++                } else {
++                    val afterBefore = advanceBefore(b, targetWord.oldText.length, cap + targetWord.trailing)
++                    if (ShiftRecase.allCaps(cap, lang) != cap) {
++                        recasePending = RecasePending(cap, targetWord.trailing, afterBefore, downAt, fromTapCapitalize = true)
++                    }
++                    shift.reset()
++                    true
++                }
++            }
++            ShiftRecase.CaseKind.Capitalized -> {
++                // Already capitalized: keep normal Shift On so typing a capitalized next word works;
++                // when directly after the word (no trailing space), allow a quick double-tap for ALL CAPS.
++                if (targetWord.trailing.isEmpty() && ShiftRecase.allCaps(targetWord.word, lang) != targetWord.word) {
++                    recasePending = RecasePending(targetWord.word, "", b, downAt, fromTapCapitalize = false)
++                }
++                false
++            }
++            ShiftRecase.CaseKind.AllCaps -> false
++        }
++    }
++    private fun applyShiftRecase(oldWord: String, newWord: String, trailing: String, b: String): Boolean {
++        val oldText = oldWord + trailing
++        val newText = newWord + trailing
++        val activeWord = word?.takeIf { trailing.isEmpty() && it.token.isNotEmpty() && wordBeforeCursorMatches(it, b) }
++        val savedPrefix = if (activeWord != null) b.dropLast(oldWord.length).takeLast(40) else null
++        val caretBase = if (expectedCaret >= 0) expectedCaret else selStart
++        if (!replace(oldText, newText)) return false
++        edited()
++        clearSpaces()
++        undo = null
++        kept.drop()
++        adaptive?.forget()
++        if (caretBase >= 0) recordExpectedCaret(caretBase + newText.length - oldText.length)
++        val afterBefore = advanceBefore(b, oldText.length, newText)
++        if (activeWord != null && savedPrefix != null) {
++            prefix = savedPrefix
++            activeWord.restored(newWord, savedPrefix)
++            showSuggestions(activeWord)
++        } else {
++            resetTyping()
++            if (trailing.isNotEmpty()) showPredictions(afterBefore) else showStrip(emptyList())
++        }
++        return true
++    }
+     /** ?123 and ABC. A word being typed goes along, as on Gboard and iPhone Hex: its strip stays, a mark on the
+      * symbol page ends it as on the letters ("teh" ?123 "?" is "the?"), and back on the letters it goes on. */
+     fun mode() {
++        clearShiftRecase()
+         if (shift.held) {
+             shift.typed()
+             shift.up()
+@@ -531,13 +662,14 @@ internal class KeyboardEngine(
+     /** Back to the letters page from wherever (the emoji panel's and the symbol pad's ABC). */
+     fun letters() {
+         if (pad == null && !symbols) return
++        clearShiftRecase()
+         adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
+         pad = null; symbols = false; more = false; shift.forgetTap(); showPlane()
+     }
+     /** A pad's own switches: the phone pad's symbols and back, the symbol page's 1234 key. */
+-    fun pad(next: Pad) { adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList()); pad = next; symbols = true; more = false; showPlane() }
++    fun pad(next: Pad) { clearShiftRecase(); adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList()); pad = next; symbols = true; more = false; showPlane() }
+     /** The symbol pad's !?#: back to the symbol page. */
+-    fun symbolsPage() { adaptive?.forget(); resetTyping(); pad = null; symbols = true; more = false; showPlane() }
++    fun symbolsPage() { clearShiftRecase(); adaptive?.forget(); resetTyping(); pad = null; symbols = true; more = false; showPlane() }
+     private fun resetTyping() {
+         endComposing()
+         cancelChip(); word?.reset(); undo = null; expectedCaret = -1; pendingCarets.clear(); prefix = ""; kept.drop()
+@@ -1354,6 +1486,7 @@ internal class KeyboardEngine(
+         tracker.finish(); main?.removeCallbacks(checkDictation)
+         adaptive?.forget(); adaptive?.save()
+         shift.reset()
++        clearShiftRecase()
+         edited(); resetTyping(); clearSpaces(); word = null; showStrip(emptyList())
+     }
+ 
+@@ -1470,6 +1603,7 @@ internal class KeyboardEngine(
+     private fun edited() {
+         afterRead = false
+         edits++
++        recasePending = null
+         if (dictated != null) offerUndo(null); continuation.clear(); forgetSwipe(); retries.forget()
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ShiftRecase.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ShiftRecase.kt
+new file mode 100644
+index 000000000..69f036aac
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ShiftRecase.kt
+@@ -0,0 +1,86 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.speech.LetterCase
++
++/** Hex+ › Shift recase: identifies a standalone word immediately before the cursor (directly, or
++ * followed by a single trailing space) and computes its Capitalized or ALL CAPS form without
++ * disturbing normal Shift chords, selections, or Caps Lock. */
++internal object ShiftRecase {
++    /** Window after a single-tap capitalization during which a second Shift tap makes the same word ALL CAPS. */
++    const val DOUBLE_TAP_MS = 500L
++
++    enum class CaseKind { LowerOrMixed, Capitalized, AllCaps }
++
++    data class Target(
++        val word: String,
++        val trailing: String,
++        val kind: CaseKind,
++    ) {
++        /** Exact text before the cursor to replace (the word plus its optional single trailing space). */
++        val oldText: String get() = word + trailing
++    }
++
++    /** Finds a recaseable word ending [before] (either directly or after a single space). [after] is
++     * queried lazily only when there is no trailing space, so normal Shift taps avoid extra IPC. */
++    fun findTarget(before: String, after: () -> String?, language: String?): Target? {
++        if (before.isEmpty()) return null
++        val trailing = if (before.endsWith(' ')) " " else ""
++        val end = before.length - trailing.length
++        if (end <= 0) return null
++        // Multiple trailing spaces are not "just its trailing space".
++        if (trailing.isNotEmpty() && before[end - 1].isWhitespace()) return null
++        if (!before[end - 1].isLetter()) return null
++        // When directly after a word, refuse to recase if the cursor sits inside a word.
++        if (trailing.isEmpty()) {
++            val next = after()?.firstOrNull()
++            if (next != null && (next.isLetterOrDigit() || next == '\'' || next == '\u2019' || next == '_')) return null
++        }
++        var start = end
++        while (start > 0) {
++            val ch = before[start - 1]
++            if (ch.isLetter()) {
++                start--
++            } else if ((ch == '\'' || ch == '\u2019') && start - 2 >= 0 && before[start - 2].isLetter()) {
++                start--
++            } else {
++                break
++            }
++        }
++        if (start == end) return null
++        if (start > 0 && !isAllowedPrefix(before[start - 1])) return null
++        val word = before.substring(start, end)
++        val kind = classify(word, language) ?: return null
++        return Target(word, trailing, kind)
++    }
++
++    /** Characters that may legally precede a standalone word (whitespace or opening punctuation). */
++    private fun isAllowedPrefix(ch: Char): Boolean =
++        ch.isWhitespace() || ch in "([{\"'\u201C\u2018\u00BF\u00A1-\u2013\u2014"
++
++    /** Classifies [word], or returns null when it has no cased letters (such as Arabic). */
++    fun classify(word: String, language: String?): CaseKind? {
++        if (word.none(Char::isLetter)) return null
++        val upper = allCaps(word, language)
++        val lower = word.lowercase(LetterCase.locale(language))
++        if (upper == lower) return null
++        if (word == upper) return CaseKind.AllCaps
++        val cap = capitalize(word, language)
++        if (word == cap) return CaseKind.Capitalized
++        return CaseKind.LowerOrMixed
++    }
++
++    /** Capitalizes the first letter of [word] and lowercases the rest, following [language]'s case rules. */
++    fun capitalize(word: String, language: String?): String {
++        val firstLetter = word.indexOfFirst(Char::isLetter)
++        if (firstLetter < 0) return word
++        val locale = LetterCase.locale(language)
++        val head = word.substring(0, firstLetter)
++        val first = LetterCase.upper(word[firstLetter], language)
++        val tail = word.substring(firstLetter + 1).lowercase(locale)
++        return head + first + tail
++    }
++
++    /** Converts [word] to ALL CAPS, following [language]'s case rules. */
++    fun allCaps(word: String, language: String?): String =
++        word.uppercase(LetterCase.locale(language))
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ShiftState.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ShiftState.kt
+index eaa0fcfbb..254001d7a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ShiftState.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ShiftState.kt
+@@ -16,6 +16,7 @@ internal class ShiftState {
+ 
+     val uppercase get() = mode != Mode.Off || held
+     val locked get() = mode == Mode.Locked
++    val typedDuringHold get() = typedWhileHeld
+ 
+     fun down(now: Long) {
+         held = true; typedWhileHeld = false
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 442cb028b..03d8a03f0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -54,6 +54,11 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var flickDownSymbols: Boolean
+         get() = prefs.getBoolean(FLICK_DOWN_SYMBOLS, false)
+         set(value) { prefs.edit().putBoolean(FLICK_DOWN_SYMBOLS, value).apply() }
++    /** Hex+ › Keyboard › Tap Shift to recase word: tapping Shift right after a word (or its single trailing space)
++     * capitalizes it; double-tapping makes it ALL CAPS. Off by default. */
++    var shiftRecase: Boolean
++        get() = prefs.getBoolean(SHIFT_RECASE, false)
++        set(value) { prefs.edit().putBoolean(SHIFT_RECASE, value).apply() }
+     /** Hex+ › Keyboard › Subtle haptics: lighter ticks for typing with distinct confirmation cues for Enter and layout changes. Off by default. */
+     var subtleHaptics: Boolean
+         get() = prefs.getBoolean(SUBTLE_HAPTICS, false)
+@@ -409,6 +414,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val EXPRESSIVE_SHAPES = "hexPlusExpressiveShapes"
+         const val REFINED_SPACING = "hexPlusRefinedSpacing"
+         const val FLICK_DOWN_SYMBOLS = "hexPlusFlickDownSymbols"
++        const val SHIFT_RECASE = "hexPlusShiftRecase"
+         const val SUBTLE_HAPTICS = "hexPlusSubtleHaptics"
+         const val SCREENSHOTS_IN_CLIPBOARD = "hexPlusScreenshots"
+         const val ACTION_ROW = "hexPlusActionRow"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 66f0282b8..1c433ff60 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -279,6 +279,8 @@
+     <string name="hexplus_ai_gemini_auth" translatable="false">Check your Gemini API key in Settings</string>
+     <string name="hexplus_ai_gemini_rate_limit" translatable="false">Gemini rate limit reached. Try again later</string>
+     <string name="hexplus_ai_gemini_failed" translatable="false">Gemini request failed. Try again</string>
++    <string name="hexplus_shift_recase" translatable="false">Tap Shift to recase word</string>
++    <string name="hexplus_shift_recase_detail" translatable="false">Tap Shift after a word to capitalize it, or double-tap for ALL CAPS</string>
+     <string name="keyboard_height_extra_short">Extra short</string>
+     <string name="keyboard_height_short">Short</string>
+     <string name="keyboard_height_mid_short">Mid-short</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/ShiftRecaseTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/ShiftRecaseTest.kt
+new file mode 100644
+index 000000000..759d37503
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/ShiftRecaseTest.kt
+@@ -0,0 +1,338 @@
++package ly.anoma.hex.keyboard
++
++import android.content.SharedPreferences
++import android.text.InputType
++import android.view.inputmethod.EditorInfo
++import java.io.IOException
++import ly.anoma.hex.speech.Spoken
++import ly.anoma.hex.typing.Suggestion
++import ly.anoma.hex.typing.TypingPreferences
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class ShiftRecaseTest {
++    private class MemoryPrefs : SharedPreferences {
++        private val map = HashMap<String, Any?>()
++        override fun getAll(): MutableMap<String, *> = HashMap(map)
++        override fun getString(key: String?, defValue: String?): String? = map[key] as? String ?: defValue
++        @Suppress("UNCHECKED_CAST")
++        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
++            (map[key] as? Set<String>)?.toMutableSet() ?: defValues
++        override fun getInt(key: String?, defValue: Int): Int = map[key] as? Int ?: defValue
++        override fun getLong(key: String?, defValue: Long): Long = map[key] as? Long ?: defValue
++        override fun getFloat(key: String?, defValue: Float): Float = map[key] as? Float ?: defValue
++        override fun getBoolean(key: String?, defValue: Boolean): Boolean = map[key] as? Boolean ?: defValue
++        override fun contains(key: String?): Boolean = map.containsKey(key)
++        override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
++            private val edits = HashMap<String, Any?>()
++            private val removals = HashSet<String>()
++            private var clearAll = false
++            override fun putString(key: String?, value: String?) = apply { if (key != null) edits[key] = value }
++            override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { if (key != null) edits[key] = values?.toSet() }
++            override fun putInt(key: String?, value: Int) = apply { if (key != null) edits[key] = value }
++            override fun putLong(key: String?, value: Long) = apply { if (key != null) edits[key] = value }
++            override fun putFloat(key: String?, value: Float) = apply { if (key != null) edits[key] = value }
++            override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) edits[key] = value }
++            override fun remove(key: String?) = apply { if (key != null) removals += key }
++            override fun clear() = apply { clearAll = true }
++            override fun commit(): Boolean { apply(); return true }
++            override fun apply() {
++                if (clearAll) map.clear()
++                removals.forEach(map::remove)
++                map.putAll(edits)
++            }
++        }
++        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
++        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
++    }
++
++    private class FakeEditor(
++        initial: String = "",
++        selStart: Int = initial.length,
++        selEnd: Int = initial.length,
++    ) : KeyboardTextTarget {
++        val text = StringBuilder(initial)
++        var cursorStart = selStart
++        var cursorEnd = selEnd
++        override val connected = true
++
++        override fun before(length: Int): String =
++            text.substring(0, minOf(cursorStart, cursorEnd)).takeLast(length)
++
++        override fun after(length: Int): String =
++            text.substring(maxOf(cursorStart, cursorEnd), minOf(text.length, maxOf(cursorStart, cursorEnd) + length))
++
++        override fun selected(): String =
++            if (cursorStart == cursorEnd) "" else text.substring(minOf(cursorStart, cursorEnd), maxOf(cursorStart, cursorEnd))
++
++        override fun capsMode(mask: Int): Int {
++            val b = before(64)
++            return if (b.isEmpty() || b.endsWith(". ") || b.endsWith("\n")) mask else 0
++        }
++
++        override fun commit(text: String): Boolean {
++            val lo = minOf(cursorStart, cursorEnd)
++            val hi = maxOf(cursorStart, cursorEnd)
++            this.text.replace(lo, hi, text)
++            cursorStart = lo + text.length
++            cursorEnd = cursorStart
++            return true
++        }
++
++        override fun deleteBefore(length: Int): Boolean {
++            val lo = (cursorStart - length).coerceAtLeast(0)
++            text.delete(lo, cursorStart)
++            cursorStart = lo
++            cursorEnd = lo
++            return true
++        }
++
++        override fun deleteCodePointsBefore(count: Int): Boolean {
++            var idx = cursorStart
++            repeat(count) {
++                if (idx <= 0) return@repeat
++                idx = Character.offsetByCodePoints(text, idx, -1)
++            }
++            text.delete(idx, cursorStart)
++            cursorStart = idx
++            cursorEnd = idx
++            return true
++        }
++
++        override fun beginBatch() {}
++        override fun endBatch() {}
++        override fun setSelection(start: Int, end: Int): Boolean {
++            cursorStart = start.coerceIn(0, text.length)
++            cursorEnd = end.coerceIn(0, text.length)
++            return true
++        }
++        override fun performEditorAction(id: Int) = true
++        override fun defaultEditorAction() = true
++        override fun sendKey(code: Int) {}
++    }
++
++    private class RecordingSurface : KeyboardSurface {
++        var lastPage: KeyboardPage? = null
++        override fun showPage(page: KeyboardPage) { lastPage = page }
++        override fun shown(slots: List<Suggestion?>) {}
++        override fun undoDictation(shown: Boolean) {}
++    }
++
++    private class Harness(
++        initial: String = "",
++        selStart: Int = initial.length,
++        selEnd: Int = initial.length,
++        shiftRecase: Boolean = true,
++        inputType: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
++        language: Spoken = Spoken.English,
++    ) {
++        var now = 1000L
++        val prefs = TypingPreferences(MemoryPrefs()).apply {
++            this.shiftRecase = shiftRecase
++            this.autoCapitalize = true
++        }
++        val editor = FakeEditor(initial, selStart, selEnd)
++        val surface = RecordingSurface()
++        val engine = KeyboardEngine(
++            target = editor,
++            feedback = prefs,
++            layoutLanguage = { language },
++            typingLanguage = { null },
++            loadDecoder = { throw IOException("unused in test") },
++            clock = { now },
++            main = null,
++        ).apply {
++            this.surface = this@Harness.surface
++            val info = EditorInfo().apply {
++                this.inputType = inputType
++                initialSelStart = selStart
++                initialSelEnd = selEnd
++            }
++            startInput(info)
++        }
++
++        fun tapShift(advanceMs: Long = 0L) {
++            now += advanceMs
++            engine.shiftDown()
++            now += 40L
++            engine.shiftUp()
++        }
++    }
++
++    @Test
++    fun pureFindTargetMatchesWordDirectlyOrAfterSingleSpace() {
++        val direct = ShiftRecase.findTarget("say hello", { "" }, "en")
++        assertNotNull(direct)
++        assertEquals("hello", direct!!.word)
++        assertEquals("", direct.trailing)
++        assertEquals(ShiftRecase.CaseKind.LowerOrMixed, direct.kind)
++
++        val spaced = ShiftRecase.findTarget("say hello ", { "world" }, "en")
++        assertNotNull(spaced)
++        assertEquals("hello", spaced!!.word)
++        assertEquals(" ", spaced.trailing)
++        assertEquals(ShiftRecase.CaseKind.LowerOrMixed, spaced.kind)
++
++        val quoted = ShiftRecase.findTarget("(don't", { "." }, "en")
++        assertNotNull(quoted)
++        assertEquals("don't", quoted!!.word)
++        assertEquals("Don't", ShiftRecase.capitalize(quoted.word, "en"))
++        assertEquals("DON'T", ShiftRecase.allCaps(quoted.word, "en"))
++    }
++
++    @Test
++    fun pureFindTargetSkipsMidWordMultipleSpacesPunctuationIdentifiersAndCaseless() {
++        assertNull(ShiftRecase.findTarget("hel", { "lo" }, "en"))
++        assertNull(ShiftRecase.findTarget("hello  ", { "" }, "en"))
++        assertNull(ShiftRecase.findTarget("hello.", { "" }, "en"))
++        assertNull(ShiftRecase.findTarget("hello. ", { "" }, "en"))
++        assertNull(ShiftRecase.findTarget("hello\n", { "" }, "en"))
++        assertNull(ShiftRecase.findTarget("123", { "" }, "en"))
++        assertNull(ShiftRecase.findTarget("@handle", { "" }, "en"))
++        assertNull(ShiftRecase.findTarget("foo.bar", { "" }, "en"))
++        assertNull(ShiftRecase.findTarget("foo_bar", { "" }, "en"))
++        assertNull(ShiftRecase.findTarget("/path", { "" }, "en"))
++        assertNull(ShiftRecase.findTarget("مرحبا", { "" }, "ar"))
++    }
++
++    @Test
++    fun pureRecaseRespectsTurkishLocale() {
++        assertEquals("İstanbul", ShiftRecase.capitalize("istanbul", "tr"))
++        assertEquals("İSTANBUL", ShiftRecase.allCaps("İstanbul", "tr"))
++    }
++
++    @Test
++    fun settingOffByDefaultLeavesNormalShiftUnchanged() {
++        val h = Harness("say hello", shiftRecase = false)
++        assertFalse(h.prefs.shiftRecase)
++        h.tapShift()
++        assertEquals("say hello", h.editor.text.toString())
++        assertTrue(h.engine.uppercase)
++        assertFalse(h.surface.lastPage!!.locked)
++    }
++
++    @Test
++    fun singleTapCapitalizesAndDoubleTapAllCapsDirectlyAfterWord() {
++        val h = Harness("say hello")
++        assertFalse(h.engine.uppercase)
++
++        h.tapShift()
++        assertEquals("say Hello", h.editor.text.toString())
++        assertFalse(h.engine.uppercase)
++
++        h.tapShift(advanceMs = 150L)
++        assertEquals("say HELLO", h.editor.text.toString())
++        assertFalse(h.engine.uppercase)
++        assertFalse(h.surface.lastPage!!.locked)
++    }
++
++    @Test
++    fun singleTapCapitalizesAndDoubleTapAllCapsAfterSingleTrailingSpace() {
++        val h = Harness("say hello ")
++        assertFalse(h.engine.uppercase)
++
++        h.tapShift()
++        assertEquals("say Hello ", h.editor.text.toString())
++        assertFalse(h.engine.uppercase)
++
++        h.tapShift(advanceMs = 180L)
++        assertEquals("say HELLO ", h.editor.text.toString())
++        assertFalse(h.engine.uppercase)
++        assertFalse(h.surface.lastPage!!.locked)
++    }
++
++    @Test
++    fun pausingAfterCapitalizeLetsNextShiftActNormally() {
++        val h = Harness("say hello ")
++        h.tapShift()
++        assertEquals("say Hello ", h.editor.text.toString())
++        assertFalse(h.engine.uppercase)
++
++        // After the double-tap window expires, Shift acts normally on already-capitalized "Hello ".
++        h.tapShift(advanceMs = ShiftRecase.DOUBLE_TAP_MS + 100L)
++        assertEquals("say Hello ", h.editor.text.toString())
++        assertTrue(h.engine.uppercase)
++    }
++
++    @Test
++    fun alreadyCapitalizedWordDirectDoubleTapAllCapsWhileSpacedLocksCaps() {
++        val direct = Harness("Hello")
++        direct.tapShift()
++        assertEquals("Hello", direct.editor.text.toString())
++        assertTrue(direct.engine.uppercase)
++        direct.tapShift(advanceMs = 120L)
++        assertEquals("HELLO", direct.editor.text.toString())
++        assertFalse(direct.engine.uppercase)
++        assertFalse(direct.surface.lastPage!!.locked)
++
++        val spaced = Harness("Hello ")
++        spaced.tapShift()
++        assertEquals("Hello ", spaced.editor.text.toString())
++        assertTrue(spaced.engine.uppercase)
++        spaced.tapShift(advanceMs = 120L)
++        assertEquals("Hello ", spaced.editor.text.toString())
++        assertTrue(spaced.surface.lastPage!!.locked)
++    }
++
++    @Test
++    fun selectionNeverRecasesAndPreservesNormalShiftAndCapsLock() {
++        val h = Harness("say hello", selStart = 4, selEnd = 9)
++        h.tapShift()
++        assertEquals("say hello", h.editor.text.toString())
++        assertTrue(h.engine.uppercase)
++
++        h.tapShift(advanceMs = 120L)
++        assertEquals("say hello", h.editor.text.toString())
++        assertTrue(h.surface.lastPage!!.locked)
++    }
++
++    @Test
++    fun shiftChordDoesNotRecasePrecedingWord() {
++        val h = Harness("I met ")
++        h.engine.shiftDown()
++        assertTrue(h.engine.uppercase)
++        h.engine.type("A")
++        h.engine.shiftUp()
++        assertEquals("I met A", h.editor.text.toString())
++        assertFalse(h.engine.uppercase)
++    }
++
++    @Test
++    fun cancelledShiftAndUnlockingCapsLockNeverRecase() {
++        val h = Harness("say hello")
++        h.engine.shiftDown()
++        h.engine.cancelShift()
++        assertEquals("say hello", h.editor.text.toString())
++
++        // In empty field, double-tap engages Caps Lock, then typing lowercase doesn't trigger recase on unlock.
++        val caps = Harness("")
++        // Empty field has auto-cap On; tap once to turn Off, then double-tap to lock.
++        caps.tapShift()
++        assertFalse(caps.engine.uppercase)
++        caps.tapShift(advanceMs = 400L)
++        caps.tapShift(advanceMs = 100L)
++        assertTrue(caps.surface.lastPage!!.locked)
++        caps.editor.text.append("hello")
++        caps.editor.cursorStart = 5
++        caps.editor.cursorEnd = 5
++        caps.tapShift(advanceMs = 400L)
++        assertEquals("hello", caps.editor.text.toString())
++        assertFalse(caps.engine.uppercase)
++        assertFalse(caps.surface.lastPage!!.locked)
++    }
++
++    @Test
++    fun passwordFieldNeverRecases() {
++        val h = Harness(
++            initial = "secret",
++            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
++        )
++        h.tapShift()
++        assertEquals("secret", h.editor.text.toString())
++        assertTrue(h.engine.uppercase)
++    }
++}

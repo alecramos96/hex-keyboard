@@ -47,6 +47,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 
 ## Changelog (newest first)
 
+- 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `42-shift-recase`. Opt-in Tap Shift to recase word toggle under Keyboard settings: tapping Shift right after a word (or its single trailing space) capitalizes it and double-tapping makes it ALL CAPS, only when nothing is selected, preserving normal Shift chords and Caps Lock.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `41-per-app-profiles`. Minimal per-app profiles keyed by EditorInfo.packageName: remember or override unfolded layout, keyboard height and action row on/off from the Hex menu's This app page, with a Settings › Keyboard › Per-app profiles list to inspect and clear overrides.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `40-letter-hotkeys`. Opt-in per-letter long-press hotkeys under Keyboard › Letter hotkeys to run AI Quick Fix, AI Rewrite tones or insert a saved snippet; unassigned letters keep default secondary symbols and accents without affecting flick-down symbols or swipe typing.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `39-snippets`. User-saved on-device text snippets with an add/edit/remove editor under Keyboard › Snippets, insertion from the Action row, strip tools or Hex menu, and optional space-triggered keyword expansion, stored locally and excluded from cloud backup.
