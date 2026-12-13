@@ -1,0 +1,148 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexType.kt b/android/app/src/main/java/ly/anoma/hex/HexType.kt
+index c09892144..e42aae922 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexType.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexType.kt
+@@ -39,15 +39,30 @@ internal val hexTypography = Typography().run {
+     )
+ }
+ 
++/** Hex+ › Typographic weights for the bundled Inter Variable font across keys and suggestion strip. */
++internal object HexWeights {
++    const val LETTER = 450
++    const val FUNCTION = 550
++    const val SUGGESTION = 500
++    const val CORRECTION = 600
++
++    /** Letters and character keys use 450; function labels (?123, ABC, Enter text, Tab) use 550. */
++    fun forKeyLabel(nominalSizeDp: Float): Int = if (nominalSizeDp >= 20f) LETTER else FUNCTION
++
++    /** Automatic correction in the strip uses 600; other suggestions use 500. */
++    fun forSuggestion(isCorrection: Boolean): Int = if (isCorrection) CORRECTION else SUGGESTION
++}
++
+ // Android supplies missing script/emoji glyphs; all Hex-owned Latin labels use the same resource.
+ // One typeface per weight: fontVariationSettings on each label made a new native typeface every time the keys
+ // were drawn, and the keyboard's native memory grew with each field it opened in.
+ private val interWeights = HashMap<Int, Typeface>()
+ internal fun TextView.useInter(weight: Int) {
+-    typeface = interWeights.getOrPut(weight) {
++    val target = interWeights.getOrPut(weight) {
+         val font = NativeFont.Builder(resources, R.font.inter_variable).setWeight(weight)
+             .setFontVariationSettings("'wght' $weight, 'opsz' 14").build()
+         Typeface.CustomFallbackBuilder(NativeFontFamily.Builder(font).build()).setSystemFallback("sans-serif").build()
+     }
+-    fontFeatureSettings = "tnum"
++    if (typeface !== target) typeface = target
++    if (fontFeatureSettings != "tnum") fontFeatureSettings = "tnum"
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index 6e328b9c9..884ef7cfa 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityNodeInfo
+ import android.widget.FrameLayout
+ import android.widget.ImageView
+ import android.widget.TextView
++import ly.anoma.hex.HexWeights
+ import ly.anoma.hex.useInter
+ import kotlin.math.roundToInt
+ 
+@@ -177,7 +178,7 @@ internal class KeyCaps(private val context: Context, val paints: KeyPaints, priv
+         val c = KeyCap(context, fill, paints, desc, haptics, clickPercent, vibrationPercent, shape.radiusDp(expressiveShapes), click)
+         c.labelSize = size; c.labelBase = labelBase
+         c.label = TextView(context).apply {
+-            text = s; useInter(if (size >= 20f) 400 else 500)
++            text = s; useInter(HexWeights.forKeyLabel(size))
+             gravity = Gravity.CENTER; includeFontPadding = false
+             maxLines = 1; setTextColor(ink)
+             c.face.addView(this, FrameLayout.LayoutParams(-1, -1))
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index ba63d475c..81a209381 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -27,6 +27,7 @@ import android.widget.ScrollView
+ import android.widget.TextView
+ import androidx.core.view.children
+ import androidx.emoji2.emojipicker.EmojiPickerView
++import ly.anoma.hex.HexWeights
+ import ly.anoma.hex.R
+ import ly.anoma.hex.speech.DictationLanguage
+ import ly.anoma.hex.speech.LetterCase
+@@ -253,7 +254,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         emojiKey = caps.icon(R.drawable.ic_emoji, context.getString(R.string.keyboard_emoji), caps.key,
+             { if (current?.symbols == true) ime.engine.pad(Pad.Symbols) else host.openEmoji() }, shape = KeyShape.Modifier)
+         emojiKey.face.addView(TextView(context).apply {
+-            text = context.getString(R.string.keyboard_pad_label); setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13f); useInter(500); setTextColor(ink)
++            text = context.getString(R.string.keyboard_pad_label); setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13f); useInter(HexWeights.FUNCTION); setTextColor(ink)
+             gravity = Gravity.CENTER; includeFontPadding = false; setLineSpacing(0f, 0.9f); visibility = GONE
+         }, FrameLayout.LayoutParams(-1, -1))
+         emojiKey.textEntry = false
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 6fafbca09..97bcfea3d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -22,6 +22,7 @@ import android.widget.ImageView
+ import android.widget.LinearLayout
+ import android.widget.ProgressBar
+ import android.widget.TextView
++import ly.anoma.hex.HexWeights
+ import ly.anoma.hex.R
+ import ly.anoma.hex.speech.SpeechPhase
+ import ly.anoma.hex.typing.Suggestion
+@@ -169,7 +170,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             if (i > 0) slotRow.addView(dividers[i - 1].apply { setBackgroundColor(color(R.color.rule)) },
+                 LinearLayout.LayoutParams(maxOf(1, dp(1) / 2 + 1), dp(20)).apply { gravity = Gravity.CENTER_VERTICAL })
+             words[i].apply {
+-                useInter(450); gravity = Gravity.CENTER; setTextColor(ink); setTextSize(TypedValue.COMPLEX_UNIT_DIP, StripText.SIZE)
++                useInter(HexWeights.SUGGESTION); gravity = Gravity.CENTER; setTextColor(ink); setTextSize(TypedValue.COMPLEX_UNIT_DIP, StripText.SIZE)
+                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END; includeFontPadding = false
+                 setPadding(dp(10), 0, dp(10), 0); importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+             }
+@@ -238,7 +239,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         aiKey.visibility = GONE
+         idleRow.addView(aiKey, LinearLayout.LayoutParams(dp(38), -1))
+         menuKey.apply {
+-            useInter(550); gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
++            useInter(HexWeights.FUNCTION); gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
+             setOnClickListener { host.flushRollover(); if (choosing) host.closeMenu() else host.openMenu() }
+             setPadding(dp(8), 0, dp(8), 0); isFocusable = true; minimumWidth = dp(40)
+         }
+@@ -356,6 +357,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             val emoji = slot?.kind == Suggestion.Kind.Emoji
+             if (fix) chip = i
+             this.words[i].text = if (typed) context.getString(R.string.keyboard_literal, s) else s
++            this.words[i].useInter(HexWeights.forSuggestion(fix))
+             this.words[i].background = if (fix) shape(key, dp(15).toFloat()) else null
+             slotViews[i].contentDescription = when {
+                 s.isEmpty() -> null
+diff --git a/android/app/src/test/java/ly/anoma/hex/HexWeightsTest.kt b/android/app/src/test/java/ly/anoma/hex/HexWeightsTest.kt
+new file mode 100644
+index 000000000..a4dcfd0ae
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/HexWeightsTest.kt
+@@ -0,0 +1,25 @@
++package ly.anoma.hex
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class HexWeightsTest {
++    @Test
++    fun keyLabelWeightsFollowTypographySpec() {
++        assertEquals(450, HexWeights.LETTER)
++        assertEquals(550, HexWeights.FUNCTION)
++        assertEquals(450, HexWeights.forKeyLabel(26f))
++        assertEquals(450, HexWeights.forKeyLabel(21f))
++        assertEquals(550, HexWeights.forKeyLabel(17f))
++        assertEquals(550, HexWeights.forKeyLabel(15f))
++        assertEquals(550, HexWeights.forKeyLabel(14f))
++    }
++
++    @Test
++    fun suggestionWeightsFollowTypographySpec() {
++        assertEquals(500, HexWeights.SUGGESTION)
++        assertEquals(600, HexWeights.CORRECTION)
++        assertEquals(500, HexWeights.forSuggestion(isCorrection = false))
++        assertEquals(600, HexWeights.forSuggestion(isCorrection = true))
++    }
++}

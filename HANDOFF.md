@@ -47,6 +47,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 
 ## Changelog (newest first)
 
+- 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `21-typography`. Inter Variable weight scale: 450 letters, 550 function labels, 500 suggestions and 600 selected correction, keeping automatic label and strip fitting.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `20-refined-spacing`. Refined key spacing toggle under Keyboard settings (default on): 4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal-height portrait rows, preserving row pitch and compact layouts.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `19-key-shapes`. Expressive key shapes toggle under
   Keyboard settings (default on): 10 dp letters, 14 dp modifiers, pill Space and Enter; changes drawn faces only,
