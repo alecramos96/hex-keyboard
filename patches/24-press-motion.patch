@@ -1,0 +1,293 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index 884ef7cfa..cb4963b99 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -61,6 +61,33 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+             addState(intArrayOf(), shape(fill))
+         }
+     }
++    /** Hex+ › Compress the drawn key face to 96% on press and recover in 100 ms; respects disabled animations and never delays input. */
++    override fun dispatchSetPressed(pressed: Boolean) {
++        super.dispatchSetPressed(pressed)
++        animatePress(pressed)
++    }
++    private fun animatePress(pressed: Boolean) {
++        val enabled = KeyMotion.animationsEnabled()
++        val scale = KeyMotion.targetScale(pressed, enabled)
++        face.animate().cancel()
++        if (!enabled || pressed) {
++            face.scaleX = scale
++            face.scaleY = scale
++        } else if (face.scaleX != scale || face.scaleY != scale) {
++            face.animate()
++                .scaleX(scale)
++                .scaleY(scale)
++                .setDuration(KeyMotion.recoverDurationMs(true))
++                .setInterpolator(KeyMotion.recoverInterpolator)
++                .start()
++        }
++    }
++    override fun onDetachedFromWindow() {
++        face.animate().cancel()
++        face.scaleX = KeyMotion.REST_SCALE
++        face.scaleY = KeyMotion.REST_SCALE
++        super.onDetachedFromWindow()
++    }
+     // A tap as each key goes down, as on Gboard. The click is the system's own, so it follows Touch
+     // sounds as iPhone Hex's follows Keyboard clicks; Labs › Keyboard › Key click volume sets its level ([KeyClick]).
+     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt
+new file mode 100644
+index 000000000..71140ddfc
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt
+@@ -0,0 +1,73 @@
++package ly.anoma.hex.keyboard
++
++import android.animation.ValueAnimator
++import android.view.animation.DecelerateInterpolator
++
++/** Hex+ › Key press compression and strip state transition timings. Respects disabled system animations
++ * and never delays input dispatch. */
++internal object KeyMotion {
++    /** Key face scale while pressed (96%). */
++    const val PRESS_SCALE = 0.96f
++    const val REST_SCALE = 1f
++    /** Key face recovery duration after release, in ms. */
++    const val RECOVER_MS = 100L
++    /** Transition duration between strip states, in ms (150 to 180 ms). */
++    const val STRIP_TRANSITION_MS = 165L
++
++    val recoverInterpolator by lazy { DecelerateInterpolator() }
++    val stripInterpolator by lazy { DecelerateInterpolator() }
++
++    /** Target face scale for [pressed] given whether system animations are enabled. */
++    fun targetScale(pressed: Boolean, animationsEnabled: Boolean): Float =
++        if (pressed && animationsEnabled) PRESS_SCALE else REST_SCALE
++
++    /** Recovery duration in ms: 0 when animations are disabled. */
++    fun recoverDurationMs(animationsEnabled: Boolean): Long =
++        if (animationsEnabled) RECOVER_MS else 0L
++
++    /** Strip transition duration in ms: 0 when animations are disabled. */
++    fun stripDurationMs(animationsEnabled: Boolean): Long =
++        if (animationsEnabled) STRIP_TRANSITION_MS else 0L
++
++    /** Whether a strip transition should animate when moving from [previous] to [next]. */
++    fun shouldAnimateStrip(previous: StripState?, next: StripState, animationsEnabled: Boolean): Boolean =
++        animationsEnabled && previous != null && previous != next
++
++    fun animationsEnabled(): Boolean = ValueAnimator.areAnimatorsEnabled()
++}
++
++/** Mutually exclusive visual states of [StripView] used to animate state transitions without flashing on text updates. */
++internal enum class StripState {
++    Status,
++    Notice,
++    Undo,
++    UndoWithNote,
++    Inline,
++    Suggestions,
++    Tools,
++    Copy,
++    Recording;
++
++    companion object {
++        fun resolve(
++            idle: Boolean,
++            noted: Boolean,
++            undo: Boolean,
++            shared: Boolean,
++            chips: Boolean,
++            showSuggestions: Boolean,
++            hasTools: Boolean,
++            hasCopy: Boolean,
++        ): StripState = when {
++            !idle -> Recording
++            noted -> Notice
++            shared -> UndoWithNote
++            undo -> Undo
++            chips -> Inline
++            showSuggestions -> Suggestions
++            hasCopy -> Copy
++            hasTools -> Tools
++            else -> Status
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 592293007..1864c23e4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -16,7 +16,6 @@ import android.view.Gravity
+ import android.view.MotionEvent
+ import android.view.View
+ import android.view.ViewGroup
+-import android.view.animation.DecelerateInterpolator
+ import android.widget.FrameLayout
+ import android.widget.HorizontalScrollView
+ import android.widget.ImageView
+@@ -145,6 +144,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     /** Labs › Keyboard › Hex key on the left, as [placeHexKey] last laid the strip out. */
+     private var hexKeyLeft = false
+     private var reveal: ValueAnimator? = null
++    private var lastStripState: StripState? = null
+     private val holdHint = context.getString(R.string.keyboard_hint_hold)
+     var hint = holdHint
+         private set
+@@ -537,6 +537,61 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             else -> R.string.keyboard_menu_open
+         })
+         menuKey.contentDescription = context.getString(if (choosing) R.string.keyboard_menu_done else R.string.keyboard_menu)
++        transitionStrip(StripState.resolve(
++            idle = idle,
++            noted = noted,
++            undo = undo,
++            shared = shared,
++            chips = chips,
++            showSuggestions = show,
++            hasTools = tools.isNotEmpty(),
++            hasCopy = fresh != null,
++        ))
++    }
++
++    /** Hex+ › Smooth 165 ms fade transitions between strip states; respects disabled animations and never delays input. */
++    private fun transitionStrip(nextState: StripState) {
++        for (v in arrayOf<View>(statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow)) {
++            if (v.visibility != VISIBLE) { v.animate().cancel(); v.alpha = 1f }
++        }
++        val prevState = lastStripState
++        lastStripState = nextState
++        val enabled = KeyMotion.animationsEnabled()
++        if (!KeyMotion.shouldAnimateStrip(prevState, nextState, enabled)) {
++            if (!enabled) clearStripAnimations()
++            return
++        }
++        when (nextState) {
++            StripState.Status -> animateStripIn(statusText)
++            StripState.Notice -> animateStripIn(noticeRow)
++            StripState.Undo -> animateStripIn(undoBox)
++            StripState.UndoWithNote -> animateStripIn(undoBox, statusText)
++            StripState.Inline -> animateStripIn(inlineArea)
++            StripState.Suggestions -> animateStripIn(slotRow)
++            StripState.Tools -> animateStripIn(toolsRow)
++            StripState.Copy -> animateStripIn(copyRow)
++            StripState.Recording -> Unit
++        }
++    }
++
++    private fun animateStripIn(vararg views: View) {
++        val duration = KeyMotion.stripDurationMs(KeyMotion.animationsEnabled())
++        for (v in views) {
++            v.animate().cancel()
++            if (duration <= 0L) {
++                v.alpha = 1f
++            } else {
++                v.alpha = 0f
++                v.animate().alpha(1f).setDuration(duration).setInterpolator(KeyMotion.stripInterpolator).start()
++            }
++        }
++    }
++
++    private fun clearStripAnimations() {
++        for (v in arrayOf<View>(idleRow, statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow)) {
++            v.animate().cancel()
++            v.alpha = 1f
++        }
+     }
+     /** The copy chip shows [fresh] (or goes), and goes by itself once the copy is 2 minutes old. */
+     private fun showCopy(fresh: CopiedText?) {
+@@ -593,10 +648,11 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         mark.visibility = if (idle) VISIBLE else GONE
+         hexFace.background = pressable(hexAccent.fill, hexAccent.pressed)
+         well.clipBounds = null
+-        if (idle || !ValueAnimator.areAnimatorsEnabled()) return
++        if (!idle) lastStripState = StripState.Recording
++        if (idle || !KeyMotion.animationsEnabled()) { cancelKey.alpha = 1f; return }
+         cancelKey.alpha = 0f
+         reveal = ValueAnimator.ofFloat(0f, 1f).apply {
+-            duration = 240; interpolator = DecelerateInterpolator()
++            duration = KeyMotion.STRIP_TRANSITION_MS; interpolator = KeyMotion.stripInterpolator
+             addUpdateListener {
+                 val f = it.animatedValue as Float
+                 val w = well.width
+@@ -623,6 +679,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         removeCallbacks(copyExpired)
+         cancelGestures()
+         reveal?.cancel(); reveal = null; well.clipBounds = null
++        clearStripAnimations()
+         super.onDetachedFromWindow()
+     }
+ 
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyMotionTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyMotionTest.kt
+new file mode 100644
+index 000000000..62a95ec55
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyMotionTest.kt
+@@ -0,0 +1,66 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class KeyMotionTest {
++    @Test
++    fun pressScaleAndRecoveryTimingsFollowSpec() {
++        assertEquals(0.96f, KeyMotion.targetScale(pressed = true, animationsEnabled = true), 0.0001f)
++        assertEquals(1f, KeyMotion.targetScale(pressed = false, animationsEnabled = true), 0.0001f)
++        assertEquals(100L, KeyMotion.recoverDurationMs(animationsEnabled = true))
++        assertTrue(KeyMotion.stripDurationMs(animationsEnabled = true) in 150L..180L)
++    }
++
++    @Test
++    fun disabledAnimationsDisableCompressionAndStripTransitions() {
++        assertEquals(1f, KeyMotion.targetScale(pressed = true, animationsEnabled = false), 0.0001f)
++        assertEquals(1f, KeyMotion.targetScale(pressed = false, animationsEnabled = false), 0.0001f)
++        assertEquals(0L, KeyMotion.recoverDurationMs(animationsEnabled = false))
++        assertEquals(0L, KeyMotion.stripDurationMs(animationsEnabled = false))
++        assertFalse(KeyMotion.shouldAnimateStrip(StripState.Tools, StripState.Suggestions, animationsEnabled = false))
++    }
++
++    @Test
++    fun stripTransitionsAnimateOnlyOnRealStateChanges() {
++        assertFalse(KeyMotion.shouldAnimateStrip(null, StripState.Status, animationsEnabled = true))
++        assertFalse(KeyMotion.shouldAnimateStrip(StripState.Suggestions, StripState.Suggestions, animationsEnabled = true))
++        assertTrue(KeyMotion.shouldAnimateStrip(StripState.Tools, StripState.Suggestions, animationsEnabled = true))
++        assertTrue(KeyMotion.shouldAnimateStrip(StripState.Suggestions, StripState.Tools, animationsEnabled = true))
++        assertTrue(KeyMotion.shouldAnimateStrip(StripState.Recording, StripState.Undo, animationsEnabled = true))
++    }
++
++    @Test
++    fun stripStateResolutionCoversAllModes() {
++        assertEquals(
++            StripState.Recording,
++            StripState.resolve(idle = false, noted = false, undo = false, shared = false, chips = false, showSuggestions = false, hasTools = false, hasCopy = false),
++        )
++        assertEquals(
++            StripState.Notice,
++            StripState.resolve(idle = true, noted = true, undo = false, shared = false, chips = false, showSuggestions = false, hasTools = false, hasCopy = false),
++        )
++        assertEquals(
++            StripState.UndoWithNote,
++            StripState.resolve(idle = true, noted = false, undo = true, shared = true, chips = false, showSuggestions = false, hasTools = false, hasCopy = false),
++        )
++        assertEquals(
++            StripState.Suggestions,
++            StripState.resolve(idle = true, noted = false, undo = false, shared = false, chips = false, showSuggestions = true, hasTools = false, hasCopy = false),
++        )
++        assertEquals(
++            StripState.Tools,
++            StripState.resolve(idle = true, noted = false, undo = false, shared = false, chips = false, showSuggestions = false, hasTools = true, hasCopy = false),
++        )
++        assertEquals(
++            StripState.Copy,
++            StripState.resolve(idle = true, noted = false, undo = false, shared = false, chips = false, showSuggestions = false, hasTools = false, hasCopy = true),
++        )
++        assertEquals(
++            StripState.Status,
++            StripState.resolve(idle = true, noted = false, undo = false, shared = false, chips = false, showSuggestions = false, hasTools = false, hasCopy = false),
++        )
++    }
++}
