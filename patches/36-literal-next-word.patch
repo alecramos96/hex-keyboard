@@ -1,0 +1,599 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt
+index ed3223731..f0922cba1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyMotion.kt
+@@ -47,6 +47,7 @@ internal enum class StripState {
+     Tools,
+     Copy,
+     Queue,
++    Literal,
+     Review,
+     Recording;
+ 
+@@ -62,6 +63,7 @@ internal enum class StripState {
+             hasCopy: Boolean,
+             hasQueue: Boolean = false,
+             reviewing: Boolean = false,
++            literalActive: Boolean = false,
+         ): StripState = when {
+             !idle -> Recording
+             reviewing -> Review
+@@ -69,6 +71,7 @@ internal enum class StripState {
+             shared -> UndoWithNote
+             undo -> Undo
+             chips -> Inline
++            literalActive -> Literal
+             showSuggestions -> Suggestions
+             hasQueue -> Queue
+             hasCopy -> Copy
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index be3c57b00..7014e3650 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -128,6 +128,20 @@ internal class KeyboardEngine(
+     // nothing typed there is remembered (an undone correction, an emoji pick).
+     var learnsTyping = true
+         private set
++    /** Hex+ › Literal next word: one-shot suppression of autocorrect and smart substitutions for the next token. */
++    private val literal = LiteralNextWord()
++    val literalNextWord: Boolean get() = literal.active
++    val literalEligible: Boolean get() = !secure && wordField && pad == null && !keyEventEditor
++    fun toggleLiteralNextWord() {
++        if (!literalEligible) return
++        val inWord = word?.token?.isNotEmpty() == true
++        if (literal.toggle(inWord)) {
++            cancelChip()
++            word?.reset()
++            showStrip(emptyList())
++        }
++        surface?.toolsChanged()
++    }
+     private var prefix = ""
+     private var expectedCaret = -1
+     private val pendingCarets = ArrayDeque<Int>()
+@@ -294,6 +308,7 @@ internal class KeyboardEngine(
+         exactField = field.exact
+         keyEventEditor = field.keyEvents
+         learnsTyping = field.learns
++        literal.clear()
+         resetTyping(); word = null; clearSpaces(); forgetSwipe(); toldSwipe = false
+         adaptive = adaptiveTouch(); adaptive?.beginSession()
+         fast = fastTaps()
+@@ -592,6 +607,10 @@ internal class KeyboardEngine(
+     // their slots from one strip to the next while the same word is typed ([SteadyStrip]).
+     private fun showSuggestions(w: TypingWord?) {
+         cancelChip()
++        if (literal.active) {
++            showStrip(emptyList())
++            return
++        }
+         if (w != null && w.token.isNotEmpty()) {
+             // A stand-in's strip already is the finished one: nothing there changes after the pause.
+             // A field that asked for no suggestions of its own gets no fix: space leaves its words alone.
+@@ -685,6 +704,7 @@ internal class KeyboardEngine(
+      * TypingWord.REACH dp ([near], distances in dp) that the word list makes clearly likelier next. Only
+      * while autocorrect is on in a word field on the letters page, never in a URL field, and never with caps lock. */
+     fun likelierLetter(hit: Char, near: Map<Char, Double>, keys: Collection<Char>): Char {
++        if (literal.active) return hit
+         val w = word ?: return hit
+         if (emojiQuery != null || w.standIn || exactField || near.isEmpty() || symbols || shift.locked || !feedback.autocorrect || !target.connected) return hit
+         return w.likelierKey(hit, near, keys)
+@@ -730,6 +750,16 @@ internal class KeyboardEngine(
+         if (!target.connected) return
+         val speed = keyIn()
+         edited(); kept.drop()
++        if (literal.active) {
++            literal.onTokenChar()
++            undo = null
++            takeHeldSpace(before())
++            clearSpaces()
++            resetTyping()
++            commitToTarget(text)
++            inputDone()
++            return
++        }
+         val w = word
+         if (w == null || symbols || !text.single().isLetter()) { type(text); return }
+         undo = null
+@@ -761,6 +791,10 @@ internal class KeyboardEngine(
+      * and space or a mark puts one in. False when Hex must not type it — no model, no editor, or a caret inside a word
+      * Hex didn't start — and the app's own key handling types it as it always did. */
+     fun hardwareLetter(text: String): Boolean {
++        if (literal.active) {
++            if (text.length == 1 && text[0].isLetter()) literal.onTokenChar()
++            return false
++        }
+         if (!hardwareTyping || text.length != 1 || !text[0].isLetter()) return false
+         val w = word ?: return false
+         var b = ""
+@@ -868,6 +902,7 @@ internal class KeyboardEngine(
+      * inside a word); and a word being typed with a letter after the cursor (Gmail's Smart Compose text)
+      * goes in with its space before that text rather than a tap that does nothing. */
+     fun pickSuggestion(text: String) {
++        if (literal.clear()) surface?.toolsChanged()
+         val w = word ?: return
+         if (pickSwiped(text)) return
+         edited()
+@@ -930,13 +965,14 @@ internal class KeyboardEngine(
+     /** Whether Labs › Keyboard › Smart quotes applies at the cursor: its toggle on, in a plain text
+      * field, and not in a password, email, URL or TYPE_NULL field (a terminal), whose text must keep
+      * the straight quotes it has always taken. */
+-    private fun smartQuotesHere(): Boolean = feedback.smartQuotes && plainTextField()
++    private fun smartQuotesHere(): Boolean = !literal.active && feedback.smartQuotes && plainTextField()
+ 
+     /** Labs › Keyboard › Closing quotes take the space (#3001): a " or ” typed while a quote is open in the
+      * paragraph replaces the one space before the cursor, whoever typed it ("see you soon " then " gives
+      * "see you soon"), going in as ” with Smart quotes. It reads only the text, so the space survives the
+      * switch to ?123. Off, or outside a plain text field, the quote goes in as before. */
+     private fun closeQuote(mark: Char): Boolean {
++        if (literal.active) return false
+         val b = before()
+         if (!feedback.closingQuoteTakesSpace || exactField || !plainTextField() || !b.endsWith(" ")) return false
+         if (!SpaceRules.closingQuoteTakesSpace(target.before(SpaceRules.QUOTE_LOOKBACK).orEmpty())) return false
+@@ -965,6 +1001,19 @@ internal class KeyboardEngine(
+         endComposing()
+         val now = clock()
+         val b = before()
++        if (literal.active) {
++            clearSpaces()
++            val disarmed = literal.onWordBoundary()
++            val ok = commitToTarget(" ")
++            resetTyping()
++            if (disarmed) {
++                surface?.toolsChanged()
++                if (ok) afterSpace(now, advanceBefore(b, 0, " ")) else inputDone()
++            } else {
++                inputDone()
++            }
++            return
++        }
+         when {
+             // The text after the cursor already separates the picked word: the first space keeps the held
+             // space for the next word, and a second one goes in.
+@@ -1061,6 +1110,23 @@ internal class KeyboardEngine(
+         // A mark or digit committed over a physical keyboard's word would replace it, as commitText does.
+         endComposing()
+         if (value == " ") { space(); return }
++        if (literal.active) {
++            val boundary = value.length == 1 && LiteralNextWord.isBoundaryChar(value[0])
++            val disarmed = if (boundary) literal.onWordBoundary() else {
++                if (value.isNotEmpty()) literal.onTokenChar()
++                false
++            }
++            val b = before()
++            clearSpaces()
++            resetTyping()
++            val ok = commitToTarget(value)
++            if (disarmed) {
++                surface?.toolsChanged()
++                showPredictions(if (word != null && ok) advanceBefore(b, 0, value) else null)
++            }
++            inputDone()
++            return
++        }
+         if (value == SmartQuotes.CLOSING_DOUBLE.toString() && closeQuote(SmartQuotes.CLOSING_DOUBLE)) return
+         val b = SmartQuotes.decade(value, before()) { old, new -> smartQuotesHere() && replace(old, new) } // "anni ‘" + "8"
+         val mark = value.length == 1 && TypingWord.endsWord(value[0])
+@@ -1167,16 +1233,21 @@ internal class KeyboardEngine(
+     }
+     /** Text went in through the editor's own paste (the strip's Paste tool): the word in progress is not
+      * what is before the cursor any more. */
+-    fun pasted() { edited(); adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList()) }
++    fun pasted() {
++        if (literal.clear()) surface?.toolsChanged()
++        edited(); adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
++    }
+ 
+     fun enter() {
+         emojiQuery?.let { it.enter(); return }
+         edited()
+         endComposing()
++        val wasLiteral = literal.onEnter()
++        if (wasLiteral) surface?.toolsChanged()
+         val b = if (keyEventEditor) "" else before()
+         // A text replacement that ends the text goes in before the line break or the editor's action;
+         // teach adaptive touch before resetting the word in progress.
+-        val swap = word?.takeIf { !keyEventEditor && canEndWord() }?.textReplacement(b)
++        val swap = if (wasLiteral) null else word?.takeIf { !keyEventEditor && canEndWord() }?.textReplacement(b)
+         val afterSwap = if (swap != null && replace(swap.original, smartWord(swap.replacement))) {
+             teachEnd(b, swap)
+             advanceBefore(b, swap.original.length, smartWord(swap.replacement))
+@@ -1242,12 +1313,14 @@ internal class KeyboardEngine(
+      * one stand alone, so its continuation is kept. The dictation before is judged now, before this one's text
+      * reaches the field. */
+     fun clearForDictation() {
++        if (literal.clear()) surface?.toolsChanged()
+         tracker.settle(); scheduleDictationCheck()
+         offerUndo(null); adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
+     }
+ 
+     /** The editor or the keyboard went away: forget the word, never carry it to the next field. */
+     fun leave() {
++        literal.clear()
+         tracker.finish(); main?.removeCallbacks(checkDictation)
+         adaptive?.forget(); adaptive?.save()
+         shift.reset()
+@@ -1378,7 +1451,7 @@ internal class KeyboardEngine(
+     /** Whether a letter touch may become a swipe now: the setting on, on the letters page of a word field
+      * (not a password, email address or number, where Hex reads no words), with its typing model loaded and not
+      * English's list standing in for a language without one. */
+-    val swipes get() = emojiQuery == null && feedback.swipe && !secure && word?.standIn == false && !symbols && pad == null && target.connected
++    val swipes get() = !literal.active && emojiQuery == null && feedback.swipe && !secure && word?.standIn == false && !symbols && pad == null && target.connected
+     /** Where [swipes] would be but English's list only stands in for the dictation language's words, or the layout has
+      * no model yet: a swipe types nothing, as before, and the strip says so ([swipeUnavailable]). */
+     val swipeUnreadable get() = emojiQuery == null && feedback.swipe && !secure && (word?.standIn == true || (wordField && literalLayout)) &&
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+index 6fed37b59..d23743d7a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+@@ -4,7 +4,7 @@ import ly.anoma.hex.typing.TypingWord
+ import ly.anoma.hex.typing.UnfoldedWidth
+ 
+ /** A button the strip shows in its empty line (Labs › Keyboard › Keyboard tools), left to right. */
+-internal enum class StripTool { Emoji, Paste, Clipboard, Settings, Undo }
++internal enum class StripTool { Emoji, Paste, Clipboard, Literal, Settings, Undo }
+ 
+ /** Which tools the strip shows: none in a password field, while it has suggestions, Undo dictation, a
+  * notice, the menu or a dictation to show instead, or with the lab off. Emoji needs the letters page,
+@@ -13,15 +13,17 @@ internal enum class StripTool { Emoji, Paste, Clipboard, Settings, Undo }
+  * and the strip is free, so off, nothing but the setting is read. */
+ internal object KeyboardTools {
+     fun tools(enabled: Boolean, busy: Boolean, secure: () -> Boolean, emoji: () -> Boolean,
+-              canUndo: () -> Boolean, clipboard: () -> Boolean, history: () -> Boolean): List<StripTool> {
++              canUndo: () -> Boolean, clipboard: () -> Boolean, history: () -> Boolean,
++              literal: (() -> Boolean)? = null): List<StripTool> {
+         if (!enabled || busy || secure()) return emptyList()
+         val letters = emoji()
+         val clip = clipboard()
+         val kept = history()
+         val undo = canUndo()
++        val lit = literal?.invoke() == true
+         return StripTool.entries.filter {
+             (it != StripTool.Emoji || letters) && (it != StripTool.Paste || clip) && (it != StripTool.Clipboard || kept) &&
+-                (it != StripTool.Undo || undo)
++                (it != StripTool.Literal || lit) && (it != StripTool.Undo || undo)
+         }
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/LiteralNextWord.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/LiteralNextWord.kt
+new file mode 100644
+index 000000000..b606130ca
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/LiteralNextWord.kt
+@@ -0,0 +1,53 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.typing.TypingWord
++
++/** Hex+ › Literal next word: one-shot mode that suppresses autocorrect, nearby-key substitution,
++ * text replacements, smart quotes and double-space period for the next word only. */
++internal class LiteralNextWord {
++    enum class Mode { Off, Armed, Consuming }
++
++    var mode: Mode = Mode.Off
++        private set
++
++    val active: Boolean get() = mode != Mode.Off
++
++    /** Toggles literal mode on or off. If already typing a word ([inWord]), enters [Mode.Consuming]
++     * so the next word boundary finishes this word literally and disarms. Returns whether active. */
++    fun toggle(inWord: Boolean): Boolean {
++        if (active) {
++            mode = Mode.Off
++            return false
++        }
++        mode = if (inWord) Mode.Consuming else Mode.Armed
++        return true
++    }
++
++    /** Records that a character belonging to the literal token was typed. */
++    fun onTokenChar() {
++        if (mode == Mode.Armed) mode = Mode.Consuming
++    }
++
++    /** Called on a word boundary (space or word-ending punctuation). Disarms only once at least one
++     * token character has been typed ([Mode.Consuming]); returns true if mode disarmed. */
++    fun onWordBoundary(): Boolean {
++        if (mode != Mode.Consuming) return false
++        mode = Mode.Off
++        return true
++    }
++
++    /** Enter always ends literal mode. Returns true if it was active. */
++    fun onEnter(): Boolean = clear()
++
++    /** Resets literal mode to [Mode.Off]. Returns true if it was active. */
++    fun clear(): Boolean {
++        if (!active) return false
++        mode = Mode.Off
++        return true
++    }
++
++    companion object {
++        /** Whether [c] terminates the literal word (whitespace or clause/sentence punctuation). */
++        fun isBoundaryChar(c: Char): Boolean = c.isWhitespace() || TypingWord.endsWord(c)
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 675351a2b..d978b4471 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -86,6 +86,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private var offered = arrayOfNulls<String>(3)
+     // Hex+ › AI Quick Fix & Rewrite: opens the AI action menu on eligible fields.
+     private val aiKey = toolButton(R.drawable.ic_ai, R.string.hexplus_ai) { host.openAi() }
++    // Hex+ › Literal next word: standalone strip button when Keyboard tools is off or hidden.
++    private val literalKey = toolButton(R.drawable.ic_literal, R.string.hexplus_literal_next_word) { ime.engine.toggleLiteralNextWord() }
+     private val menuKey = TextView(context)
+     // The tools in the hint's place while the strip has nothing else to show (Labs › Keyboard ›
+     // Keyboard tools): emoji, paste, Hex's Keyboard settings and undo of the last autocorrection,
+@@ -117,6 +119,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val toolEmoji = toolButton(R.drawable.ic_emoji, R.string.keyboard_emoji) { host.openEmoji() }
+     private val toolPaste = toolButton(R.drawable.ic_paste, R.string.keyboard_tool_paste) { ime.pasteClipboard() }
+     private val toolClipboard = toolButton(R.drawable.ic_clipboard, R.string.keyboard_menu_clipboard) { host.openClipboard() }
++    private val toolLiteral = toolButton(R.drawable.ic_literal, R.string.hexplus_literal_next_word) { ime.engine.toggleLiteralNextWord() }
+     private val toolSettings = toolButton(R.drawable.ic_settings, R.string.keyboard_tool_settings) { ime.openKeyboardSettings() }
+     private val toolUndo = toolButton(R.drawable.ic_undo, R.string.keyboard_tool_undo) { ime.engine.undoAutocorrection() }
+     private val clipboard = context.getSystemService(ClipboardManager::class.java)
+@@ -149,6 +152,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val reviewRow = LinearLayout(context)
+     private val reviewPreview = TextView(context)
+     private var reviewing = false
++    // Hex+ › Literal next word: active indicator pill while literal mode is armed for the next token.
++    private val literalBox = FrameLayout(context)
++    private val literalChip = TextView(context)
+ 
+     private val well = FrameLayout(context)
+     private val scope = DotScopeView(context)
+@@ -251,7 +257,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
+             background = InsetDrawable(shape(stripTonal, pill / 2f), 0, groupInsetY, 0, groupInsetY)
+         }
+-        listOf(toolEmoji, toolPaste, toolClipboard, toolSettings, toolUndo).forEach {
++        listOf(toolEmoji, toolPaste, toolClipboard, toolLiteral, toolSettings, toolUndo).forEach {
+             toolsGroup.addView(it, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MAX_DP), -1))
+         }
+         toolsRow.addView(toolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+@@ -344,6 +350,25 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             LinearLayout.LayoutParams(-2, dp(30)))
+         reviewRow.visibility = GONE
+         idleRow.addView(reviewRow, LinearLayout.LayoutParams(0, -1, 1f))
++        literalBox.apply {
++            literalChip.apply {
++                text = context.getString(R.string.hexplus_literal_active)
++                useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
++                gravity = Gravity.CENTER; includeFontPadding = false; isFocusable = true
++                background = pillPressable(stripTonal); setPadding(dp(12), 0, dp(14), 0)
++                compoundDrawablePadding = dp(6)
++                setCompoundDrawablesRelativeWithIntrinsicBounds(context.getDrawable(R.drawable.ic_literal)?.mutate()?.apply {
++                    setTint(ink); setBounds(0, 0, dp(16), dp(16))
++                }, null, null, null)
++                contentDescription = context.getString(R.string.hexplus_literal_cancel)
++                setOnClickListener { host.flushRollover(); ime.engine.toggleLiteralNextWord() }
++            }
++            addView(literalChip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(30), Gravity.CENTER))
++            visibility = GONE
++        }
++        suggestionsHost.addView(literalBox, LinearLayout.LayoutParams(0, -1, 1f))
++        literalKey.visibility = GONE
++        toolsHost.addView(literalKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         aiKey.visibility = GONE
+         toolsHost.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         menuKey.apply {
+@@ -453,9 +478,11 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                 if (left) {
+                     otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+                     otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
++                    otherRow.addView(literalKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(toolsRow, LinearLayout.LayoutParams(0, -1, 1f))
+                 } else {
+                     otherRow.addView(toolsRow, LinearLayout.LayoutParams(0, -1, 1f))
++                    otherRow.addView(literalKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+                 }
+@@ -622,24 +649,26 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         // else beside them.
+         val chips = idle && !choosing && !reviewActive && !spoken && !noted && !undo &&
+             (inlineChips.childCount > 0 || inlinePinned.childCount > 0)
+-        val line = idle && !choosing && !reviewActive && !chips && !undo && !noted && offered.any { it != null }
++        val literalActive = idle && !choosing && !reviewActive && !chips && !undo && !noted && ime.engine.literalNextWord
++        val line = idle && !choosing && !reviewActive && !chips && !undo && !noted && !literalActive && offered.any { it != null }
+         val swap = !splitStrip && line && ime.feedback.toolsBetweenWords && ime.feedback.keyboardTools && !ime.engine.secure && !compact
+         val pinned = swap && toolsPinned
+         val show = line && !pinned
+-        val busy = !idle || choosing || reviewActive || show || chips || undo || noted || hint != holdHint
+-        val queueNext = if (idle && !choosing && !reviewActive && !chips && !undo && !noted && !show && !pinned && !ime.engine.secure)
++        val busy = !idle || choosing || reviewActive || literalActive || show || chips || undo || noted || hint != holdHint
++        val queueNext = if (idle && !choosing && !reviewActive && !literalActive && !chips && !undo && !noted && !show && !pinned && !ime.engine.secure)
+             ime.pasteQueue.peek() else null
+         showQueue(queueNext)
+-        val toolsBusy = reviewActive || SplitStripLayout.toolsBusy(splitStrip, idle, choosing, show, chips, undo, noted, hint != holdHint)
++        val toolsBusy = reviewActive || SplitStripLayout.toolsBusy(splitStrip, idle, choosing, show || literalActive, chips, undo, noted, hint != holdHint)
+         // Suggestions taking the line (typing started) use up the copy it offered, as a tap or its ✕ does.
+         if (show) copy?.let { ClipboardHistory.offered(it.copiedAt) }
+         val fresh = JustCopied.offer(enabled = ime.feedback.offerCopied, history = ime.feedback.clipboardHistory,
+             tools = ime.feedback.keyboardTools, busy = busy || queueNext != null, secure = { ime.engine.secure }, fresh = { ClipboardHistory.fresh(context) })
+         showCopy(fresh)
+-        val tools = if (reviewActive || (!splitStrip && (fresh != null || queueNext != null))) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
++        val tools = if (reviewActive || (!splitStrip && (fresh != null || queueNext != null || literalActive))) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
+             busy = toolsBusy, secure = { ime.engine.secure },
+             emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection },
+-            clipboard = { ime.hasClipboard() || ime.hasPasteQueue() }, history = { ime.feedback.clipboardHistory })
++            clipboard = { ime.hasClipboard() || ime.hasPasteQueue() }, history = { ime.feedback.clipboardHistory },
++            literal = { !compact && ime.engine.literalEligible })
+             // The strip without keys has no page for the clipboard history (it opens the Hex menu's page).
+             .filter { !compact || it != StripTool.Clipboard }
+         if (splitStrip) {
+@@ -680,13 +709,18 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolsKey.isActivated = pinned
+         toolsKey.contentDescription = context.getString(if (pinned) R.string.keyboard_tools_hide else R.string.keyboard_tools_show)
+         slotRow.visibility = if (show) VISIBLE else GONE
++        literalBox.visibility = if (literalActive) VISIBLE else GONE
+         toolsRow.visibility = if (tools.isNotEmpty()) VISIBLE else GONE
+         toolEmoji.visibility = if (StripTool.Emoji in tools) VISIBLE else GONE
+         toolPaste.visibility = if (StripTool.Paste in tools) VISIBLE else GONE
+         toolClipboard.visibility = if (StripTool.Clipboard in tools) VISIBLE else GONE
++        toolLiteral.visibility = if (StripTool.Literal in tools) VISIBLE else GONE
++        toolLiteral.isActivated = literalActive
++        toolSettings.visibility = if (StripTool.Settings in tools) VISIBLE else GONE
+         toolUndo.visibility = if (StripTool.Undo in tools) VISIBLE else GONE
+         val hideStatusForTools = !splitStrip && tools.isNotEmpty()
+-        statusText.visibility = if (idle && !compactReview && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null && queueNext == null) VISIBLE else GONE
++        statusText.visibility = if (idle && !compactReview && !literalActive && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null && queueNext == null) VISIBLE else GONE
++        literalKey.visibility = if (idle && !choosing && !reviewActive && !literalActive && !show && !chips && !undo && !noted && !compact && ime.engine.literalEligible && StripTool.Literal !in tools) VISIBLE else GONE
+         aiKey.visibility = if (idle && !choosing && !reviewActive && !chips && !compact && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
+         menuKey.visibility = if (compact || reviewActive) GONE else VISIBLE
+         menuKey.text = context.getString(when {
+@@ -706,12 +740,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             hasCopy = fresh != null,
+             hasQueue = queueNext != null,
+             reviewing = reviewActive,
++            literalActive = literalActive,
+         ))
+     }
+ 
+     /** Hex+ › Smooth 165 ms fade transitions between strip states; respects disabled animations and never delays input. */
+     private fun transitionStrip(nextState: StripState) {
+-        for (v in arrayOf<View>(statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, queueRow, reviewRow)) {
++        for (v in arrayOf<View>(statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, queueRow, reviewRow, literalBox)) {
+             if (v.visibility != VISIBLE) { v.animate().cancel(); v.alpha = 1f }
+         }
+         val prevState = lastStripState
+@@ -731,6 +766,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             StripState.Tools -> animateStripIn(toolsRow)
+             StripState.Copy -> animateStripIn(copyRow)
+             StripState.Queue -> animateStripIn(queueRow)
++            StripState.Literal -> animateStripIn(literalBox)
+             StripState.Review -> animateStripIn(if (compact) reviewRow else statusText)
+             StripState.Recording -> Unit
+         }
+@@ -750,7 +786,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     }
+ 
+     private fun clearStripAnimations() {
+-        for (v in arrayOf<View>(idleRow, statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, queueRow, reviewRow)) {
++        for (v in arrayOf<View>(idleRow, statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, queueRow, reviewRow, literalBox)) {
+             v.animate().cancel()
+             v.alpha = 1f
+         }
+diff --git a/android/app/src/main/res/drawable/ic_literal.xml b/android/app/src/main/res/drawable/ic_literal.xml
+new file mode 100644
+index 000000000..49e259872
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_literal.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M5,6.5 V11 M8.5,6.5 V11 M15.5,6.5 V11 M19,6.5 V11 M6.5,17 H17.5" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round" android:strokeLineJoin="round" />
++</vector>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 1af6a3045..bc2a8e0e8 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -167,6 +167,9 @@
+     <string name="hexplus_dictation_insert" translatable="false">Insert</string>
+     <string name="hexplus_dictation_retry" translatable="false">Retry</string>
+     <string name="hexplus_dictation_discard" translatable="false">Discard</string>
++    <string name="hexplus_literal_next_word" translatable="false">Literal next word</string>
++    <string name="hexplus_literal_active" translatable="false">Literal · Tap to cancel</string>
++    <string name="hexplus_literal_cancel" translatable="false">Literal next word active. Tap to cancel</string>
+     <string name="hexplus_ai" translatable="false">AI tools</string>
+     <string name="hexplus_ai_title" translatable="false">AI</string>
+     <string name="hexplus_ai_button" translatable="false">AI Quick Fix &amp; Rewrite</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/LiteralNextWordTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/LiteralNextWordTest.kt
+new file mode 100644
+index 000000000..21c24ca1b
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/LiteralNextWordTest.kt
+@@ -0,0 +1,91 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class LiteralNextWordTest {
++    @Test
++    fun armsThenConsumesAndDisarmsOnWordBoundary() {
++        val state = LiteralNextWord()
++        assertFalse(state.active)
++
++        assertTrue(state.toggle(inWord = false))
++        assertEquals(LiteralNextWord.Mode.Armed, state.mode)
++        assertTrue(state.active)
++
++        // A leading space before typing the word does not prematurely disarm it.
++        assertFalse(state.onWordBoundary())
++        assertTrue(state.active)
++
++        // Typing identifier characters moves to Consuming.
++        state.onTokenChar()
++        assertEquals(LiteralNextWord.Mode.Consuming, state.mode)
++        state.onTokenChar()
++        assertTrue(state.active)
++
++        // Space or punctuation ends the literal word and disarms.
++        assertTrue(state.onWordBoundary())
++        assertFalse(state.active)
++        assertEquals(LiteralNextWord.Mode.Off, state.mode)
++    }
++
++    @Test
++    fun armingMidWordDisarmsAtNextBoundary() {
++        val state = LiteralNextWord()
++        assertTrue(state.toggle(inWord = true))
++        assertEquals(LiteralNextWord.Mode.Consuming, state.mode)
++
++        assertTrue(state.onWordBoundary())
++        assertFalse(state.active)
++    }
++
++    @Test
++    fun secondTapOrEnterCancelsImmediately() {
++        val state = LiteralNextWord()
++        assertTrue(state.toggle(inWord = false))
++        assertFalse(state.toggle(inWord = false))
++        assertFalse(state.active)
++
++        assertTrue(state.toggle(inWord = false))
++        assertTrue(state.onEnter())
++        assertFalse(state.active)
++    }
++
++    @Test
++    fun boundaryClassificationKeepsIdentifierCharactersInsideWord() {
++        assertTrue(LiteralNextWord.isBoundaryChar(' '))
++        assertTrue(LiteralNextWord.isBoundaryChar(','))
++        assertTrue(LiteralNextWord.isBoundaryChar('.'))
++        assertTrue(LiteralNextWord.isBoundaryChar('!'))
++        assertFalse(LiteralNextWord.isBoundaryChar('a'))
++        assertFalse(LiteralNextWord.isBoundaryChar('9'))
++        assertFalse(LiteralNextWord.isBoundaryChar('_'))
++        assertFalse(LiteralNextWord.isBoundaryChar('-'))
++        assertFalse(LiteralNextWord.isBoundaryChar('\''))
++    }
++
++    @Test
++    fun keyboardToolsIncludesLiteralOnlyWhenEligibleCallbackProvided() {
++        val withoutLiteral = KeyboardTools.tools(
++            enabled = true, busy = false, secure = { false }, emoji = { true },
++            canUndo = { false }, clipboard = { false }, history = { false },
++        )
++        assertFalse(StripTool.Literal in withoutLiteral)
++
++        val withLiteral = KeyboardTools.tools(
++            enabled = true, busy = false, secure = { false }, emoji = { true },
++            canUndo = { false }, clipboard = { false }, history = { false },
++            literal = { true },
++        )
++        assertTrue(StripTool.Literal in withLiteral)
++
++        val ineligible = KeyboardTools.tools(
++            enabled = true, busy = false, secure = { false }, emoji = { true },
++            canUndo = { false }, clipboard = { false }, history = { false },
++            literal = { false },
++        )
++        assertFalse(StripTool.Literal in ineligible)
++    }
++}
