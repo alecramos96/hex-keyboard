@@ -1,0 +1,322 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index aad226bc5..0b8265385 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -934,10 +934,14 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                     Page.KeyColors -> Card {
+                         KeyColor.entries.forEachIndexed { i, it ->
+                             if (i != 0) Rule()
+-                            val note = if (it == KeyColor.Dynamic) stringResource(
+-                                if (DynamicKeyColors.isAvailable()) R.string.hexplus_key_color_dynamic_detail
+-                                else R.string.hexplus_key_color_dynamic_unavailable
+-                            ) else null
++                            val note = when (it) {
++                                KeyColor.Dynamic -> stringResource(
++                                    if (DynamicKeyColors.isAvailable()) R.string.hexplus_key_color_dynamic_detail
++                                    else R.string.hexplus_key_color_dynamic_unavailable
++                                )
++                                KeyColor.OledBlack -> stringResource(R.string.hexplus_key_color_oled_black_detail)
++                                else -> null
++                            }
+                             Entry(stringResource(it.label), note, value = if (it == keyColor) "✓" else "", action = { typing.keyColor = it; open(Page.Labs) })
+                         }
+                     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 67e972683..76ef74d73 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -445,10 +445,13 @@ class HexKeyboard : InputMethodService() {
+      * the keys follow a later switch, so the bar under them (Android's back and switcher) is set again to match. */
+     private fun matchNavigationBar() {
+         val w = window?.window ?: return
++        val paints = view?.paints ?: KeyPaints(this, feedback.drawnKeyColor)
+         @Suppress("DEPRECATION") // Still the colour Android draws under the IME's back and switcher buttons.
+-        w.navigationBarColor = view?.paints?.background ?: KeyPaints(this, feedback.drawnKeyColor).background
++        w.navigationBarColor = paints.background
++        w.isNavigationBarContrastEnforced = false
+         val light = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+-        w.insetsController?.setSystemBarsAppearance(if (resources.getBoolean(R.bool.light_bars)) light else 0, light)
++        val lightBars = KeyPaints.lightNavigationBar(paints.background, resources.getBoolean(R.bool.light_bars), paints.hasCustomBackground)
++        w.insetsController?.setSystemBarsAppearance(if (lightBars) light else 0, light)
+     }
+     override fun onCreateInputView(): View = inputView()
+ 
+@@ -615,7 +618,10 @@ class HexKeyboard : InputMethodService() {
+         if (view?.sized(feedback.height) == false || view?.colored(feedback.drawnKeyColor) == false ||
+             view?.shaped(feedback.expressiveShapes) == false || view?.spaced(feedback.refinedSpacing) == false ||
+             (view != null && (view?.unfolded != feedback.unfoldedWidth || view?.splitHalfDp != feedback.splitHalfDp)) ||
+-            (view != null && view?.compact != hardwareStrip())) setInputView(inputView())
++            (view != null && view?.compact != hardwareStrip())) {
++            setInputView(inputView())
++            matchNavigationBar()
++        }
+         view?.cancelGestures()
+         // Another type in the same box: back to its keys, as a new field opens (configureTyping draws them).
+         if (typeChanged) view?.closeMenu(configure = false)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index 5b415a94d..0233a5d22 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -14,6 +14,8 @@ internal enum class KeyColor(val key: String, val label: Int, val keys: KeyColor
+     Automatic("automatic", R.string.settings_automatic, null),
+     /** Hex+ › Material You wallpaper-derived theme (API 31+, falls back gracefully to Automatic below). */
+     Dynamic("dynamic", R.string.hexplus_key_color_dynamic, null),
++    /** Hex+ › True-black OLED theme (#000000 background, #202124 keys, #303134 modifiers, #F1F3F4 labels) with wallpaper accent. */
++    OledBlack("oled_black", R.string.hexplus_key_color_oled_black, null),
+     /** Black keys with white labels, on whichever background the phone shows. */
+     Black("black", R.string.key_color_black, KeyColorSet(keyFill = 0x000000, keyPressedFill = 0x2C2C2E,
+         functionHeldFill = 0x48484A, bubbleFill = 0x1C1C1E, accentSelectFill = 0x3A3A3C, actionFill = 0x007AFF,
+@@ -92,15 +94,16 @@ internal object DynamicKeyColors {
+ 
+     fun isAvailable(sdkInt: Int = Build.VERSION.SDK_INT): Boolean = sdkInt >= Build.VERSION_CODES.S
+ 
++    private fun isDark(context: Context): Boolean =
++        (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
++
+     fun resolve(context: Context): KeyColorSet? {
+         if (!isAvailable()) return null
+-        val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+-        return runCatching { palette(dark) { context.getColor(it) } }.getOrNull()
++        return runCatching { palette(isDark(context)) { context.getColor(it) } }.getOrNull()
+     }
+ 
+-    fun resolveAccent(context: Context): AccentColors {
++    fun resolveAccent(context: Context, dark: Boolean = isDark(context)): AccentColors {
+         if (!isAvailable()) return fallbackAccent
+-        val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+         return runCatching { accentPalette(dark) { context.getColor(it) } }.getOrElse { fallbackAccent }
+     }
+ 
+@@ -159,21 +162,61 @@ internal object DynamicKeyColors {
+     }
+ }
+ 
++/** Hex+ › OLED Black palette: #000000 background, #202124 keys, #303134 modifiers, #F1F3F4 labels, with wallpaper accent where available. */
++internal object OledBlackKeyColors {
++    const val BACKGROUND = 0x000000
++    const val KEY = 0x202124
++    const val MODIFIER = 0x303134
++    const val LABEL = 0xF1F3F4
++    const val QUIET = 0x9AA0A6
++    const val PRESSED = 0x3C4043
++    const val HELD = 0x4A4E54
++    const val BUBBLE = 0x28292D
++
++    fun resolve(context: Context): KeyColorSet = palette(DynamicKeyColors.resolveAccent(context, dark = true))
++
++    fun palette(accent: AccentColors): KeyColorSet = KeyColorSet(
++        darkLabels = false,
++        backgroundFill = BACKGROUND,
++        keyFill = KEY,
++        modifierFill = MODIFIER,
++        keyPressedFill = PRESSED,
++        functionHeldFill = HELD,
++        bubbleFill = BUBBLE,
++        accentSelectFill = accent.fill,
++        choiceInkColor = accent.ink,
++        actionFill = accent.fill,
++        actionPressedFill = accent.pressed,
++        actionInkColor = accent.ink,
++        inkColor = LABEL,
++        quietColor = QUIET,
++    )
++}
++
+ /** What the keys are drawn with: a theme's colours, or Automatic's own (the resources, light or dark with the phone). */
+ internal class KeyPaints(context: Context, val color: KeyColor) {
+-    private val set = if (color == KeyColor.Dynamic) DynamicKeyColors.resolve(context) else color.keys
++    private val set = when (color) {
++        KeyColor.Dynamic -> DynamicKeyColors.resolve(context)
++        KeyColor.OledBlack -> OledBlackKeyColors.resolve(context)
++        else -> color.keys
++    }
++    /** Whether this theme supplies its own keyboard background colour (Dynamic color or OLED Black). */
++    val hasCustomBackground = set?.backgroundFill != null
+     val background = set?.backgroundFill ?: context.getColor(R.color.keyboard)
+     val key = set?.keyFill ?: context.getColor(R.color.key)
+     /** Shift, delete, ?123, enter and the other special keys: one colour with the letters under a fixed theme,
+-     * secondary-container under Dynamic color, or the resource modifier colour for Automatic. */
++     * secondary-container under Dynamic color, charcoal under OLED Black, or the resource modifier colour for Automatic. */
+     val modifier = set?.modifierFill ?: context.getColor(R.color.modifier)
+     val pressed = set?.keyPressedFill ?: context.getColor(R.color.pressed)
+     val ink = set?.ink ?: context.getColor(R.color.ink)
+     val quiet = set?.quiet ?: context.getColor(R.color.quiet)
+-    /** Hex+ › Strip tonal surface and pressed states: follow Dynamic color on its tinted background, else Automatic. */
+-    val stripTonal = if (color == KeyColor.Dynamic) modifier else context.getColor(R.color.modifier)
+-    val stripPressed = if (color == KeyColor.Dynamic) pressed else context.getColor(R.color.pressed)
+-    val stripInk = if (color == KeyColor.Dynamic) ink else context.getColor(R.color.ink)
++    /** Hex+ › Strip surfaces and text: follow custom-background themes (Dynamic color, OLED Black), else Automatic resources. */
++    val stripTonal = if (hasCustomBackground) modifier else context.getColor(R.color.modifier)
++    val stripPressed = if (hasCustomBackground) pressed else context.getColor(R.color.pressed)
++    val stripInk = if (hasCustomBackground) ink else context.getColor(R.color.ink)
++    val stripQuiet = if (hasCustomBackground) quiet else context.getColor(R.color.quiet)
++    val stripKey = if (hasCustomBackground) key else context.getColor(R.color.key)
++    val stripWell = if (hasCustomBackground) key else context.getColor(R.color.sheet)
+     /** Hex+ › Accent colours for the visually separate Hex button in the strip. */
+     val hexAccent: AccentColors = set?.let { AccentColors(it.actionFill, it.actionPressedFill, it.actionInk) }
+         ?: DynamicKeyColors.resolveAccent(context)
+@@ -188,19 +231,33 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     val actionPressed get() = set?.actionPressedFill ?: pressed
+     val actionInk get() = set?.actionInk ?: Color.WHITE
+ 
+-    /** Whether these paints still match [choice] and, for Dynamic color, the current wallpaper and night mode. */
++    /** Whether these paints still match [choice] and, for wallpaper-linked themes, the current wallpaper and night mode. */
+     fun matches(context: Context, choice: KeyColor): Boolean {
+         if (color != choice) return false
+-        if (color != KeyColor.Dynamic) return true
+-        val current = DynamicKeyColors.resolve(context)
++        if (color != KeyColor.Dynamic && color != KeyColor.OledBlack) return true
++        val current = when (color) {
++            KeyColor.Dynamic -> DynamicKeyColors.resolve(context)
++            KeyColor.OledBlack -> OledBlackKeyColors.resolve(context)
++            else -> null
++        }
+         return background == (current?.backgroundFill ?: context.getColor(R.color.keyboard)) &&
+             key == (current?.keyFill ?: context.getColor(R.color.key)) &&
+             modifier == (current?.modifierFill ?: context.getColor(R.color.modifier)) &&
+-            actionPressed == (current?.actionPressedFill ?: context.getColor(R.color.pressed))
++            actionPressed == (current?.actionPressedFill ?: context.getColor(R.color.pressed)) &&
++            hexAccent.fill == (current?.actionFill ?: DynamicKeyColors.resolveAccent(context).fill)
+     }
+ 
+     companion object {
+         fun isAction(editorAction: Int) = editorAction == EditorInfo.IME_ACTION_SEND || editorAction == EditorInfo.IME_ACTION_GO ||
+             editorAction == EditorInfo.IME_ACTION_SEARCH || editorAction == EditorInfo.IME_ACTION_DONE
++
++        /** Whether the navigation bar should use dark icons (light bar appearance) for [background]. */
++        fun lightNavigationBar(background: Int, defaultLight: Boolean, hasCustomBackground: Boolean): Boolean {
++            if (!hasCustomBackground) return defaultLight
++            val r = (background ushr 16) and 0xFF
++            val g = (background ushr 8) and 0xFF
++            val b = background and 0xFF
++            return (r * 299 + g * 587 + b * 114) / 1000 > 128
++        }
+     }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index a5961464a..587228549 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -55,7 +55,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         addView(strip, LayoutParams(LayoutParams.MATCH_PARENT, strip.stripHeight))
+         addView(keys, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+         if (compact) keys.visibility = GONE
+-        menu = SpeechMenu(context, ime, strip::title, ::closeMenu).apply { visibility = GONE }
++        menu = SpeechMenu(context, ime, strip::title, ::closeMenu, paints.stripInk, paints.stripQuiet).apply { visibility = GONE }
+         addView(menu, LayoutParams(-1, keys.menuHeight))
+         status(SpeechPhase.Idle, context.getString(if (compact) R.string.keyboard_hint_hardware else R.string.keyboard_hint_hold))
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 6feeebe2a..931a1fbc5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -18,7 +18,9 @@ import kotlin.math.roundToInt
+ 
+ /** Stays inside the IME window; opening a choice never changes the active editor. */
+ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+-                          private val title: (String) -> Unit, private val close: () -> Unit) : ScrollView(context) {
++                          private val title: (String) -> Unit, private val close: () -> Unit,
++                          private val inkColor: Int = context.getColor(R.color.ink),
++                          private val quietColor: Int = context.getColor(R.color.quiet)) : ScrollView(context) {
+     private enum class Page(val title: Int) {
+         Home(R.string.keyboard_menu), Style(R.string.keyboard_menu_style), Language(R.string.keyboard_menu_language),
+         NextDictation(R.string.keyboard_menu_next_dictation), Feedback(R.string.keyboard_menu_feedback),
+@@ -165,10 +167,10 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+         }
+         fun text(s: String, weight: Int, color: Int) = TextView(context).apply {
+             text = s; setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f); useInter(weight); includeFontPadding = false
+-            setTextColor(context.getColor(color)); importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
++            setTextColor(color); importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+         }
+-        line.addView(text(label, 500, R.color.ink), LinearLayout.LayoutParams(0, -2, 1f))
+-        line.addView(text(value, 450, R.color.quiet))
++        line.addView(text(label, 500, inkColor), LinearLayout.LayoutParams(0, -2, 1f))
++        line.addView(text(value, 450, quietColor))
+         body.addView(line)
+     }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 1864c23e4..f2567fd8e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -45,8 +45,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private fun px(value: Float) = (value * density).roundToInt()
+     private fun color(id: Int) = context.getColor(id)
+     private val ink = host.paints.stripInk
+-    private val quiet = color(R.color.quiet)
+-    private val key = color(R.color.key)
++    private val quiet = host.paints.stripQuiet
++    private val key = host.paints.stripKey
+     private val stripTonal = host.paints.stripTonal
+     private val stripPressed = host.paints.stripPressed
+     private val hexAccent = host.paints.hexAccent
+@@ -285,7 +285,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         if (compact) menuKey.visibility = GONE
+         addView(idleRow, LayoutParams(-1, -1))
+ 
+-        well.background = shape(color(R.color.sheet), pill / 2f)
++        well.background = shape(host.paints.stripWell, pill / 2f)
+         well.clipToOutline = true
+         well.addView(scope, LayoutParams(-1, -1).apply { marginStart = dp(10); marginEnd = dp(10) })
+         // TalkBack says "Recording" as the bar appears and "Transcribing" when it changes (a live region:
+@@ -297,7 +297,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         cancelKey.apply {
+             contentDescription = context.getString(R.string.keyboard_cancel_dictation); isFocusable = true
+             setOnClickListener { ime.cancelSpeech() }
+-            addView(View(context).apply { isDuplicateParentStateEnabled = true; background = pressable(color(R.color.modifier)) },
++            addView(View(context).apply { isDuplicateParentStateEnabled = true; background = pressable(stripTonal) },
+                 LayoutParams(pill, pill, Gravity.CENTER))
+             addView(icon(R.drawable.ic_cancel), LayoutParams(dp(19), dp(19), Gravity.CENTER))
+         }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 8834f9b01..7e829853e 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -388,6 +388,8 @@
+     <string name="hexplus_key_color_dynamic" translatable="false">Dynamic color</string>
+     <string name="hexplus_key_color_dynamic_detail" translatable="false">Follows your wallpaper (Material You)</string>
+     <string name="hexplus_key_color_dynamic_unavailable" translatable="false">Requires Android 12 or later; falls back to Automatic</string>
++    <string name="hexplus_key_color_oled_black" translatable="false">OLED Black</string>
++    <string name="hexplus_key_color_oled_black_detail" translatable="false">True-black background with charcoal keys and wallpaper accent</string>
+     <string name="key_color_black">Black</string>
+     <string name="key_color_white">White</string>
+     <string name="key_color_navy">Navy</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyColorsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyColorsTest.kt
+index aa349a6df..c2d3e5680 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyColorsTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyColorsTest.kt
+@@ -93,4 +93,34 @@ class KeyColorsTest {
+         assertFalse(KeyPaints.isAction(EditorInfo.IME_ACTION_NONE))
+         assertFalse(KeyPaints.isAction(EditorInfo.IME_ACTION_NEXT))
+     }
++
++    @Test
++    fun oledBlackPaletteUsesExactOledTokensAndAccent() {
++        assertEquals(KeyColor.OledBlack, KeyColor.of("oled_black"))
++        val accent = AccentColors(
++            fill = 0xFF9CD67D.toInt(),
++            pressed = 0xFF81BA64.toInt(),
++            ink = 0xFF113800.toInt(),
++        )
++        val set = OledBlackKeyColors.palette(accent)
++        assertFalse(set.darkLabels)
++        assertEquals(0xFF000000.toInt(), set.backgroundFill)
++        assertEquals(0xFF202124.toInt(), set.keyFill)
++        assertEquals(0xFF303134.toInt(), set.modifierFill)
++        assertEquals(0xFFF1F3F4.toInt(), set.ink)
++        assertEquals(accent.fill, set.actionFill)
++        assertEquals(accent.pressed, set.actionPressedFill)
++        assertEquals(accent.ink, set.actionInk)
++        assertEquals(accent.fill, set.accentSelectFill)
++        assertEquals(accent.ink, set.choiceInk)
++    }
++
++    @Test
++    fun navigationBarAppearanceMatchesCustomBackgroundLuminance() {
++        assertFalse(KeyPaints.lightNavigationBar(0xFF000000.toInt(), defaultLight = true, hasCustomBackground = true))
++        assertFalse(KeyPaints.lightNavigationBar(0xFF1A1C19.toInt(), defaultLight = true, hasCustomBackground = true))
++        assertTrue(KeyPaints.lightNavigationBar(0xFFE2E4E0.toInt(), defaultLight = false, hasCustomBackground = true))
++        assertTrue(KeyPaints.lightNavigationBar(0xFF000000.toInt(), defaultLight = true, hasCustomBackground = false))
++        assertFalse(KeyPaints.lightNavigationBar(0xFFFFFFFF.toInt(), defaultLight = false, hasCustomBackground = false))
++    }
+ }
