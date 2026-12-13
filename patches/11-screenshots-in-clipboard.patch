@@ -1,0 +1,258 @@
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 6265c3e..6d03d74 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -6,6 +6,8 @@
+          unless the person chooses mobile data. Hex asks for nothing else about the network. -->
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+     <uses-permission android:name="android.permission.VIBRATE" />
++    <!-- Hex+ › Screenshots in clipboard: reads the newest screenshots, only while that setting is on. -->
++    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+     <!-- Hex registers no non-exported dynamic receivers through ContextCompat (below Android 13 they need this
+          permission); register them directly instead. -->
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index b0e6bf4..b2bcc24 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -209,6 +209,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val keyboardTools = remember(revision) { typing.keyboardTools }
+     val toolsBetweenWords = remember(revision) { typing.toolsBetweenWords }
+     val clipboardHistory = remember(revision) { typing.clipboardHistory }
++    var screenshots by remember(revision) { mutableStateOf(typing.screenshotsInClipboard) }
++    val photosAccess = androidx.activity.compose.rememberLauncherForActivityResult(
++        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
++        typing.screenshotsInClipboard = granted; screenshots = granted
++    }
+     val offerCopied = remember(revision) { typing.offerCopied }
+     val smartQuotes = remember(revision) { typing.smartQuotes }
+     val swipeDeleteLetters = remember(revision) { typing.swipeDeleteLetters }
+@@ -776,6 +781,14 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     if (it) ClipboardHistory.begin(context) else ClipboardHistory.deleteAll(context)
+                                 }
+                                 Rule()
++                                // Hex+ › Screenshots in clipboard: on asks Android for the photos permission first.
++                                Toggle(stringResource(R.string.hexplus_screenshots), stringResource(R.string.hexplus_screenshots_detail),
++                                    screenshots, noteLines = Int.MAX_VALUE) {
++                                    if (it && !ly.anoma.hex.keyboard.RecentScreenshots.permitted(context))
++                                        photosAccess.launch(android.Manifest.permission.READ_MEDIA_IMAGES)
++                                    else { typing.screenshotsInClipboard = it; screenshots = it }
++                                }
++                                Rule()
+                                 // Labs › Keyboard › Offer what I just copied: reads only what Clipboard history keeps.
+                                 Toggle(stringResource(R.string.offer_copied), stringResource(R.string.offer_copied_detail),
+                                     offerCopied, noteLines = Int.MAX_VALUE) { typing.offerCopied = it }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
+index 1bb0a89..8076eb1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
+@@ -20,7 +20,8 @@ import kotlin.math.roundToInt
+  * closes the menu; a hold keeps the text in view and adds Pin, Delete and Cancel under it. Clear asks first and says
+  * that pinned texts stay. The tiles take the system's key colour, as the emoji panel does, whatever the key colours. */
+ internal class ClipboardPage(private val context: Context, private val body: LinearLayout,
+-                             private val paste: (String) -> Unit, private val redraw: () -> Unit) {
++                             private val paste: (String) -> Unit, private val redraw: () -> Unit,
++                             private val pasteShot: (android.net.Uri) -> Unit = {}, private val shots: () -> Boolean = { false }) {
+     /** The text held for Pin and Delete, and whether Clear is asking. Both reset when the page opens. */
+     var holding: String? = null
+     var clearing = false
+@@ -30,6 +31,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+     private fun color(id: Int) = context.getColor(id)
+ 
+     fun fill() {
++        screenshots()
+         val items = ClipboardHistory.items(context)
+         if (items.isEmpty()) {
+             body.addView(text(s(R.string.keyboard_clipboard_empty), 14f, 450, R.color.quiet).apply {
+@@ -42,6 +44,26 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+         body.addView(View(context), LinearLayout.LayoutParams(-1, dp(KeyboardMetrics.GAP)))
+     }
+ 
++    /** Hex+ › Screenshots in clipboard: the last hour's screenshots in a row above the texts; a tap pastes one. */
++    private fun screenshots() {
++        if (!shots()) return
++        val found = RecentScreenshots.latest(context)
++        if (found.isEmpty()) return
++        val row = LinearLayout(context).apply { setPadding(dp(KeyboardMetrics.SIDE + KeyboardMetrics.GAP / 2), dp(KeyboardMetrics.GAP), 0, 0) }
++        val size = dp(96f)
++        found.forEach { uri ->
++            val image = android.widget.ImageView(context).apply {
++                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
++                clipToOutline = true; background = keyShape(false)
++                contentDescription = s(R.string.hexplus_screenshot)
++                isFocusable = true; setOnClickListener { pasteShot(uri) }
++            }
++            row.addView(image, LinearLayout.LayoutParams(size, size).apply { marginEnd = dp(KeyboardMetrics.GAP) })
++            Thread { RecentScreenshots.thumbnail(context, uri, size)?.let { b -> image.post { image.setImageBitmap(b) } } }.start()
++        }
++        body.addView(row, LinearLayout.LayoutParams(-1, -2))
++    }
++
+     /** The line above the tiles: how to use them, and Clear at its end; while Clear asks, its question instead. */
+     private fun header(unpinned: Int) {
+         val line = LinearLayout(context).apply {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index e513371..cf47cd5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -257,6 +257,12 @@ class HexKeyboard : InputMethodService() {
+         else registerReceiver(wakeOrClock, filter)
+     }
+     /** A text from the Hex menu's Clipboard page goes in as typed; never in a password field. */
++    /** Hex+ › Screenshots in clipboard: a screenshot tapped on the Clipboard page. */
++    internal fun pasteScreenshot(shot: android.net.Uri) {
++        if (engine.secure) return
++        if (!RecentScreenshots.paste(this, shot, currentInputEditorInfo, currentInputConnection))
++            android.widget.Toast.makeText(this, R.string.hexplus_screenshot_copied, android.widget.Toast.LENGTH_SHORT).show()
++    }
+     internal fun pasteCopied(text: String) {
+         if (engine.secure) return
+         if (currentInputConnection?.commitText(text, 1) == true) engine.pasted()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt
+new file mode 100644
+index 0000000..a767c7e
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt
+@@ -0,0 +1,79 @@
++package ly.anoma.hex.keyboard
++
++import android.Manifest
++import android.content.ClipData
++import android.content.ClipboardManager
++import android.content.ContentUris
++import android.content.Context
++import android.content.pm.PackageManager
++import android.graphics.Bitmap
++import android.net.Uri
++import android.provider.MediaStore
++import android.util.Size
++import android.view.inputmethod.EditorInfo
++import android.view.inputmethod.InputConnection
++import androidx.core.content.FileProvider
++import androidx.core.view.inputmethod.EditorInfoCompat
++import androidx.core.view.inputmethod.InputConnectionCompat
++import androidx.core.view.inputmethod.InputContentInfoCompat
++import java.io.File
++
++/** Hex+ › Screenshots in clipboard: the newest screenshots, as Gboard's clipboard shows them. Read only while the
++ * setting is on and Android's photos permission is granted; nothing is kept, the list is read each time the
++ * Clipboard page opens. */
++internal object RecentScreenshots {
++    /** A screenshot older than this isn't offered (Gboard's clipboard keeps an hour too). */
++    const val WINDOW_MS = 60 * 60 * 1000L
++    const val SHOWN = 3
++    private const val SHARED = "shots-out"
++
++    fun permitted(context: Context) =
++        context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
++
++    /** The newest screenshots of the last hour, newest first. */
++    fun latest(context: Context, now: Long = System.currentTimeMillis()): List<Uri> {
++        if (!permitted(context)) return emptyList()
++        val since = (now - WINDOW_MS) / 1000
++        val shots = mutableListOf<Uri>()
++        runCatching {
++            context.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
++                arrayOf(MediaStore.Images.Media._ID),
++                "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Images.Media.DATE_ADDED} >= ?",
++                arrayOf("%Screenshots%", since.toString()),
++                "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
++                while (c.moveToNext() && shots.size < SHOWN)
++                    shots += ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0))
++            }
++        }
++        return shots
++    }
++
++    fun thumbnail(context: Context, uri: Uri, px: Int): Bitmap? =
++        runCatching { context.contentResolver.loadThumbnail(uri, Size(px, px), null) }.getOrNull()
++
++    /** Puts [shot] in the field: as an image where the editor takes one (messaging apps), else on Android's clipboard so
++     * a long press pastes it. Returns whether it went into the field. */
++    fun paste(context: Context, shot: Uri, editor: EditorInfo?, connection: InputConnection?): Boolean {
++        val mime = runCatching { context.contentResolver.getType(shot) }.getOrNull() ?: "image/png"
++        val shared = share(context, shot, mime) ?: return false
++        val takes = editor != null &&
++            EditorInfoCompat.getContentMimeTypes(editor).any { android.content.ClipDescription.compareMimeTypes(mime, it) }
++        if (takes && connection != null) {
++            val info = InputContentInfoCompat(shared, android.content.ClipDescription("screenshot", arrayOf(mime)), null)
++            if (InputConnectionCompat.commitContent(connection, editor!!, info,
++                    InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)) return true
++        }
++        context.getSystemService(ClipboardManager::class.java)
++            ?.setPrimaryClip(ClipData.newUri(context.contentResolver, "screenshot", shared))
++        return false
++    }
++
++    /** A copy in Hex's cache, shared through its own provider: the editor reads it with a one-time grant. */
++    private fun share(context: Context, shot: Uri, mime: String): Uri? = runCatching {
++        val dir = File(context.cacheDir, SHARED).apply { mkdirs(); listFiles()?.forEach(File::delete) }
++        val ext = if (mime.endsWith("jpeg") || mime.endsWith("jpg")) "jpg" else "png"
++        val out = File(dir, "screenshot-${System.currentTimeMillis()}.$ext")
++        context.contentResolver.openInputStream(shot)!!.use { input -> out.outputStream().use { input.copyTo(it) } }
++        FileProvider.getUriForFile(context, context.packageName + ".words", out)
++    }.getOrNull()
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index c79c4a3..9937893 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -26,7 +26,8 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+     private var page = Page.Home
+     /** Labs › Keyboard › Clipboard history's page; [direct]: opened from the strip's tool, so going back leaves the menu. */
+-    private val clipboard = ClipboardPage(context, body, paste = { close(); ime.pasteCopied(it) }, redraw = { show(Page.Clipboard) })
++    private val clipboard = ClipboardPage(context, body, paste = { close(); ime.pasteCopied(it) }, redraw = { show(Page.Clipboard) },
++        pasteShot = { close(); ime.pasteScreenshot(it) }, shots = { ime.feedback.screenshotsInClipboard })
+     private var direct = false
+     private val prefs get() = ime.preferences
+     init { addView(body); isFillViewport = true }
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index ca19ea5..c96ff6f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -275,6 +275,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var unfoldedWidth: UnfoldedWidth
+         get() = UnfoldedWidth.of(prefs.getString(UNFOLDED_WIDTH, null))
+         set(value) { prefs.edit().putString(UNFOLDED_WIDTH, value.key).apply() }
++    /** Hex+ › Screenshots in clipboard: the Clipboard page shows the last hour's screenshots. Off by default. */
++    var screenshotsInClipboard: Boolean
++        get() = prefs.getBoolean(SCREENSHOTS_IN_CLIPBOARD, false)
++        set(value) { prefs.edit().putBoolean(SCREENSHOTS_IN_CLIPBOARD, value).apply() }
+     /** Settings › Keyboard › Height: Normal until another step is chosen. */
+     var height: KeyboardHeight
+         get() = KeyboardHeight.of(prefs.getString(HEIGHT, null))
+@@ -323,6 +327,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val SUGGEST_SWEAR_WORDS = "suggestSwearWords"
+         const val NUMBER_ROW = "numberRow"
+         const val UNFOLDED_WIDTH = "hexPlusUnfoldedWidth"
++        const val SCREENSHOTS_IN_CLIPBOARD = "hexPlusScreenshots"
+         const val LOCAL_CURRENCY = "localCurrency"
+         const val EMOJI_SUGGESTIONS = "emojiSuggestions"
+         const val EMOJI_SEARCH = "emojiSearch"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 3261746..f89100a 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -120,6 +120,10 @@
+     <string name="hexplus_unfolded_left" translatable="false">Left</string>
+     <string name="hexplus_unfolded_center" translatable="false">Centre</string>
+     <string name="hexplus_unfolded_right" translatable="false">Right</string>
++    <string name="hexplus_screenshots" translatable="false">Screenshots in clipboard</string>
++    <string name="hexplus_screenshots_detail" translatable="false">The Clipboard page shows screenshots from the last hour. Tap one to paste it. Needs access to your photos</string>
++    <string name="hexplus_screenshot" translatable="false">Screenshot</string>
++    <string name="hexplus_screenshot_copied" translatable="false">This app doesn\'t take images here. Screenshot copied: hold the field to paste</string>
+     <string name="keyboard_height_extra_short">Extra short</string>
+     <string name="keyboard_height_short">Short</string>
+     <string name="keyboard_height_mid_short">Mid-short</string>
+diff --git a/android/app/src/main/res/xml/words_files.xml b/android/app/src/main/res/xml/words_files.xml
+index 01c6bf3..714f07a 100644
+--- a/android/app/src/main/res/xml/words_files.xml
++++ b/android/app/src/main/res/xml/words_files.xml
+@@ -2,4 +2,6 @@
+ <!-- Only the exported words file's folder is ever shared (Settings › Custom vocabulary › Words file › Share…). -->
+ <paths>
+     <cache-path name="words" path="words-out/" />
++    <!-- Hex+: a screenshot pasted from the Clipboard page. -->
++    <cache-path name="shots" path="shots-out/" />
+ </paths>
