@@ -47,6 +47,8 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 
 ## Changelog (newest first)
 
+- 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `16-layout-switcher`. Instant layout switcher in
+  the Hex menu on wide screens to switch Full, Split, Left, Centre and Right without leaving the active editor.
 - 2026-12-13, Project Manager (Gemini 4 Neon via Antigravity in T3): `15-ai-gemini-key-fallback`. Opt-in Keyboard
   setting (off by default) for a user-supplied Gemini API key stored only on the phone; calls Gemini Flash REST API
   only when on-device Nano is unavailable and the user taps an AI action.
