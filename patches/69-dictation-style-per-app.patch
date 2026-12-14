@@ -1,0 +1,173 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AppKinds.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AppKinds.kt
+index baa8340..0e86a58 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/AppKinds.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AppKinds.kt
+@@ -4,16 +4,18 @@ import android.text.InputType
+ import ly.anoma.hex.R
+ 
+ /** Hex+ › App profiles (Raycast-style): a kind of app, and the Action row tools the keyboard shows in it. */
+-internal enum class ProfileKind(val key: String, val label: Int, val items: List<ActionRowItem>) {
++internal enum class ProfileKind(val key: String, val label: Int, val items: List<ActionRowItem>,
++                                 /** The dictation style the kind suggests, or null to keep the global one. */
++                                 val style: ly.anoma.hex.speech.Style? = null) {
+     None("none", R.string.hexplus_profile_none, emptyList()),
+     Messaging("messaging", R.string.hexplus_profile_messaging, listOf(ActionRowItem.Emoji, ActionRowItem.Clipboard,
+-        ActionRowItem.Paste, ActionRowItem.AiQuickFix, ActionRowItem.Undo)),
++        ActionRowItem.Paste, ActionRowItem.AiQuickFix, ActionRowItem.Undo), ly.anoma.hex.speech.Style.Casual),
+     Email("email", R.string.hexplus_profile_email, listOf(ActionRowItem.AiQuickFix, ActionRowItem.Snippets,
+-        ActionRowItem.Clipboard, ActionRowItem.AtSign, ActionRowItem.Undo, ActionRowItem.Redo)),
++        ActionRowItem.Clipboard, ActionRowItem.AtSign, ActionRowItem.Undo, ActionRowItem.Redo), ly.anoma.hex.speech.Style.Polished),
+     Work("work", R.string.hexplus_profile_work, listOf(ActionRowItem.Snippets, ActionRowItem.AiQuickFix,
+-        ActionRowItem.Clipboard, ActionRowItem.Paste, ActionRowItem.Undo, ActionRowItem.Redo)),
++        ActionRowItem.Clipboard, ActionRowItem.Paste, ActionRowItem.Undo, ActionRowItem.Redo), ly.anoma.hex.speech.Style.Polished),
+     Coding("coding", R.string.hexplus_profile_coding, listOf(ActionRowItem.Undo, ActionRowItem.Tab, ActionRowItem.ShiftTab,
+-        ActionRowItem.Left, ActionRowItem.Right, ActionRowItem.Up, ActionRowItem.Down)),
++        ActionRowItem.Left, ActionRowItem.Right, ActionRowItem.Up, ActionRowItem.Down), ly.anoma.hex.speech.Style.Verbatim),
+     Browser("browser", R.string.hexplus_profile_browser, listOf(ActionRowItem.Www, ActionRowItem.DotCom,
+         ActionRowItem.Slash, ActionRowItem.Paste, ActionRowItem.Clipboard));
+ 
+@@ -66,6 +68,17 @@ internal object AppKinds {
+         chosen ?: (if (automatic) detected else null) ?: ProfileKind.None
+ 
+     /** The menu's order when tapping Profile: Automatic (null), then each kind. */
++    /** The dictation style in effect: the app's own, else its profile's, else [global]. */
++    fun style(chosen: ly.anoma.hex.speech.Style?, kind: ProfileKind, global: ly.anoma.hex.speech.Style) =
++        chosen ?: kind.style ?: global
++
++    /** The menu's order when tapping Dictation style: the profile's (null), then each style. */
++    fun nextStyle(chosen: ly.anoma.hex.speech.Style?): ly.anoma.hex.speech.Style? = when (chosen) {
++        null -> ly.anoma.hex.speech.Style.entries.first()
++        ly.anoma.hex.speech.Style.entries.last() -> null
++        else -> ly.anoma.hex.speech.Style.entries[chosen.ordinal + 1]
++    }
++
+     fun next(chosen: ProfileKind?): ProfileKind? = when (chosen) {
+         null -> ProfileKind.None
+         ProfileKind.entries.last() -> null
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AppProfiles.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AppProfiles.kt
+index 849f104..c52ce6c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/AppProfiles.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AppProfiles.kt
+@@ -10,8 +10,10 @@ internal data class AppProfile(
+     val actionRow: Boolean? = null,
+     /** Hex+ › App profiles: the kind chosen for this app, or null to let Hex+ pick it. */
+     val kind: ProfileKind? = null,
++    /** Hex+ › App profiles: the dictation style for this app, or null for the profile's or the global one. */
++    val style: ly.anoma.hex.speech.Style? = null,
+ ) {
+-    val isEmpty: Boolean get() = unfoldedWidth == null && height == null && actionRow == null && kind == null
++    val isEmpty: Boolean get() = unfoldedWidth == null && height == null && actionRow == null && kind == null && style == null
+ }
+ 
+ /** Pure logic for per-app profile serialization, resolution and updates. */
+@@ -81,6 +83,7 @@ internal object AppProfiles {
+                     null -> ""
+                 })
+                 append('\t').append(p.kind?.key.orEmpty())
++                append('\t').append(p.style?.name.orEmpty())
+             }
+         }
+     }
+@@ -94,7 +97,7 @@ internal object AppProfiles {
+             val line = lines[i]
+             if (line.isEmpty()) continue
+             val parts = line.split('\t')
+-            if (parts.size != 4 && parts.size != 5) continue
++            if (parts.size !in 4..6) continue
+             val pkg = normalizePackage(parts[0]) ?: continue
+             val unfolded = parts[1].takeIf { it.isNotEmpty() }?.let { key ->
+                 UnfoldedWidth.entries.firstOrNull { it.key == key }
+@@ -108,7 +111,8 @@ internal object AppProfiles {
+                 else -> null
+             }
+             val kind = parts.getOrNull(4)?.let(ProfileKind::of)
+-            val profile = AppProfile(pkg, unfolded, height, actionRow, kind)
++            val style = parts.getOrNull(5)?.let { n -> ly.anoma.hex.speech.Style.entries.firstOrNull { it.name == n } }
++            val profile = AppProfile(pkg, unfolded, height, actionRow, kind, style)
+             if (!profile.isEmpty) {
+                 out[pkg] = profile
+                 if (out.size >= MAX_PROFILES) break
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 7343ad9..537be60 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -200,6 +200,12 @@ class HexKeyboard : InputMethodService() {
+     /** The Action row's tools for this field: the profile's, or the Action row setting's own. */
+     internal val actionRowItemsNow: List<ActionRowItem>
+         get() = activeProfileKind.takeIf { it != ProfileKind.None }?.items ?: feedback.actionRowItems
++    /** Hex+ › App profiles: the dictation style for this field (the app's, its profile's, or the global one). */
++    internal val activeStyle: ly.anoma.hex.speech.Style
++        get() = AppKinds.style(currentAppProfile()?.style, activeProfileKind, preferences.style)
++    private fun dictationOptions() = preferences.options(nextEnglish).let { o ->
++        activeStyle.let { if (it == o.style) o else o.copy(style = it) }
++    }
+     /** Hex+ › App profiles: a key the Coding tools send (Tab, Shift+Tab, arrows). */
+     internal fun profileKey(code: Int, meta: Int = 0) {
+         val ic = currentInputConnection ?: return
+@@ -1076,7 +1082,7 @@ class HexKeyboard : InputMethodService() {
+         }
+         clearDictationReview()
+         engine.clearForDictation()
+-        capture.start(preferences.options(nextEnglish), field.current)
++        capture.start(dictationOptions(), field.current)
+         nextEnglish = null
+         return true
+     }
+@@ -1106,7 +1112,7 @@ class HexKeyboard : InputMethodService() {
+         }
+         if (blocked != null) { voice.status(SpeechPhase.Idle, blocked); return }
+         engine.clearForDictation()
+-        capture.start(preferences.options(nextEnglish), field.current)
++        capture.start(dictationOptions(), field.current)
+         nextEnglish = null
+     }
+     /** The bar's ✓: finish the dictation, or start one again after a blocked or failed start. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index dae5ef7..5085c52 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -258,6 +258,13 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                         ime.updateCurrentAppProfile { it.copy(kind = AppKinds.next(it.kind)) }
+                         show(Page.AppProfile)
+                     }
++                    val chosenStyle = profile?.style
++                    val styleValue = if (chosenStyle != null) s(chosenStyle.label)
++                        else context.getString(R.string.hexplus_profile_auto, s(ime.activeStyle.label))
++                    row(s(R.string.settings_style), styleValue) {
++                        ime.updateCurrentAppProfile { it.copy(style = AppKinds.nextStyle(it.style)) }
++                        show(Page.AppProfile)
++                    }
+                     val currentActionRow = ime.activeActionRow
+                     row(s(R.string.hexplus_action_row), onOff(currentActionRow)) {
+                         ime.updateCurrentAppProfile { it.copy(actionRow = !currentActionRow) }
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt
+index 3d9808a..16fbc86 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt
+@@ -4,6 +4,7 @@ import android.text.InputType
+ import org.junit.Assert.assertEquals
+ import org.junit.Assert.assertNull
+ import org.junit.Test
++import ly.anoma.hex.speech.Style as S
+ 
+ class AppKindsTest {
+     private val text = InputType.TYPE_CLASS_TEXT
+@@ -43,6 +44,18 @@ class AppKindsTest {
+         assertEquals(1, AppProfiles.decode("v1\ncom.a\tleft\t\t").size)
+     }
+ 
++    @Test fun dictationStylePerApp() {
++
++        assertEquals(S.Casual, AppKinds.style(null, ProfileKind.Messaging, S.Polished))
++        assertEquals(S.Notes, AppKinds.style(S.Notes, ProfileKind.Messaging, S.Polished))
++        assertEquals(S.Notes, AppKinds.style(null, ProfileKind.None, S.Notes))
++        assertEquals(S.Verbatim, AppKinds.style(null, ProfileKind.Coding, S.Polished))
++        assertEquals(S.entries.first(), AppKinds.nextStyle(null))
++        assertNull(AppKinds.nextStyle(S.entries.last()))
++        val p = mapOf("com.a" to AppProfile("com.a", style = S.Casual))
++        assertEquals(p, AppProfiles.decode(AppProfiles.encode(p)))
++    }
++
+     @Test fun typingSoundsAreShortAndQuiet() {
+         for (s in TypingSound.entries) for (v in KeyVoice.entries) {
+             val x = TypingSynth.samples(s, v)
