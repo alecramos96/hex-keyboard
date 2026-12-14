@@ -1,0 +1,38 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index a0c6857..4235103 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -336,15 +336,31 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             orientation = LinearLayout.HORIZONTAL
+             gravity = Gravity.CENTER_VERTICAL
+             setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
+-            background = InsetDrawable(shape(stripTonal, pill / 2f, host.paints.keyStroke), 0, groupInsetY, 0, groupInsetY)
++            if (!splitStrip) {
++                background = InsetDrawable(shape(stripTonal, pill / 2f, host.paints.keyStroke), 0, groupInsetY, 0, groupInsetY)
++            }
+         }
+         listOf(toolEmoji, toolGif, toolPhoto, toolPaste, toolClipboard, toolEdit, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo, toolVoice).forEach {
+             toolsGroup.addView(it, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MAX_DP), -1))
+         }
+         if (splitStrip) {
++            // Hex+ › Keep the toolbar pill's rounded ends and outline intact when icons scroll inside the split half.
++            toolsScroll.apply {
++                background = shape(stripTonal, pill / 2f, host.paints.keyStroke)
++                host.paints.keyStroke?.let { stroke ->
++                    foreground = GradientDrawable().apply {
++                        cornerRadius = pill / 2f
++                        setStroke(maxOf(1, dp(1)), stroke)
++                    }
++                }
++                clipToOutline = true
++                isHorizontalFadingEdgeEnabled = true
++                setFadingEdgeLength(dp(10))
++            }
+             toolsScroll.addView(toolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1))
+-            toolsRow.addView(toolsScroll, LayoutParams(LayoutParams.WRAP_CONTENT, -1, Gravity.START or Gravity.CENTER_VERTICAL).apply {
++            toolsRow.addView(toolsScroll, LayoutParams(LayoutParams.WRAP_CONTENT, pill, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                 marginStart = dp(ToolbarMetrics.CONTAINER_PADDING_DP)
++                marginEnd = dp(4)
+             })
+         } else {
+             toolsRow.addView(toolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1, Gravity.START or Gravity.CENTER_VERTICAL).apply {
