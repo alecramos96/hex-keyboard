@@ -1,0 +1,433 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index b52dad9d0..b66d956fb 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -237,6 +237,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+         typing.screenshotsInClipboard = granted; screenshots = granted
+     }
+     val offerCopied = remember(revision) { typing.offerCopied }
++    var smartClipboard by remember(revision) { mutableStateOf(typing.smartClipboard) }
+     val smartQuotes = remember(revision) { typing.smartQuotes }
+     val swipeDeleteLetters = remember(revision) { typing.swipeDeleteLetters }
+     val holdSpace = remember(revision) { typing.holdSpace }
+@@ -984,6 +985,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 Toggle(stringResource(R.string.offer_copied), stringResource(R.string.offer_copied_detail),
+                                     offerCopied, noteLines = Int.MAX_VALUE) { typing.offerCopied = it }
+                                 Rule()
++                                // Hex+ › Smart clipboard: one-time code chip and held-tile transforms, all on the phone.
++                                Toggle(stringResource(R.string.hexplus_smart_clipboard), stringResource(R.string.hexplus_smart_clipboard_detail),
++                                    smartClipboard, noteLines = Int.MAX_VALUE) { typing.smartClipboard = it; smartClipboard = it }
++                                Rule()
+                                 Toggle(stringResource(R.string.password_manager_suggestions),
+                                     stringResource(R.string.password_manager_suggestions_detail),
+                                     passwordManager) { typing.passwordManagerSuggestions = it }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
+index 498b1aab6..01ee850c2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
+@@ -23,7 +23,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+                              private val paste: (String) -> Unit, private val redraw: () -> Unit,
+                              private val pasteShot: (android.net.Uri) -> Unit = {}, private val shots: () -> Boolean = { false },
+                              private val queue: PasteQueue = PasteQueue(), private val doneQueue: () -> Unit = {},
+-                             private val cropShot: (android.net.Uri) -> Unit = {}) {
++                             private val cropShot: (android.net.Uri) -> Unit = {}, private val smart: () -> Boolean = { false }) {
+     /** The text held for Pin and Delete, whether Clear is asking, and whether Queue selection mode is active. */
+     var holding: String? = null
+     var clearing = false
+@@ -168,6 +168,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+             add(R.string.keyboard_clipboard_cancel) { }
+             tile.addView(View(context).apply { setBackgroundColor(color(R.color.rule)) },
+                 LinearLayout.LayoutParams(-1, maxOf(1, dp(0.5f))).apply { marginStart = dp(12f); marginEnd = dp(12f) })
++            smartActions(item.text)?.let { tile.addView(it, LinearLayout.LayoutParams(-1, -2)) }
+             tile.addView(actions, LinearLayout.LayoutParams(-1, -2))
+             // A tile held near the bottom scrolls up so Pin, Delete and Cancel are in view.
+             tile.post { tile.requestRectangleOnScreen(Rect(0, 0, tile.width, tile.height)) }
+@@ -178,6 +179,22 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+         })
+     }
+ 
++    /** Hex+ › Smart clipboard: a held text's transforms, each typing its result and closing the menu as a tap does:
++     * Clean link when a link carries trackers, One line when the text spans lines, and Just the link (or email) when
++     * the text holds one among other words. Null when Smart clipboard is off or none applies. */
++    private fun smartActions(text: String): LinearLayout? {
++        if (!smart()) return null
++        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
++        fun add(label: Int, result: String) = row.addView(action(label) { holding = null; clearing = false; paste(result) },
++            LinearLayout.LayoutParams(0, dp(44f), 1f))
++        if (SmartClip.hasTrackers(text)) add(R.string.hexplus_clip_clean_link, SmartClip.cleanUrls(text))
++        if (SmartClip.multiLine(text)) add(R.string.hexplus_clip_one_line, SmartClip.oneLine(text))
++        SmartClip.extract(text)?.let { found ->
++            add(if (SmartClip.links(text).isNotEmpty()) R.string.hexplus_clip_paste_link else R.string.hexplus_clip_paste_email, found)
++        }
++        return row.takeIf { it.childCount > 0 }
++    }
++
+     /** A key's own look: its colour and corner, darker while pressed; a held tile keeps the pressed colour. */
+     private fun keyShape(held: Boolean): StateListDrawable {
+         fun shape(c: Int) = GradientDrawable().apply { cornerRadius = KeyboardMetrics.CORNER * density; setColor(color(c)) }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 3d591a3b8..8acd3a8bc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -280,6 +280,7 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.USE_IMPORTED_WORDS || key == TypingPreferences.IMPORTED_WORDS) engine.personalWordsChanged()
+         if (key == TypingPreferences.CLIPBOARD_HISTORY) clipKeeper.sync()
+         if (key == TypingPreferences.OFFER_COPIED || key == TypingPreferences.CLIPBOARD_HISTORY ||
++            key == TypingPreferences.SMART_CLIPBOARD ||
+             key == TypingPreferences.AI_QUICK_FIX) view?.toolsChanged()
+         if (key == TypingPreferences.ACTION_ROW || key == TypingPreferences.ACTION_ROW_ITEMS ||
+             key == TypingPreferences.SNIPPETS) {
+@@ -369,7 +370,7 @@ class HexKeyboard : InputMethodService() {
+         if (next != null) expiry.postDelayed(expire, (next - System.currentTimeMillis()).coerceAtLeast(0))
+         awaitExpiry(next != null)
+         // Labs › Keyboard › Offer what I just copied: a new copy, or one gone, shows in an open strip at once.
+-        if (feedback.offerCopied) view?.toolsChanged()
++        if (feedback.offerCopied || feedback.smartClipboard) view?.toolsChanged()
+     }
+     private fun awaitExpiry(await: Boolean) {
+         if (await == awaitingExpiry) return
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SmartClip.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SmartClip.kt
+new file mode 100644
+index 000000000..4492e4554
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SmartClip.kt
+@@ -0,0 +1,123 @@
++package ly.anoma.hex.keyboard
++
++/** Hex+ › Smart clipboard: local text tricks on what Clipboard history already kept (never a sensitive clip, one copied
++ * in a password or no-learning field, or one copied during the private session). Plain string work, no network. */
++internal object SmartClip {
++    /** Longest copy looked at for a code: a verification message, not a document full of numbers. */
++    const val OTP_MAX_LENGTH = 400
++
++    private val URL = Regex("""(?i)\b(?:https?://|www\.)[^\s<>"'`]+""")
++    private val EMAIL = Regex("""(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-])""")
++    private val WHOLE_CODE = Regex("""^(?:[A-Z]{1,3}-)?(?:(\d{3})[ -](\d{3})|(\d{4})[ -](\d{4})|(\d{4,8}))$""")
++    private val KEYWORD = Regex(
++        """(?i)\b(?:code|codes|otp|passcode|pin|verification|verify|2fa|mfa|one[- ]time|security|log[- ]?in|sign[- ]?in|""" +
++            """authenticat\w*|confirm\w*|token|c[oó]digo|codice|kod)\b""")
++    // A run of 4 to 8 digits, or two equal groups of 3 or 4 split by one space or dash, standing alone: not part of a longer
++    // number, an amount, a time, a date, a decimal or a phone number.
++    private val CANDIDATE = Regex(
++        """(?<![\d${'$'}€£¥#.,:/+\-])(?<!\d[ -])(?:[A-Z]{1,3}-)?(\d{3}[ -]\d{3}|\d{4}[ -]\d{4}|\d{4,8})(?![ -]?\d)(?!%)(?![.,:/\-]\d)""")
++
++    /** Query parameters that only track where a link was shared or clicked from. */
++    private val TRACKERS = setOf(
++        "fbclid", "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "twclid", "ttclid", "li_fat_id",
++        "mc_cid", "mc_eid", "igsh", "igshid", "si", "_hsenc", "_hsmi", "mkt_tok", "ref_src", "ref_url", "s_cid",
++        "oly_anon_id", "oly_enc_id", "vero_id", "vero_conv", "__s", "_ga", "_gl", "rb_clickid", "srsltid", "epik")
++
++    private fun tracker(name: String): Boolean {
++        val n = name.lowercase()
++        return n.startsWith("utm_") || n in TRACKERS
++    }
++
++    /** The one-time code in a fresh copy, digits only: the copy is the code itself ("482913", "482 913", "G-482913"),
++     * or a short message that names a code ("Your verification code is 482913") with one standalone number of 4 to 8
++     * digits nearest that word. Links are skipped so their numbers never count; null when nothing looks like a code. */
++    fun otp(text: String): String? {
++        val trimmed = text.trim()
++        if (trimmed.isEmpty() || trimmed.length > OTP_MAX_LENGTH) return null
++        WHOLE_CODE.matchEntire(trimmed)?.let { m ->
++            val digits = m.groupValues.drop(1).joinToString("")
++            return digits.takeIf { it.length in 4..8 }
++        }
++        val plain = URL.replace(EMAIL.replace(trimmed) { " ".repeat(it.value.length) }) { " ".repeat(it.value.length) }
++        val keywords = KEYWORD.findAll(plain).map { it.range.first }.toList()
++        if (keywords.isEmpty()) return null
++        val candidates = CANDIDATE.findAll(plain).mapNotNull { m ->
++            val digits = m.groupValues[1].filter(Char::isDigit)
++            if (digits.length !in 4..8) null else digits to m.range.first
++        }.toList()
++        if (candidates.isEmpty()) return null
++        // A lone year reads as a date unless it is the only number there.
++        val likely = candidates.filterNot { (d, _) -> d.length == 4 && d.toInt() in 1900..2099 }.ifEmpty { candidates }
++        return likely.minByOrNull { (_, at) -> keywords.minOf { kotlin.math.abs(it - at) } }?.first
++    }
++
++    /** What the strip's just-copied chip pastes for a fresh [text]: with Smart clipboard on ([smart]) and a code in the
++     * copy, only the code; otherwise the whole copy while Offer what I just copied ([offerAll]) is on; else nothing. */
++    fun chipPaste(text: String, smart: Boolean, offerAll: Boolean): String? =
++        (if (smart) otp(text) else null) ?: text.takeIf { offerAll }
++
++    /** [url] without tracking query parameters (utm_*, fbclid, gclid, si, igsh and the like); the rest of the link, its
++     * other parameters in their order and its #fragment, stay as they were. */
++    fun cleanUrl(url: String): String {
++        val hash = url.indexOf('#')
++        val beforeHash = if (hash >= 0) url.substring(0, hash) else url
++        val fragment = if (hash >= 0) url.substring(hash) else ""
++        val q = beforeHash.indexOf('?')
++        if (q < 0) return url
++        val base = beforeHash.substring(0, q)
++        val kept = beforeHash.substring(q + 1).split('&').filter { it.isNotEmpty() && !tracker(it.substringBefore('=')) }
++        return base + (if (kept.isEmpty()) "" else "?" + kept.joinToString("&")) + fragment
++    }
++
++    /** The links in [text] found the way [links] finds them, each cleaned with [cleanUrl]; everything else unchanged. */
++    fun cleanUrls(text: String): String = URL.replace(text) { m ->
++        val (link, tail) = splitTail(m.value)
++        cleanUrl(link) + tail
++    }
++
++    /** Whether [cleanUrls] would change [text]: Clean link is only offered when it removes something. */
++    fun hasTrackers(text: String) = cleanUrls(text) != text
++
++    /** [text] as one line: each line trimmed, blank ones dropped, joined with single spaces, runs of spaces and tabs
++     * collapsed. For hard-wrapped text copied from a PDF, a terminal or an email. */
++    fun oneLine(text: String): String =
++        text.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ").replace(Regex("""[ \t]+"""), " ")
++
++    /** Whether [text] spans more than one non-blank line. */
++    fun multiLine(text: String) = text.lines().count { it.isNotBlank() } > 1
++
++    /** The links in [text], in order, without the sentence punctuation after them ("see https://a.b/c." gives
++     * "https://a.b/c"). */
++    fun links(text: String): List<String> = URL.findAll(text).map { splitTail(it.value).first }.filter { it.length > 4 }.distinct().toList()
++
++    /** The email addresses in [text] that aren't part of a link, in order. */
++    fun emails(text: String): List<String> {
++        val outsideLinks = URL.replace(text) { " ".repeat(it.value.length) }
++        return EMAIL.findAll(outsideLinks).map { it.value }.distinct().toList()
++    }
++
++    /** What Extract pastes: the first link, else the first email address, or null when [text] has neither or is
++     * nothing but that link or address already. */
++    fun extract(text: String): String? {
++        val found = links(text).firstOrNull() ?: emails(text).firstOrNull() ?: return null
++        return found.takeIf { it != text.trim() }
++    }
++
++    /** A link found in prose, split from the punctuation that ends the sentence around it: trailing . , ; : ! ? ' " and
++     * closing brackets without a matching opener inside the link. */
++    private fun splitTail(raw: String): Pair<String, String> {
++        var end = raw.length
++        while (end > 0) {
++            val c = raw[end - 1]
++            val drop = when (c) {
++                '.', ',', ';', ':', '!', '?', '\'', '"' -> true
++                ')' -> raw.substring(0, end).count { it == '(' } < raw.substring(0, end).count { it == ')' }
++                ']' -> raw.substring(0, end).count { it == '[' } < raw.substring(0, end).count { it == ']' }
++                else -> false
++            }
++            if (!drop) break
++            end--
++        }
++        return raw.substring(0, end) to raw.substring(end)
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index ebdec4314..422ff3916 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -41,7 +41,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+     private val clipboard = ClipboardPage(context, body, paste = { close(); ime.pasteCopied(it) }, redraw = { show(Page.Clipboard) },
+         pasteShot = { close(); ime.pasteScreenshot(it) }, shots = { ime.feedback.screenshotsInClipboard },
+         queue = ime.pasteQueue, doneQueue = { close() },
+-        cropShot = { uri -> croppingShot = uri; show(Page.CropScreenshot) })
++        cropShot = { uri -> croppingShot = uri; show(Page.CropScreenshot) }, smart = { ime.feedback.smartClipboard })
+     private var direct = false
+     private val prefs get() = ime.preferences
+     init { addView(body); isFillViewport = true }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index c34bd3dc7..bc211ad46 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -312,7 +312,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setCompoundDrawablesRelativeWithIntrinsicBounds(context.getDrawable(R.drawable.ic_clipboard)?.mutate()?.apply {
+                 setTint(ink); setBounds(0, 0, dp(16), dp(16))
+             }, null, null, null)
+-            setOnClickListener { host.flushRollover(); copy?.let { ClipboardHistory.offered(it.copiedAt); copy = null; ime.pasteCopied(it.text); update() } }
++            setOnClickListener { host.flushRollover(); copy?.let { ClipboardHistory.offered(it.copiedAt); copy = null; ime.pasteCopied(chipPaste(it.text) ?: it.text); update() } }
+         }
+         copyClose.apply {
+             isFocusable = true; contentDescription = context.getString(R.string.keyboard_note_dismiss)
+@@ -690,8 +690,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         val toolsBusy = reviewActive || SplitStripLayout.toolsBusy(splitStrip, idle, choosing, show || literalActive, chips, undo, noted, customHint)
+         // Suggestions taking the line (typing started) use up the copy it offered, as a tap or its ✕ does.
+         if (show) copy?.let { ClipboardHistory.offered(it.copiedAt) }
+-        val fresh = JustCopied.offer(enabled = ime.feedback.offerCopied && allowClipPreview, history = ime.feedback.clipboardHistory,
+-            tools = ime.feedback.keyboardTools, busy = busy || queueNext != null, secure = { ime.engine.secure }, fresh = { ClipboardHistory.fresh(context) })
++        // Hex+ › Smart clipboard: a fresh copy holding a one-time code is offered even with Offer what I just copied off.
++        val fresh = JustCopied.offer(enabled = (ime.feedback.offerCopied || ime.feedback.smartClipboard) && allowClipPreview,
++            history = ime.feedback.clipboardHistory, tools = ime.feedback.keyboardTools, busy = busy || queueNext != null,
++            secure = { ime.engine.secure }, fresh = { ClipboardHistory.fresh(context)?.takeIf { chipPaste(it.text) != null } })
+         showCopy(fresh)
+         val tools = if (reviewActive || (!splitStrip && (fresh != null || queueNext != null || literalActive))) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
+             busy = toolsBusy, secure = { ime.engine.secure },
+@@ -859,15 +861,19 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         }
+         queueRow.visibility = if (next != null) VISIBLE else GONE
+     }
++    /** Hex+ › Smart clipboard: what the copy chip types for [text] (only its one-time code when it has one). */
++    private fun chipPaste(text: String) = SmartClip.chipPaste(text, ime.feedback.smartClipboard, ime.feedback.offerCopied)
+     /** The copy chip shows [fresh] (or goes), and goes by itself once the copy is 2 minutes old. */
+     private fun showCopy(fresh: CopiedText?) {
+         if (fresh != copy) {
+             removeCallbacks(copyExpired)
+             copy = fresh
+             if (fresh != null) {
++                val code = if (ime.feedback.smartClipboard) SmartClip.otp(fresh.text) else null
+                 val label = JustCopied.label(fresh.text)
+-                copyChip.text = label
+-                copyChip.contentDescription = context.getString(R.string.keyboard_paste_copied, label)
++                copyChip.text = if (code != null) context.getString(R.string.hexplus_otp_chip, code) else label
++                copyChip.contentDescription = if (code != null) context.getString(R.string.hexplus_otp_paste, code)
++                    else context.getString(R.string.keyboard_paste_copied, label)
+                 postDelayed(copyExpired, (fresh.copiedAt + JustCopied.FRESH_MS - System.currentTimeMillis()).coerceAtLeast(0) + 1)
+             }
+         }
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index f2aa4ec94..c146cdfb2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -240,6 +240,12 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var offerCopied: Boolean
+         get() = prefs.getBoolean(OFFER_COPIED, false)
+         set(value) { prefs.edit().putBoolean(OFFER_COPIED, value).apply() }
++    /** Hex+ › Smart clipboard: with Clipboard history on, a fresh copy holding a one-time code shows as a strip chip
++     * that types only the code, and a held Clipboard tile offers Clean link, One line and Extract. On by default; it
++     * only reads what Clipboard history kept ([ly.anoma.hex.keyboard.SmartClip]). */
++    var smartClipboard: Boolean
++        get() = prefs.getBoolean(SMART_CLIPBOARD, true)
++        set(value) { prefs.edit().putBoolean(SMART_CLIPBOARD, value).apply() }
+     /** Labs › Keyboard › Password manager suggestions: Android's inline autofill suggestions in the
+      * strip, off by default. Hex shows the service's own chips and never reads them. */
+     var passwordManagerSuggestions: Boolean
+@@ -472,6 +478,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val PASSWORD_MANAGER_SUGGESTIONS = "passwordManagerSuggestions"
+         const val CLIPBOARD_HISTORY = "clipboardHistory"
+         const val OFFER_COPIED = "offerCopied"
++        const val SMART_CLIPBOARD = "hexPlusSmartClipboard"
+         const val VOICE_ONLY = "voiceOnly"
+         const val VOICE_BAR_FROM_MENU = "voiceBarFromMenu"
+         const val VOICE_BAR_FIRST = "voiceBarFirst"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 6538a5c79..8aee44e88 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -710,4 +710,12 @@
+     <string name="hexplus_section_ai" translatable="false">AI</string>
+     <string name="hexplus_section_typing" translatable="false">Typing</string>
+     <string name="hexplus_section_feedback" translatable="false">Feedback</string>
++    <string name="hexplus_smart_clipboard" translatable="false">Smart clipboard</string>
++    <string name="hexplus_smart_clipboard_detail" translatable="false">With Clipboard history and Keyboard tools on, a one-time code you just copied shows in the strip and types only the code. Hold a Clipboard item to clean a link, paste it as one line, or paste just its link or email. All on this phone.</string>
++    <string name="hexplus_otp_chip" translatable="false">Code %1$s</string>
++    <string name="hexplus_otp_paste" translatable="false">Paste code %1$s</string>
++    <string name="hexplus_clip_clean_link" translatable="false">Clean link</string>
++    <string name="hexplus_clip_one_line" translatable="false">One line</string>
++    <string name="hexplus_clip_paste_link" translatable="false">Just the link</string>
++    <string name="hexplus_clip_paste_email" translatable="false">Just the email</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/SmartClipTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/SmartClipTest.kt
+new file mode 100644
+index 000000000..9e5b9b963
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/SmartClipTest.kt
+@@ -0,0 +1,107 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/** Hex+ › Smart clipboard (SmartClip.kt): one-time codes, Clean link, One line and Extract, all local. */
++class SmartClipTest {
++    @Test fun aCopyThatIsTheCodeItselfIsACode() {
++        assertEquals("482913", SmartClip.otp("482913"))
++        assertEquals("482913", SmartClip.otp("  482913\n"))
++        assertEquals("482913", SmartClip.otp("482 913"))
++        assertEquals("482913", SmartClip.otp("482-913"))
++        assertEquals("482913", SmartClip.otp("G-482913"))
++        assertEquals("1234", SmartClip.otp("1234"))
++        assertEquals("12345678", SmartClip.otp("1234 5678"))
++    }
++
++    @Test fun aMessageNamingACodeGivesItsNumber() {
++        assertEquals("482913", SmartClip.otp("Your verification code is 482913. Don't share it with anyone."))
++        assertEquals("482913", SmartClip.otp("G-482913 is your Google verification code."))
++        assertEquals("739201", SmartClip.otp("Use 739 201 to sign in to your account"))
++        assertEquals("5521", SmartClip.otp("Your PIN: 5521"))
++        assertEquals("883104", SmartClip.otp("Tu código es 883104"))
++        assertEquals("120044", SmartClip.otp("Your Acme one-time passcode is 120044 and expires in 10 minutes."))
++    }
++
++    @Test fun numbersThatAreNotCodesAreSkipped() {
++        assertNull(SmartClip.otp("Call me at 555-123-4567 about the code review"))
++        assertNull(SmartClip.otp("The total is $1234 for the security deposit"))
++        assertNull(SmartClip.otp("Meeting on 2026-12-13 at 10:30 to confirm"))
++        assertNull(SmartClip.otp("Order 12.3456 confirmed"))
++        assertNull(SmartClip.otp("98% of logins confirm"))
++        assertNull(SmartClip.otp("See https://example.com/code/123456 for details"))
++        assertNull(SmartClip.otp("Lunch at noon? I'll bring 2 sandwiches"))
++        assertNull(SmartClip.otp("Picked up 482913 bananas"))
++        assertNull(SmartClip.otp("12"))
++        assertNull(SmartClip.otp("123456789"))
++        assertNull(SmartClip.otp("code 123456 " + "x".repeat(SmartClip.OTP_MAX_LENGTH)))
++    }
++
++    @Test fun aYearGivesWayToTheRealCode() {
++        assertEquals("4821", SmartClip.otp("Copyright 2026. Your login code: 4821"))
++        assertEquals("2026", SmartClip.otp("Your code is 2026"))
++    }
++
++    @Test fun theCodeNearestTheWordWins() {
++        assertEquals("731942", SmartClip.otp("Ref 5550001. Your security code is 731942"))
++    }
++
++    @Test fun theChipPastesTheCodeOrTheWholeCopy() {
++        val sms = "Your verification code is 482913"
++        assertEquals("482913", SmartClip.chipPaste(sms, smart = true, offerAll = false))
++        assertEquals("482913", SmartClip.chipPaste(sms, smart = true, offerAll = true))
++        assertEquals(sms, SmartClip.chipPaste(sms, smart = false, offerAll = true))
++        assertNull(SmartClip.chipPaste(sms, smart = false, offerAll = false))
++        assertNull(SmartClip.chipPaste("hello there", smart = true, offerAll = false))
++        assertEquals("hello there", SmartClip.chipPaste("hello there", smart = true, offerAll = true))
++    }
++
++    @Test fun cleanUrlDropsTrackingParameters() {
++        assertEquals("https://example.com/a?id=7", SmartClip.cleanUrl("https://example.com/a?utm_source=x&id=7&utm_medium=y"))
++        assertEquals("https://example.com/a", SmartClip.cleanUrl("https://example.com/a?fbclid=abc"))
++        assertEquals("https://example.com/a#top", SmartClip.cleanUrl("https://example.com/a?gclid=1&UTM_Campaign=2#top"))
++        assertEquals("https://youtu.be/abc?t=42", SmartClip.cleanUrl("https://youtu.be/abc?si=XyZ&t=42"))
++        assertEquals("https://www.instagram.com/p/xyz/", SmartClip.cleanUrl("https://www.instagram.com/p/xyz/?igsh=MTA"))
++        assertEquals("https://open.spotify.com/track/1", SmartClip.cleanUrl("https://open.spotify.com/track/1?si=abc"))
++    }
++
++    @Test fun cleanUrlLeavesOtherLinksAlone() {
++        assertEquals("https://example.com/a?q=utm&page=2", SmartClip.cleanUrl("https://example.com/a?q=utm&page=2"))
++        assertEquals("https://example.com/", SmartClip.cleanUrl("https://example.com/"))
++        assertEquals("https://example.com/#a?utm_source=x", SmartClip.cleanUrl("https://example.com/#a?utm_source=x"))
++    }
++
++    @Test fun cleanUrlsCleansEveryLinkInProseAndKeepsPunctuation() {
++        assertEquals("Look: https://a.com/x?id=1, and (https://b.com/y).",
++            SmartClip.cleanUrls("Look: https://a.com/x?id=1&utm_source=t, and (https://b.com/y?fbclid=z)."))
++        assertTrue(SmartClip.hasTrackers("https://a.com/?gclid=1"))
++        assertFalse(SmartClip.hasTrackers("https://a.com/?id=1"))
++        assertFalse(SmartClip.hasTrackers("no links here"))
++    }
++
++    @Test fun oneLineJoinsWrappedLines() {
++        assertEquals("The quick brown fox jumps", SmartClip.oneLine("The quick\n  brown fox\r\n\n jumps  "))
++        assertEquals("a b", SmartClip.oneLine("a\t\t b"))
++        assertTrue(SmartClip.multiLine("a\nb"))
++        assertFalse(SmartClip.multiLine("a\n\n  "))
++    }
++
++    @Test fun extractFindsTheFirstLinkThenEmail() {
++        assertEquals("https://example.com/p?a=1", SmartClip.extract("Check this out https://example.com/p?a=1."))
++        assertEquals("www.example.org/x", SmartClip.extract("Go to www.example.org/x!"))
++        assertEquals("alec@example.com", SmartClip.extract("Write to alec@example.com, thanks"))
++        assertEquals("https://wiki.org/A_(b)", SmartClip.extract("See https://wiki.org/A_(b) now"))
++        assertNull(SmartClip.extract("https://example.com"))
++        assertNull(SmartClip.extract("nothing to see"))
++    }
++
++    @Test fun emailsInsideLinksAreNotEmails() {
++        assertEquals(listOf("https://a.com/u/me@b.com"), SmartClip.links("https://a.com/u/me@b.com"))
++        assertEquals(emptyList<String>(), SmartClip.emails("https://a.com/u/me@b.com"))
++        assertEquals(listOf("x@y.io", "z@w.co.uk"), SmartClip.emails("x@y.io or z@w.co.uk or x@y.io"))
++    }
++}
