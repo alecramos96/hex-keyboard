@@ -1,0 +1,60 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 189479f..6b949bf 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -1204,6 +1204,12 @@ class HexKeyboard : InputMethodService() {
+         collapsedByAuto = false
+         modeChanged(keepDictation = true)
+     }
++    /** Hex+ › Emoji in voice mode: the keys come back with the emoji panel open. */
++    internal fun emojiFromVoice() {
++        if (bar?.collapsed != true) return
++        expandKeys()
++        window?.window?.decorView?.postDelayed({ view?.openEmoji() }, 120)
++    }
+     /** The voice panel's Keyboard key: returns to the letter keyboard (or leaves the voice-only subtype). */
+     private fun showKeyboardFromVoice() {
+         if (bar?.collapsed == true) { expandKeys(); return }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index 894ce01..8d8e941 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -57,6 +57,7 @@ internal class VoiceBarView(
+     private lateinit var globeKey: FrameLayout
+     private lateinit var keyboardKey: FrameLayout
+     private lateinit var photoKey: FrameLayout
++    private lateinit var emojiKey: FrameLayout
+     private val enterIcon = ImageView(context)
+     private val enterKey = FrameLayout(context)
+     private val deleteKey = FrameLayout(context)
+@@ -179,6 +180,11 @@ internal class VoiceBarView(
+             playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Layout)
+             ime?.pickPhoto()
+         }.apply { visibility = GONE }
++        // Hex+ › Emoji in voice mode: back to the keys with the emoji panel open.
++        emojiKey = squareKey(R.drawable.ic_emoji, R.string.keyboard_emoji) {
++            playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Layout)
++            ime?.emojiFromVoice()
++        }.apply { visibility = if (collapsed && ime != null) VISIBLE else GONE }
+         val dictateBar = FrameLayout(context).apply {
+             isFocusable = true
+             contentDescription = context.getString(R.string.hexplus_voice_tap_to_talk)
+@@ -228,6 +234,7 @@ internal class VoiceBarView(
+ 
+         bottomRow.addView(globeKey, LayoutParams(keySize, keyHeight))
+         bottomRow.addView(keyboardKey, LayoutParams(keySize, keyHeight).apply { if (ime != null) marginStart = gap })
++        bottomRow.addView(emojiKey, LayoutParams(keySize, keyHeight).apply { marginStart = gap })
+         bottomRow.addView(photoKey, LayoutParams(keySize, keyHeight).apply { marginStart = gap })
+         bottomRow.addView(dictateBar, LayoutParams(0, keyHeight, 1f).apply {
+             marginStart = gap
+@@ -336,8 +343,8 @@ internal class VoiceBarView(
+     fun refreshPhotoKey() {
+         val show = ime != null && (ime.showsPhotoKey() || ime.showsPhotoTool())
+         photoKey.visibility = if (show) VISIBLE else GONE
+-        val w = dp(if (show) KEY_WIDTH_COMPACT_DP else KEY_WIDTH_DP)
+-        for (btn in arrayOf(globeKey, keyboardKey, photoKey, deleteKey, enterKey)) {
++        val w = dp(if (show || emojiKey.visibility == VISIBLE) KEY_WIDTH_COMPACT_DP else KEY_WIDTH_DP)
++        for (btn in arrayOf(globeKey, keyboardKey, emojiKey, photoKey, deleteKey, enterKey)) {
+             val lp = btn.layoutParams
+             if (lp != null && lp.width != w) {
+                 lp.width = w
