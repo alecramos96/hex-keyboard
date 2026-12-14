@@ -1,0 +1,242 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt b/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt
+index a046540..ebe46c4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt
++++ b/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt
+@@ -1,6 +1,15 @@
+ package ly.anoma.hex
+ 
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.widthIn
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.semantics.contentDescription
++import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.unit.dp
++import kotlin.math.roundToInt
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
+ import ly.anoma.hex.speech.DictationSounds
+@@ -55,6 +64,29 @@ private val SoundSet.character get() = when (this) {
+  * the page stays open to try another, as desktop's picker does. */
+ @Composable internal fun SoundSetPage(chosen: SoundSet, choose: (SoundSet) -> Unit) {
+     val context = LocalContext.current
++    // Hex+ › Dictation sound volume: a slider that plays the chosen set at the new volume when you let go.
++    val speech = androidx.compose.runtime.remember { ly.anoma.hex.speech.SpeechPreferences(context) }
++    var percent by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(speech.soundVolume) }
++    val ink = androidx.compose.ui.res.colorResource(R.color.ink)
++    val track = androidx.compose.ui.res.colorResource(R.color.modifier)
++    val name = stringResource(R.string.hexplus_sound_volume)
++    Card {
++        Label(name, weight = androidx.compose.ui.text.font.FontWeight.Medium,
++            mod = androidx.compose.ui.Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp))
++        androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
++            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
++            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
++            androidx.compose.material3.Slider(value = percent.toFloat(),
++                onValueChange = { percent = (it / 10f).roundToInt() * 10 },
++                onValueChangeFinished = { speech.soundVolume = percent; DictationSounds.audition(context, chosen) },
++                valueRange = 0f..100f, steps = 9,
++                colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = ink, activeTrackColor = ink, inactiveTrackColor = track,
++                    activeTickColor = track, inactiveTickColor = ink),
++                modifier = androidx.compose.ui.Modifier.weight(1f).semantics { contentDescription = name })
++            Label(if (percent == 0) stringResource(R.string.hexplus_sound_volume_off) else "$percent%", size = 14,
++                mod = androidx.compose.ui.Modifier.widthIn(min = 44.dp))
++        }
++    }
+     Card {
+         SoundSet.entries.forEachIndexed { i, it ->
+             if (i != 0) Rule()
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 4d146e6..24aebcc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -102,7 +102,7 @@ private enum class Page(val title: Int) {
+     Replacements(R.string.words_replacements), WordsFile(R.string.words_file), KeyColors(R.string.key_color),
+     HoldDelays(R.string.hold_delay), Holds(R.string.hold_space), Sounds(R.string.dictation_sound),
+     DictationLook(R.string.hexplus_dictation_look), DictationIcons(R.string.hexplus_dictation_icon),
+-    TypingSounds(R.string.hexplus_typing_sound);
++    TypingSounds(R.string.hexplus_typing_sound), WhatsNew(R.string.hexplus_whats_new);
+     val parent get() = when (this) {
+         Diagnostics, KeyColors, HoldDelays, Holds, Sounds -> Labs
+         Language, Styles, Replacements, WordsFile, DictationLook, DictationIcons -> Dictation
+@@ -496,6 +496,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                 @Suppress("NAME_SHADOWING")
+                 val body: @Composable ColumnScope.(Page) -> Unit = { page -> when (page) {
+                     Page.Home -> {
++                        // Hex+ › What's new: everything Hex+ added, newest first, one tap from Home.
++                        Card {
++                            Entry(stringResource(R.string.hexplus_whats_new), stringResource(R.string.hexplus_whats_new_detail,
++                                ly.anoma.hex.WhatsNew.days.first().date), value = "${ly.anoma.hex.WhatsNew.count}", action = { open(Page.WhatsNew) })
++                        }
+                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colorResource(R.color.ink))
+                             .height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                             Box(Modifier.weight(1f).fillMaxHeight().clickable(phase != SpeechPhase.Transcribing, role = Role.Button) { dictate() },
+@@ -1404,6 +1409,21 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                         }
+                     }
+                     Page.Sounds -> SoundSetPage(soundSet) { speech.soundSet = it }
++                    Page.WhatsNew -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                        ly.anoma.hex.WhatsNew.days.forEach { day ->
++                            Label(day.date, muted = true, size = 14, mod = Modifier.padding(start = 16.dp, top = 8.dp).semantics { heading() })
++                            Card {
++                                day.items.forEachIndexed { i, item ->
++                                    if (i != 0) Rule()
++                                    val target = Page.entries.firstOrNull { it.name == item.page }
++                                    Entry(item.title, item.where, value = if (target != null) "›" else "", action = {
++                                        if (target == Page.KeyColors) { keyColorsFrom = Page.WhatsNew; keyColorsDark = false }
++                                        if (target != null) open(target)
++                                    })
++                                }
++                            }
++                        }
++                    }
+                     Page.TypingSounds -> Card {
+                         ly.anoma.hex.keyboard.TypingSound.entries.forEachIndexed { i, it ->
+                             if (i != 0) Rule()
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+new file mode 100644
+index 0000000..69913f8
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -0,0 +1,62 @@
++package ly.anoma.hex
++
++/** Hex+ › What's new: everything Hex+ added on top of Hex, newest first, each with where to find it. Every new
++ * patch adds its line at the top of the newest day (see HANDOFF.md). Plain English, no patch numbers. */
++internal object WhatsNew {
++    /** [page]: the Settings page it opens (a Page name), or null when it lives on the keyboard. */
++    data class Item(val title: String, val where: String, val page: String? = null)
++    data class Day(val date: String, val items: List<Item>)
++
++    val days = listOf(
++        Day("December 14, 2026", listOf(
++            Item("Volume slider for the dictation sounds", "Settings › Labs › Dictation sound", "Sounds"),
++            Item("What's new page", "Settings › Home › What's new"),
++            Item("Glyph lights: Nothing themes light up as you type and pulse with your voice", "Settings › Keyboard › Glyph lights", "Keyboard"),
++            Item("Nothing Refined, Refined Light, Mono and Red themes, with raised 3D keys", "Settings › Themes", "KeyColors"),
++            Item("Themes page with Light and Dark slots, grouped into follow-your-phone, dark and light", "Settings › Themes", "KeyColors"),
++            Item("GIF search with long-press preview (KLIPY)", "GIF button in the toolbar; key in Settings › Keyboard"),
++            Item("Laptop mode: fold halfway like a laptop for a big Hold to talk button", "Settings › Keyboard › Laptop mode", "Keyboard"),
++            Item("Emoji key in voice mode", "Voice mode, next to Photo"),
++            Item("Retro deck themes with two knobs that move the cursor", "Settings › Themes › Retro deck", "KeyColors"),
++            Item("Text editing pad: arrows, word jumps, Select, Copy, Cut, Paste", "Cursor button in the toolbar, or the Hex menu"),
++            Item("Emoji shortcodes: type :fire to get 🔥", "Settings › Keyboard › Emoji shortcodes", "Keyboard"),
++            Item("Themes card on Home and in the sidebar", "Settings › Home"),
++            Item("Photo button in the toolbar", "Toolbar, next to Emoji"),
++            Item("Nothing Glyph, Braun, TE OP-1, TE Field, Pocket Operator and Safety Orange themes", "Settings › Themes", "KeyColors"),
++            Item("Voice mode redesign with a keys/voice switch", "Waveform button in the toolbar"),
++            Item("Dictation style per app (Casual, Polished and more)", "Hex menu › This app › Style"),
++            Item("App profiles: Messaging, Email, Work, Coding and Browser tools by app", "Settings › Keyboard › App profiles", "AppProfiles"),
++            Item("Modern typing sounds: Thock, Clicky, Pop, Glass, Typewriter", "Settings › Keyboard › Typing sound", "TypingSounds"),
++            Item("Dictation button icons", "Settings › Dictation › Dictation icon", "DictationIcons"),
++            Item("Foldable settings: sidebar and full page on the inner screen", "Settings"),
++            Item("Graphite themes: raised glossy keys, Return in cyan, red, green, orange or purple, light and dark", "Settings › Themes", "KeyColors"),
++            Item("One toolbar instead of two; quotes button removed", "Toolbar"),
++        )),
++        Day("December 13, 2026", listOf(
++            Item("Tabletop posture: keys stay below the fold when half open", "Settings › Keyboard › Tabletop posture", "Keyboard"),
++            Item("Swipe trail styles and better swipe accuracy", "Settings › Keyboard › Swipe trail", "SwipeTrail"),
++            Item("Settings search", "Search field at the top of Settings"),
++            Item("Six more dictation styles", "Settings › Dictation › Style", "Styles"),
++            Item("Separate themes for light and dark mode", "Settings › Themes", "KeyColors"),
++            Item("Undo and redo (hold Undo to redo)", "Toolbar"),
++            Item("Smart clipboard (codes, links) and clipboard search", "Clipboard in the toolbar"),
++            Item("Split dictation stage between the halves", "Split layout"),
++            Item("Modern themes: Material You, OLED Black, Frosted, High contrast, Warm sand, Cobalt, Coral", "Settings › Themes", "KeyColors"),
++            Item("Hex dictation animation and more looks and sounds", "Settings › Dictation", "Dictation"),
++            Item("True split keyboard with its own toolbar", "Settings › Keyboard › Unfolded width › Split", "Keyboard"),
++            Item("Letter hotkeys, text snippets and the Action row", "Settings › Keyboard", "Keyboard"),
++            Item("Private session: no learning, no clipboard, no AI until you turn it off", "Hex menu"),
++            Item("Dictation review before it goes in", "After a dictation"),
++            Item("Paste queue and screenshot crop", "Clipboard"),
++            Item("Flick down for symbols, two-thumb select, docked pad", "Keys"),
++            Item("Layout switcher, unfolded height and split width", "Hex menu › Layout"),
++            Item("Key shapes, refined spacing, typography and press motion", "Settings › Keyboard › Look", "Keyboard"),
++            Item("AI Quick Fix and rewrite (Gemini)", "Hex menu › AI"),
++            Item("Hold space to talk now stops when you lift", "Space bar"),
++            Item("Split keyboard and unfolded width on the inner screen", "Settings › Keyboard › Unfolded width", "Keyboard"),
++            Item("Screenshots in the clipboard", "Clipboard"),
++        )),
++    )
++
++    val count get() = days.sumOf { it.items.size }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/DictationSounds.kt b/android/app/src/main/java/ly/anoma/hex/speech/DictationSounds.kt
+index c740df8..41c5a12 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/DictationSounds.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/DictationSounds.kt
+@@ -88,6 +88,8 @@ internal object DictationSounds {
+     private class Waiting(val played: ((Long?) -> Unit)?, val wanted: () -> Boolean)
+     private val waiting = HashMap<Int, Waiting>()
+     private var startGuardMs = 0L
++    /** Hex+ › Dictation sound volume (0 to 1), read before each dictation and each audition. */
++    @Volatile var volume = 1f
+     private val main = Handler(Looper.getMainLooper())
+ 
+     /** Before a dictation: loads the chosen set when the lab is on and returns how long to zero the recording's start
+@@ -95,6 +97,7 @@ internal object DictationSounds {
+     fun prepare(context: Context): Long? {
+         val prefs = SpeechPreferences(context)
+         if (!prefs.dictationSounds) { release(); return null }
++        volume = prefs.soundVolume / 100f
+         load(context, prefs.soundSet)
+         return startGuardMs + START_GUARD_EXTRA_MS
+     }
+@@ -107,7 +110,7 @@ internal object DictationSounds {
+         val id = ids[cue]
+         when {
+             pool == null || id == null -> played?.invoke(null)
+-            id in loaded -> { pool.play(id, 1f, 1f, 1, 0, 1f); played?.invoke(SystemClock.uptimeMillis()) }
++            id in loaded -> { pool.play(id, volume, volume, 1, 0, 1f); played?.invoke(SystemClock.uptimeMillis()) }
+             else -> {
+                 waiting.remove(id)?.played?.invoke(null)
+                 val wait = Waiting(played, wanted)
+@@ -121,6 +124,7 @@ internal object DictationSounds {
+     /** The sound picker: a short dictation in [set], start, stop and done, at desktop Hex's moments. */
+     fun audition(context: Context, set: SoundSet) {
+         main.removeCallbacksAndMessages(this)
++        volume = SpeechPreferences(context).soundVolume / 100f
+         load(context, set)
+         play(SoundCue.Start)
+         main.postAtTime({ play(SoundCue.Stop) }, this, SystemClock.uptimeMillis() + 1_400)
+@@ -151,7 +155,7 @@ internal object DictationSounds {
+             // A sound asked for while it loaded still plays: it is at most SOUND_WAIT_MS late, else it was dropped.
+             waiting.remove(id)?.let {
+                 if (!it.wanted()) { it.played?.invoke(null); return@let }
+-                loading.play(id, 1f, 1f, 1, 0, 1f); it.played?.invoke(SystemClock.uptimeMillis())
++                loading.play(id, volume, volume, 1, 0, 1f); it.played?.invoke(SystemClock.uptimeMillis())
+             }
+         }
+         pool = next; set = chosen
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+index c28b3ac..0bece4b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+@@ -288,6 +288,10 @@ internal class SpeechPreferences(private val context: Context) {
+     var dictationSounds: Boolean
+         get() = prefs.getBoolean("dictationSounds", false)
+         set(value) { prefs.edit().putBoolean("dictationSounds", value).apply() }
++    /** Hex+ › Dictation sound volume, 0 to 100 percent of the phone's interface sound volume. */
++    var soundVolume: Int
++        get() = prefs.getInt("soundVolume", 100).coerceIn(0, 100)
++        set(value) { prefs.edit().putInt("soundVolume", value.coerceIn(0, 100)).apply() }
+     var soundSet: SoundSet
+         get() = SoundSet.matching(prefs.getString("soundSet", null))
+         set(value) { prefs.edit().putString("soundSet", value.name).apply() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 052a647..0553c73 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -620,6 +620,10 @@
+     <string name="hexplus_themes_group_auto" translatable="false">Follow light and dark mode</string>
+     <string name="hexplus_themes_group_dark" translatable="false">Dark themes</string>
+     <string name="hexplus_themes_group_light" translatable="false">Light themes</string>
++    <string name="hexplus_whats_new" translatable="false">What\'s new</string>
++    <string name="hexplus_whats_new_detail" translatable="false">Everything Hex+ added, newest first. Last update %1$s</string>
++    <string name="hexplus_sound_volume" translatable="false">Volume</string>
++    <string name="hexplus_sound_volume_off" translatable="false">Off</string>
+     <string name="hexplus_glyph_lights" translatable="false">Glyph lights</string>
+     <string name="hexplus_glyph_lights_detail" translatable="false">On the Nothing themes, the lines behind the keys light up as you type and pulse with your voice</string>
+     <string name="hexplus_key_color_nothing_refined" translatable="false">Nothing Refined</string>
