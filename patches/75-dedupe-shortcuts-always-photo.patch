@@ -1,0 +1,173 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
+index 379e1ad..9d0f56b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
+@@ -127,6 +127,24 @@ internal object ActionRow {
+         }
+     }
+ 
++    /** Tools the strip toolbar already provides when Labs › Keyboard › Keyboard tools is on. */
++    val STRIP_DUPLICATES: Set<ActionRowItem> = setOf(
++        ActionRowItem.Emoji,
++        ActionRowItem.Paste,
++        ActionRowItem.Clipboard,
++        ActionRowItem.Snippets,
++        ActionRowItem.Literal,
++        ActionRowItem.Settings,
++        ActionRowItem.Undo,
++        ActionRowItem.Redo,
++        ActionRowItem.AiQuickFix,
++    )
++
++    /** Drops shortcuts already provided by the strip toolbar when [keyboardTools] is on, so app profiles
++     * never repeat strip tools in a second row underneath. */
++    fun deduplicateAgainstStrip(items: List<ActionRowItem>, keyboardTools: Boolean): List<ActionRowItem> =
++        if (keyboardTools) items.filter { it !in STRIP_DUPLICATES } else items
++
+     /** Avoids duplicating standalone strip buttons (AI, Literal) when the Action row already provides them. */
+     fun suppressesStripButton(
+         enabled: Boolean,
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 7748c2a..cd84054 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -211,9 +211,13 @@ class HexKeyboard : InputMethodService() {
+     internal val activeProfileKind: ProfileKind
+         get() = AppKinds.resolve(currentAppProfile()?.kind,
+             AppKinds.detect(activePackage, currentInputEditorInfo?.inputType ?: 0), feedback.autoProfiles)
+-    /** The Action row's tools for this field: the profile's, or the Action row setting's own. */
++    /** The Action row's tools for this field: the profile's (or the Action row setting's own), minus any
++     * shortcuts already provided by the strip toolbar when Keyboard tools is on. */
+     internal val actionRowItemsNow: List<ActionRowItem>
+-        get() = activeProfileKind.takeIf { it != ProfileKind.None }?.items ?: feedback.actionRowItems
++        get() {
++            val raw = activeProfileKind.takeIf { it != ProfileKind.None }?.items ?: feedback.actionRowItems
++            return ActionRow.deduplicateAgainstStrip(raw, feedback.keyboardTools)
++        }
+     /** Hex+ › App profiles: the dictation style for this field (the app's, its profile's, or the global one). */
+     internal val activeStyle: ly.anoma.hex.speech.Style
+         get() = AppKinds.style(currentAppProfile()?.style, activeProfileKind, preferences.style)
+@@ -242,15 +246,8 @@ class HexKeyboard : InputMethodService() {
+         return PhotoKey.acceptsImages(androidx.core.view.inputmethod.EditorInfoCompat.getContentMimeTypes(info))
+     }
+     /** Hex+ › Photo picker button: true when the dedicated photo key should appear in the bottom row and voice panel. */
+-    internal fun showsPhotoKey(): Boolean {
+-        val info = currentInputEditorInfo ?: return false
+-        return PhotoKey.shows(
+-            enabled = feedback.photoKey,
+-            secure = engine.secure,
+-            learnsTyping = engine.learnsTyping,
+-            mimeTypes = androidx.core.view.inputmethod.EditorInfoCompat.getContentMimeTypes(info),
+-        )
+-    }
++    internal fun showsPhotoKey(): Boolean =
++        PhotoKey.shows(enabled = feedback.photoKey, secure = engine.secure)
+     /** Hex+ › Photo picker: Android's photo picker, then the picked photo goes into the field like a screenshot. */
+     internal fun pickPhoto() {
+         if (engine.secure) return
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/PhotoKey.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/PhotoKey.kt
+index 102533e..a564d22 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/PhotoKey.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/PhotoKey.kt
+@@ -1,8 +1,8 @@
+ package ly.anoma.hex.keyboard
+ 
+ /** Hex+ › Photo picker button: pure visibility logic for the dedicated photo key on the main keyboard bottom row
+- * and voice mode bottom row. Hidden when the setting is off, in password or no-learning fields, or when the editor
+- * does not declare image support in its content MIME types. */
++ * and voice mode bottom row. Shown in every non-password field when enabled; apps that do not declare image MIME
++ * types receive the picked photo on the clipboard with a confirmation toast. */
+ internal object PhotoKey {
+     /** True if [mimeTypes] (from EditorInfoCompat.getContentMimeTypes) includes at least one image-compatible type. */
+     fun acceptsImages(mimeTypes: Array<String>?): Boolean {
+@@ -20,7 +20,7 @@ internal object PhotoKey {
+     fun shows(
+         enabled: Boolean,
+         secure: Boolean,
+-        learnsTyping: Boolean,
+-        mimeTypes: Array<String>?,
+-    ): Boolean = enabled && !secure && learnsTyping && acceptsImages(mimeTypes)
++        learnsTyping: Boolean = true,
++        mimeTypes: Array<String>? = null,
++    ): Boolean = enabled && !secure
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 1b64404..6449625 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -135,8 +135,8 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                 // Labs › Keyboard › Clipboard history; never in a password field or Private session.
+                 if (ime.feedback.clipboardHistory && !ime.engine.secure && PrivateSession.allowsClipboardPreview(ime.privateSession))
+                     row(s(R.string.keyboard_menu_clipboard), s(R.string.keyboard_menu_arrow)) { clipboardPage(direct = false) }
+-                // Hex+ › Photo picker: always reachable from the Hex menu when the editor accepts images.
+-                if (ime.acceptsImages() && !ime.engine.secure && ime.engine.learnsTyping)
++                // Hex+ › Photo picker: always reachable from the Hex menu in any non-password field.
++                if (!ime.engine.secure)
+                     row(s(R.string.hexplus_action_photos), "") { close(); ime.pickPhoto() }
+                 // Hex+ › Text snippets: user-saved snippets; never in a password field.
+                 if (!ime.engine.secure && ime.hasSnippets())
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index da78594..b5252b1 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -595,7 +595,7 @@
+     <string name="hexplus_action_photos" translatable="false">Photos</string>
+     <string name="hexplus_action_photos_detail" translatable="false">Pick a photo and send it into the chat</string>
+     <string name="hexplus_photo_key" translatable="false">Photo button on keyboard</string>
+-    <string name="hexplus_photo_key_detail" translatable="false">Show a photo picker key in the bottom row and voice mode when the app accepts images</string>
++    <string name="hexplus_photo_key_detail" translatable="false">Show a photo picker key in the bottom row and voice mode</string>
+     <string name="hexplus_action_tab" translatable="false">Tab</string>
+     <string name="hexplus_action_shift_tab" translatable="false">Shift Tab</string>
+     <string name="hexplus_action_left" translatable="false">Left</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt
+index cf00d76..16c1dda 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt
+@@ -96,4 +96,26 @@ class ActionRowTest {
+         assertFalse(ActionRow.suppressesStripButton(false, false, items, ActionRowItem.AiQuickFix))
+         assertFalse(ActionRow.suppressesStripButton(true, true, items, ActionRowItem.AiQuickFix))
+     }
++
++    @Test
++    fun deduplicatesProfileItemsAlreadyProvidedByStripToolbar() {
++        // Messaging and Work profiles only carry tools already in the strip toolbar when Keyboard tools is on.
++        assertEquals(emptyList<ActionRowItem>(), ActionRow.deduplicateAgainstStrip(ProfileKind.Messaging.items, keyboardTools = true))
++        assertEquals(emptyList<ActionRowItem>(), ActionRow.deduplicateAgainstStrip(ProfileKind.Work.items, keyboardTools = true))
++        // Browser, Coding and Email keep only their unique profile shortcuts.
++        assertEquals(
++            listOf(ActionRowItem.Www, ActionRowItem.DotCom, ActionRowItem.Slash),
++            ActionRow.deduplicateAgainstStrip(ProfileKind.Browser.items, keyboardTools = true),
++        )
++        assertEquals(
++            listOf(ActionRowItem.Tab, ActionRowItem.ShiftTab, ActionRowItem.Left, ActionRowItem.Right, ActionRowItem.Up, ActionRowItem.Down),
++            ActionRow.deduplicateAgainstStrip(ProfileKind.Coding.items, keyboardTools = true),
++        )
++        assertEquals(
++            listOf(ActionRowItem.AtSign),
++            ActionRow.deduplicateAgainstStrip(ProfileKind.Email.items, keyboardTools = true),
++        )
++        // With Keyboard tools off, all profile items stay on the Action row.
++        assertEquals(ProfileKind.Messaging.items, ActionRow.deduplicateAgainstStrip(ProfileKind.Messaging.items, keyboardTools = false))
++    }
+ }
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/PhotoKeyTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/PhotoKeyTest.kt
+index 7560b1c..8fbe5dd 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/PhotoKeyTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/PhotoKeyTest.kt
+@@ -19,13 +19,13 @@ class PhotoKeyTest {
+     }
+ 
+     @Test
+-    fun hidesInSecureNoLearningOrWhenDisabled() {
++    fun alwaysShowsInNonPasswordFieldsWhenEnabled() {
+         val images = arrayOf("image/png", "image/jpeg")
+         assertTrue(PhotoKey.shows(enabled = true, secure = false, learnsTyping = true, mimeTypes = images))
++        assertTrue(PhotoKey.shows(enabled = true, secure = false, learnsTyping = false, mimeTypes = null))
++        assertTrue(PhotoKey.shows(enabled = true, secure = false, learnsTyping = true, mimeTypes = arrayOf("text/plain")))
+         assertFalse(PhotoKey.shows(enabled = false, secure = false, learnsTyping = true, mimeTypes = images))
+         assertFalse(PhotoKey.shows(enabled = true, secure = true, learnsTyping = true, mimeTypes = images))
+-        assertFalse(PhotoKey.shows(enabled = true, secure = false, learnsTyping = false, mimeTypes = images))
+-        assertFalse(PhotoKey.shows(enabled = true, secure = false, learnsTyping = true, mimeTypes = arrayOf("text/plain")))
+     }
+ 
+     @Test
