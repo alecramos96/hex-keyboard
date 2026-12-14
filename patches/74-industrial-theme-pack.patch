@@ -1,0 +1,1586 @@
+diff --git a/android/app/src/main/assets/fonts/Doto.ttf b/android/app/src/main/assets/fonts/Doto.ttf
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed8f0db9fb890c570b558941201d1504483f5ebc
+GIT binary patch
+literal 456924
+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%0Ds;9@E6Sgx98*Ep8)>x
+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
+R;6jJJsymgwip_l!{y&==%UA#a
+
+literal 0
+HcmV?d00001
+
+diff --git a/android/app/src/main/assets/licenses/OFL-Doto.txt b/android/app/src/main/assets/licenses/OFL-Doto.txt
+new file mode 100644
+index 0000000..e0b8ec1
+--- /dev/null
++++ b/android/app/src/main/assets/licenses/OFL-Doto.txt
+@@ -0,0 +1,93 @@
++Copyright 2024 The Doto Project Authors (https://github.com/oliverlalan/Doto)
++
++This Font Software is licensed under the SIL Open Font License, Version 1.1.
++This license is copied below, and is also available with a FAQ at:
++https://openfontlicense.org
++
++
++-----------------------------------------------------------
++SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
++-----------------------------------------------------------
++
++PREAMBLE
++The goals of the Open Font License (OFL) are to stimulate worldwide
++development of collaborative font projects, to support the font creation
++efforts of academic and linguistic communities, and to provide a free and
++open framework in which fonts may be shared and improved in partnership
++with others.
++
++The OFL allows the licensed fonts to be used, studied, modified and
++redistributed freely as long as they are not sold by themselves. The
++fonts, including any derivative works, can be bundled, embedded, 
++redistributed and/or sold with any software provided that any reserved
++names are not used by derivative works. The fonts and derivatives,
++however, cannot be released under any other type of license. The
++requirement for fonts to remain under this license does not apply
++to any document created using the fonts or their derivatives.
++
++DEFINITIONS
++"Font Software" refers to the set of files released by the Copyright
++Holder(s) under this license and clearly marked as such. This may
++include source files, build scripts and documentation.
++
++"Reserved Font Name" refers to any names specified as such after the
++copyright statement(s).
++
++"Original Version" refers to the collection of Font Software components as
++distributed by the Copyright Holder(s).
++
++"Modified Version" refers to any derivative made by adding to, deleting,
++or substituting -- in part or in whole -- any of the components of the
++Original Version, by changing formats or by porting the Font Software to a
++new environment.
++
++"Author" refers to any designer, engineer, programmer, technical
++writer or other person who contributed to the Font Software.
++
++PERMISSION & CONDITIONS
++Permission is hereby granted, free of charge, to any person obtaining
++a copy of the Font Software, to use, study, copy, merge, embed, modify,
++redistribute, and sell modified and unmodified copies of the Font
++Software, subject to the following conditions:
++
++1) Neither the Font Software nor any of its individual components,
++in Original or Modified Versions, may be sold by itself.
++
++2) Original or Modified Versions of the Font Software may be bundled,
++redistributed and/or sold with any software, provided that each copy
++contains the above copyright notice and this license. These can be
++included either as stand-alone text files, human-readable headers or
++in the appropriate machine-readable metadata fields within text or
++binary files as long as those fields can be easily viewed by the user.
++
++3) No Modified Version of the Font Software may use the Reserved Font
++Name(s) unless explicit written permission is granted by the corresponding
++Copyright Holder. This restriction only applies to the primary font name as
++presented to the users.
++
++4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
++Software shall not be used to promote, endorse or advertise any
++Modified Version, except to acknowledge the contribution(s) of the
++Copyright Holder(s) and the Author(s) or with their explicit written
++permission.
++
++5) The Font Software, modified or unmodified, in part or in whole,
++must be distributed entirely under this license, and must not be
++distributed under any other license. The requirement for fonts to
++remain under this license does not apply to any document created
++using the Font Software.
++
++TERMINATION
++This license becomes null and void if any of the above conditions are
++not met.
++
++DISCLAIMER
++THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
++EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
++MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
++OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
++COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
++INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
++DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
++OTHER DEALINGS IN THE FONT SOFTWARE.
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index c90adab..7011909 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -1238,6 +1238,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 KeyColor.Graphite -> stringResource(R.string.hexplus_key_color_graphite_detail)
+                                 KeyColor.GraphiteRed, KeyColor.GraphiteGreen, KeyColor.GraphiteOrange, KeyColor.GraphitePurple ->
+                                     stringResource(R.string.hexplus_key_color_graphite_variant_detail)
++                                KeyColor.NothingGlyph -> stringResource(R.string.hexplus_key_color_nothing_glyph_detail)
++                                KeyColor.NothingGlyphLight -> stringResource(R.string.hexplus_key_color_nothing_glyph_light_detail)
++                                KeyColor.Braun -> stringResource(R.string.hexplus_key_color_braun_detail)
++                                KeyColor.TeOp1 -> stringResource(R.string.hexplus_key_color_te_op1_detail)
++                                KeyColor.TeField -> stringResource(R.string.hexplus_key_color_te_field_detail)
++                                KeyColor.PocketOperator -> stringResource(R.string.hexplus_key_color_pocket_operator_detail)
++                                KeyColor.SafetyOrange -> stringResource(R.string.hexplus_key_color_safety_orange_detail)
+                                 else -> null
+                             }
+                             // Hex+ › Key color swatches: a miniature of each theme before its name.
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/DotMatrix.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/DotMatrix.kt
+new file mode 100644
+index 0000000..2eeb901
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/DotMatrix.kt
+@@ -0,0 +1,30 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import android.graphics.Typeface
++
++/** Hex+ › Industrial theme pack: cached loader for the bundled OFL Doto dot-matrix variable font,
++ * used exclusively by the Nothing Glyph themes. Zero runtime downloads; falls back to monospace on error. */
++internal object DotMatrix {
++    private const val ASSET_PATH = "fonts/Doto.ttf"
++    private const val VARIATION = "'wght' 600, 'ROND' 0"
++
++    @Volatile
++    private var cached: Typeface? = null
++
++    fun get(context: Context): Typeface {
++        cached?.let { return it }
++        synchronized(this) {
++            cached?.let { return it }
++            val loaded = runCatching {
++                Typeface.Builder(context.assets, ASSET_PATH)
++                    .setFontVariationSettings(VARIATION)
++                    .build()
++            }.getOrNull() ?: runCatching {
++                Typeface.createFromAsset(context.assets, ASSET_PATH)
++            }.getOrNull() ?: Typeface.MONOSPACE
++            cached = loaded
++            return loaded
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt
+new file mode 100644
+index 0000000..c6fe367
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt
+@@ -0,0 +1,509 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.ColorFilter
++import android.graphics.LinearGradient
++import android.graphics.Paint
++import android.graphics.Path
++import android.graphics.PixelFormat
++import android.graphics.Rect
++import android.graphics.RectF
++import android.graphics.Shader
++import android.graphics.drawable.Drawable
++import android.graphics.drawable.DrawableWrapper
++import kotlin.math.pow
++
++/** Hex+ › Optional per-role override (fill, pressed, ink) for industrial hardware themes (Shift, Delete, Space, Globe). */
++internal data class KeyRoleStyle(val fill: Int, val pressed: Int, val ink: Int)
++
++/** Hex+ › Optional static Canvas-drawn board background texture (never translucent IME window, zero per-frame allocs). */
++internal enum class BoardPattern { None, NothingDark, NothingLight, BrushedAluminum, PcbTraces }
++
++/** Hex+ › Optional decorative overlay on the Enter keycap. */
++internal enum class EnterVisual { None, RedDot, GreenDot, HazardStripe }
++
++/** Hex+ › Industrial theme pack: seven hardware-inspired Key colors themes plus their static Canvas drawables. */
++internal object IndustrialThemes {
++    /** 1. Nothing Glyph: dark smoked faux-transparent panel with faint internal lines, dot-matrix labels, red dot on Enter. */
++    val nothingGlyph = KeyColorSet(
++        darkLabels = false,
++        backgroundFill = 0x0D0E10,
++        keyFill = 0x1D1F24,
++        modifierFill = 0x15171C,
++        keyPressedFill = 0x363A42,
++        functionHeldFill = 0x444852,
++        bubbleFill = 0x22252B,
++        accentSelectFill = 0xC81414,
++        choiceInkColor = 0xFFFFFF,
++        actionFill = 0xC81414,
++        actionPressedFill = 0xA41010,
++        actionInkColor = 0xFFFFFF,
++        inkColor = 0xFFFFFF,
++        quietColor = 0xA8ADB8,
++        keyStrokeColor = 0x26FFFFFF,
++        dotMatrix = true,
++        boardPattern = BoardPattern.NothingDark,
++        enterVisual = EnterVisual.RedDot,
++    )
++
++    /** 2. Nothing Glyph Light: frosted milky-white panel with faint black internal lines, black dot-matrix labels, red dot on Enter. */
++    val nothingGlyphLight = KeyColorSet(
++        darkLabels = true,
++        backgroundFill = 0xECECEB,
++        keyFill = 0xFFFFFF,
++        modifierFill = 0xE2E3E6,
++        keyPressedFill = 0xCFD2D9,
++        functionHeldFill = 0xC0C4CC,
++        bubbleFill = 0xFFFFFF,
++        accentSelectFill = 0xC81414,
++        choiceInkColor = 0xFFFFFF,
++        actionFill = 0xC81414,
++        actionPressedFill = 0xA41010,
++        actionInkColor = 0xFFFFFF,
++        inkColor = 0x111214,
++        quietColor = 0x52555E,
++        keyStrokeColor = 0x24000000,
++        dotMatrix = true,
++        boardPattern = BoardPattern.NothingLight,
++        enterVisual = EnterVisual.RedDot,
++    )
++
++    /** 3. Braun / Dieter Rams: matte grey body, warm off-white keys, orange Enter and Space, tiny green indicator dot. */
++    val braun = KeyColorSet(
++        darkLabels = true,
++        backgroundFill = 0x91918C,
++        keyFill = 0xEFECE2,
++        modifierFill = 0xD7D3C8,
++        keyPressedFill = 0xC7C2B6,
++        functionHeldFill = 0xB8B3A6,
++        bubbleFill = 0xF5F2E8,
++        accentSelectFill = 0xE8772E,
++        choiceInkColor = 0x141210,
++        actionFill = 0xE8772E,
++        actionPressedFill = 0xF59556,
++        actionInkColor = 0x141210,
++        inkColor = 0x161614,
++        quietColor = 0x4E4D47,
++        keyStrokeColor = 0x1F000000,
++        alwaysAction = true,
++        cornerScale = 0.45f,
++        spaceStyle = KeyRoleStyle(fill = 0xFFE8772E.toInt(), pressed = 0xFFF59556.toInt(), ink = 0xFF141210.toInt()),
++        enterVisual = EnterVisual.GreenDot,
++    )
++
++    /** 4. TE OP-1: brushed light aluminum body, white letters and charcoal modifiers, OP-1 orange/blue/white/grey accents. */
++    val teOp1 = KeyColorSet(
++        darkLabels = true,
++        backgroundFill = 0xC2C5C8,
++        keyFill = 0xF2F2EF,
++        modifierFill = 0x3A3B3D,
++        modifierInkColor = 0xF7F7F5,
++        keyPressedFill = 0xCED0D4,
++        functionHeldFill = 0x525458,
++        bubbleFill = 0xF7F7F4,
++        accentSelectFill = 0xFF5A1F,
++        choiceInkColor = 0x12100E,
++        actionFill = 0xFF5A1F,
++        actionPressedFill = 0xFF8152,
++        actionInkColor = 0x12100E,
++        inkColor = 0x141517,
++        quietColor = 0x4C4E54,
++        keyStrokeColor = 0x1A000000,
++        glossy = true,
++        alwaysAction = true,
++        shiftStyle = KeyRoleStyle(fill = 0xFF1E5BE0.toInt(), pressed = 0xFF1442AB.toInt(), ink = 0xFFFFFFFF.toInt()),
++        deleteStyle = KeyRoleStyle(fill = 0xFFECECE8.toInt(), pressed = 0xFFCBCBC6.toInt(), ink = 0xFF141517.toInt()),
++        globeStyle = KeyRoleStyle(fill = 0xFF5C5F66.toInt(), pressed = 0xFF45484E.toInt(), ink = 0xFFFFFFFF.toInt()),
++        boardPattern = BoardPattern.BrushedAluminum,
++    )
++
++    /** 5. TE Field black: matte black body and keys with OP-1 orange, blue, white and grey accents and crisp small labels. */
++    val teField = KeyColorSet(
++        darkLabels = false,
++        backgroundFill = 0x0C0C0D,
++        keyFill = 0x1A1A1C,
++        modifierFill = 0x151517,
++        keyPressedFill = 0x34343A,
++        functionHeldFill = 0x45454C,
++        bubbleFill = 0x222226,
++        accentSelectFill = 0xFF5A1F,
++        choiceInkColor = 0x12100E,
++        actionFill = 0xFF5A1F,
++        actionPressedFill = 0xFF8152,
++        actionInkColor = 0x12100E,
++        inkColor = 0xF5F5F7,
++        quietColor = 0x9C9CA4,
++        keyStrokeColor = 0xFF2D2D32.toInt(),
++        alwaysAction = true,
++        labelScale = 0.88f,
++        shiftStyle = KeyRoleStyle(fill = 0xFF1E5BE0.toInt(), pressed = 0xFF1442AB.toInt(), ink = 0xFFFFFFFF.toInt()),
++        deleteStyle = KeyRoleStyle(fill = 0xFFEDEDEA.toInt(), pressed = 0xFFC7C7C2.toInt(), ink = 0xFF141517.toInt()),
++        globeStyle = KeyRoleStyle(fill = 0xFF55585F.toInt(), pressed = 0xFF3E4046.toInt(), ink = 0xFFFFFFFF.toInt()),
++    )
++
++    /** 6. Pocket Operator: bare PCB green with copper traces, dark green keys, yellow labels and copper accents. */
++    val pocketOperator = KeyColorSet(
++        darkLabels = false,
++        backgroundFill = 0x0D3526,
++        keyFill = 0x14503A,
++        modifierFill = 0x0F3E2D,
++        keyPressedFill = 0x1B6348,
++        functionHeldFill = 0x247858,
++        bubbleFill = 0x185C43,
++        accentSelectFill = 0xD48842,
++        choiceInkColor = 0x120B05,
++        actionFill = 0xD48842,
++        actionPressedFill = 0xE6A15E,
++        actionInkColor = 0x120B05,
++        inkColor = 0xFFE84A,
++        quietColor = 0xD2C36A,
++        keyStrokeColor = 0x80B87333.toInt(),
++        alwaysAction = true,
++        boardPattern = BoardPattern.PcbTraces,
++    )
++
++    /** 7. Safety Orange: industrial dark grey body and keys with safety orange accents, orange pressed rim and hazard Enter. */
++    val safetyOrange = KeyColorSet(
++        darkLabels = false,
++        backgroundFill = 0x232527,
++        keyFill = 0x33363A,
++        modifierFill = 0x2A2D31,
++        keyPressedFill = 0x4B4F56,
++        functionHeldFill = 0x5A5F68,
++        bubbleFill = 0x3B3E44,
++        accentSelectFill = 0xFF6A00,
++        choiceInkColor = 0x120B05,
++        actionFill = 0xFF6A00,
++        actionPressedFill = 0xFF8B33,
++        actionInkColor = 0x120B05,
++        inkColor = 0xF4F5F7,
++        quietColor = 0xAEB3BA,
++        keyStrokeColor = 0x1AFFFFFF,
++        pressedStrokeColor = 0xFFFF6A00.toInt(),
++        alwaysAction = true,
++        enterVisual = EnterVisual.HazardStripe,
++    )
++
++    val allIndustrial: List<KeyColor>
++        get() = listOf(
++            KeyColor.NothingGlyph,
++            KeyColor.NothingGlyphLight,
++            KeyColor.Braun,
++            KeyColor.TeOp1,
++            KeyColor.TeField,
++            KeyColor.PocketOperator,
++            KeyColor.SafetyOrange,
++        )
++
++    fun boardDrawable(context: Context, pattern: BoardPattern): Drawable? {
++        val density = context.resources.displayMetrics.density
++        return when (pattern) {
++            BoardPattern.None -> null
++            BoardPattern.NothingDark -> NothingBoardDrawable(light = false, density = density)
++            BoardPattern.NothingLight -> NothingBoardDrawable(light = true, density = density)
++            BoardPattern.BrushedAluminum -> AluminumBoardDrawable(density)
++            BoardPattern.PcbTraces -> PcbBoardDrawable(density)
++        }
++    }
++
++    fun decorateEnterDrawable(base: Drawable, visual: EnterVisual, cornerPx: Float, density: Float): Drawable =
++        when (visual) {
++            EnterVisual.None -> base
++            EnterVisual.RedDot -> CornerDotDrawable(base, 0xFFFF1F1F.toInt(), 3.4f * density, 5.5f * density)
++            EnterVisual.GreenDot -> CornerDotDrawable(base, 0xFF38A845.toInt(), 2.5f * density, 5f * density)
++            EnterVisual.HazardStripe -> HazardBandDrawable(base, cornerPx, density)
++        }
++
++    /** WCAG 2.1 contrast ratio between opaque foreground [fgArgb] and background [bgArgb], in [1.0..21.0]. */
++    fun wcagContrast(fgArgb: Int, bgArgb: Int): Double {
++        val l1 = relativeLuminance(fgArgb)
++        val l2 = relativeLuminance(bgArgb)
++        val lighter = maxOf(l1, l2)
++        val darker = minOf(l1, l2)
++        return (lighter + 0.05) / (darker + 0.05)
++    }
++
++    private fun relativeLuminance(argb: Int): Double {
++        fun channel(v: Int): Double {
++            val s = v / 255.0
++            return if (s <= 0.03928) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4)
++        }
++        val r = channel((argb ushr 16) and 0xFF)
++        val g = channel((argb ushr 8) and 0xFF)
++        val b = channel(argb and 0xFF)
++        return 0.2126 * r + 0.7152 * g + 0.0722 * b
++    }
++
++    /** Smoked dark or frosted light faux-transparent backing with subtle geometric internal component traces. */
++    private class NothingBoardDrawable(private val light: Boolean, private val density: Float) : Drawable() {
++        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
++        private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++            style = Paint.Style.STROKE
++            strokeWidth = 1f * density
++            strokeCap = Paint.Cap.ROUND
++            strokeJoin = Paint.Join.ROUND
++            color = if (light) 0x14000000 else 0x1AFFFFFF
++        }
++        private val padPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++            style = Paint.Style.FILL
++            color = if (light) 0x12000000 else 0x17FFFFFF
++        }
++        private val tracePath = Path()
++        private val moduleRect = RectF()
++        private val pads = FloatArray(12)
++
++        override fun onBoundsChange(bounds: Rect) {
++            super.onBoundsChange(bounds)
++            val w = bounds.width().toFloat()
++            val h = bounds.height().toFloat()
++            if (w <= 0f || h <= 0f) return
++            bgPaint.shader = LinearGradient(
++                0f, 0f, 0f, h,
++                if (light) 0xFFF4F4F2.toInt() else 0xFF0A0B0D.toInt(),
++                if (light) 0xFFE4E5E7.toInt() else 0xFF17191D.toInt(),
++                Shader.TileMode.CLAMP,
++            )
++            tracePath.rewind()
++            // Horizontal & vertical internal bus traces.
++            tracePath.moveTo(w * 0.06f, h * 0.18f)
++            tracePath.lineTo(w * 0.34f, h * 0.18f)
++            tracePath.lineTo(w * 0.38f, h * 0.30f)
++            tracePath.lineTo(w * 0.62f, h * 0.30f)
++
++            tracePath.moveTo(w * 0.94f, h * 0.22f)
++            tracePath.lineTo(w * 0.74f, h * 0.22f)
++            tracePath.lineTo(w * 0.70f, h * 0.48f)
++            tracePath.lineTo(w * 0.92f, h * 0.48f)
++
++            tracePath.moveTo(w * 0.08f, h * 0.72f)
++            tracePath.lineTo(w * 0.26f, h * 0.72f)
++            tracePath.lineTo(w * 0.30f, h * 0.86f)
++            tracePath.lineTo(w * 0.56f, h * 0.86f)
++
++            // Subtle coil zig-zag on the lower right.
++            val cx = w * 0.72f
++            val cy = h * 0.74f
++            val step = 6f * density
++            tracePath.moveTo(cx, cy)
++            for (i in 0 until 5) {
++                tracePath.lineTo(cx + (i + 0.5f) * step, cy + if (i % 2 == 0) -4f * density else 4f * density)
++            }
++            tracePath.lineTo(cx + 5.5f * step, cy)
++
++            moduleRect.set(w * 0.40f, h * 0.38f, w * 0.64f, h * 0.68f)
++
++            pads[0] = w * 0.06f; pads[1] = h * 0.18f
++            pads[2] = w * 0.62f; pads[3] = h * 0.30f
++            pads[4] = w * 0.94f; pads[5] = h * 0.22f
++            pads[6] = w * 0.08f; pads[7] = h * 0.72f
++            pads[8] = w * 0.56f; pads[9] = h * 0.86f
++            pads[10] = w * 0.92f; pads[11] = h * 0.48f
++        }
++
++        override fun draw(canvas: Canvas) {
++            val b = bounds
++            if (b.isEmpty) return
++            canvas.drawRect(b, bgPaint)
++            canvas.drawPath(tracePath, linePaint)
++            canvas.drawRoundRect(moduleRect, 12f * density, 12f * density, linePaint)
++            val r = 2.6f * density
++            for (i in 0 until pads.size step 2) {
++                canvas.drawCircle(pads[i], pads[i + 1], r, padPaint)
++                canvas.drawCircle(pads[i], pads[i + 1], r * 1.8f, linePaint)
++            }
++        }
++
++        override fun setAlpha(alpha: Int) { bgPaint.alpha = alpha }
++        override fun setColorFilter(colorFilter: ColorFilter?) { bgPaint.colorFilter = colorFilter }
++        @Deprecated("Deprecated in Java")
++        override fun getOpacity(): Int = PixelFormat.OPAQUE
++    }
++
++    /** Brushed light aluminum deck for TE OP-1: soft metallic gradient plus subtle horizontal hairline texture. */
++    private class AluminumBoardDrawable(private val density: Float) : Drawable() {
++        private val bgPaint = Paint()
++        private val grainLight = Paint().apply { strokeWidth = 1f; color = 0x12FFFFFF }
++        private val grainDark = Paint().apply { strokeWidth = 1f; color = 0x0C000000 }
++
++        override fun onBoundsChange(bounds: Rect) {
++            super.onBoundsChange(bounds)
++            val h = bounds.height().toFloat()
++            if (h <= 0f) return
++            bgPaint.shader = LinearGradient(
++                0f, 0f, 0f, h,
++                0xFFCFD1D4.toInt(),
++                0xFFB8BBC0.toInt(),
++                Shader.TileMode.CLAMP,
++            )
++        }
++
++        override fun draw(canvas: Canvas) {
++            val b = bounds
++            if (b.isEmpty) return
++            canvas.drawRect(b, bgPaint)
++            val step = (3.5f * density).coerceAtLeast(3f)
++            var y = b.top.toFloat()
++            var odd = false
++            val left = b.left.toFloat()
++            val right = b.right.toFloat()
++            while (y < b.bottom) {
++                canvas.drawLine(left, y, right, y, if (odd) grainLight else grainDark)
++                y += step
++                odd = !odd
++            }
++        }
++
++        override fun setAlpha(alpha: Int) { bgPaint.alpha = alpha }
++        override fun setColorFilter(colorFilter: ColorFilter?) { bgPaint.colorFilter = colorFilter }
++        @Deprecated("Deprecated in Java")
++        override fun getOpacity(): Int = PixelFormat.OPAQUE
++    }
++
++    /** Bare PCB green board with subtle right-angle copper traces and via pads for Pocket Operator. */
++    private class PcbBoardDrawable(private val density: Float) : Drawable() {
++        private val bgPaint = Paint()
++        private val copperLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++            style = Paint.Style.STROKE
++            strokeWidth = 1.1f * density
++            strokeCap = Paint.Cap.ROUND
++            strokeJoin = Paint.Join.MITER
++            color = 0x30B87333
++        }
++        private val viaRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++            style = Paint.Style.STROKE
++            strokeWidth = 1.4f * density
++            color = 0x42D48842
++        }
++        private val tracePath = Path()
++        private val vias = FloatArray(14)
++
++        override fun onBoundsChange(bounds: Rect) {
++            super.onBoundsChange(bounds)
++            val w = bounds.width().toFloat()
++            val h = bounds.height().toFloat()
++            if (w <= 0f || h <= 0f) return
++            bgPaint.shader = LinearGradient(
++                0f, 0f, 0f, h,
++                0xFF0F3B2A.toInt(),
++                0xFF0A2A1E.toInt(),
++                Shader.TileMode.CLAMP,
++            )
++            tracePath.rewind()
++            tracePath.moveTo(w * 0.05f, h * 0.20f)
++            tracePath.lineTo(w * 0.25f, h * 0.20f)
++            tracePath.lineTo(w * 0.29f, h * 0.34f)
++            tracePath.lineTo(w * 0.55f, h * 0.34f)
++            tracePath.lineTo(w * 0.59f, h * 0.24f)
++            tracePath.lineTo(w * 0.88f, h * 0.24f)
++
++            tracePath.moveTo(w * 0.12f, h * 0.55f)
++            tracePath.lineTo(w * 0.42f, h * 0.55f)
++            tracePath.lineTo(w * 0.46f, h * 0.76f)
++            tracePath.lineTo(w * 0.78f, h * 0.76f)
++
++            tracePath.moveTo(w * 0.92f, h * 0.52f)
++            tracePath.lineTo(w * 0.72f, h * 0.52f)
++            tracePath.lineTo(w * 0.68f, h * 0.86f)
++            tracePath.lineTo(w * 0.22f, h * 0.86f)
++
++            vias[0] = w * 0.05f; vias[1] = h * 0.20f
++            vias[2] = w * 0.55f; vias[3] = h * 0.34f
++            vias[4] = w * 0.88f; vias[5] = h * 0.24f
++            vias[6] = w * 0.12f; vias[7] = h * 0.55f
++            vias[8] = w * 0.78f; vias[9] = h * 0.76f
++            vias[10] = w * 0.92f; vias[11] = h * 0.52f
++            vias[12] = w * 0.22f; vias[13] = h * 0.86f
++        }
++
++        override fun draw(canvas: Canvas) {
++            val b = bounds
++            if (b.isEmpty) return
++            canvas.drawRect(b, bgPaint)
++            canvas.drawPath(tracePath, copperLine)
++            val r = 2.8f * density
++            for (i in 0 until vias.size step 2) {
++                canvas.drawCircle(vias[i], vias[i + 1], r, viaRing)
++            }
++        }
++
++        override fun setAlpha(alpha: Int) { bgPaint.alpha = alpha }
++        override fun setColorFilter(colorFilter: ColorFilter?) { bgPaint.colorFilter = colorFilter }
++        @Deprecated("Deprecated in Java")
++        override fun getOpacity(): Int = PixelFormat.OPAQUE
++    }
++
++    /** Wraps an Enter key drawable to paint a crisp corner indicator dot (Nothing red dot or Braun green dot). */
++    private class CornerDotDrawable(
++        base: Drawable,
++        dotColor: Int,
++        private val radiusPx: Float,
++        private val insetPx: Float,
++    ) : DrawableWrapper(base) {
++        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++            style = Paint.Style.FILL
++            color = dotColor
++        }
++
++        override fun draw(canvas: Canvas) {
++            super.draw(canvas)
++            val b = bounds
++            if (b.isEmpty) return
++            val cx = b.right - insetPx - radiusPx
++            val cy = b.top + insetPx + radiusPx
++            canvas.drawCircle(cx, cy, radiusPx, dotPaint)
++        }
++    }
++
++    /** Wraps the Safety Orange Enter key drawable with a crisp diagonal hazard stripe band along its bottom edge,
++     * leaving the icon/label area cleanly solid orange so readability stays high in every editor. */
++    private class HazardBandDrawable(
++        base: Drawable,
++        private val cornerPx: Float,
++        private val density: Float,
++    ) : DrawableWrapper(base) {
++        private val stripePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++            style = Paint.Style.FILL
++            color = 0xFF18191B.toInt()
++        }
++        private val clipPath = Path()
++        private val stripePath = Path()
++        private val rectF = RectF()
++
++        override fun onBoundsChange(bounds: Rect) {
++            super.onBoundsChange(bounds)
++            if (bounds.isEmpty) return
++            val r = minOf(cornerPx, bounds.height() / 2f)
++            rectF.set(bounds)
++            clipPath.rewind()
++            clipPath.addRoundRect(rectF, r, r, Path.Direction.CW)
++
++            val bandH = (bounds.height() * 0.24f).coerceAtLeast(5f * density)
++            val bandTop = bounds.bottom - bandH
++            val bandBottom = bounds.bottom.toFloat()
++            val stripeW = 5.5f * density
++            val pitch = stripeW * 2f
++            val slant = bandH * 0.9f
++            stripePath.rewind()
++            var x = bounds.left - slant - pitch
++            while (x < bounds.right + slant) {
++                stripePath.moveTo(x, bandBottom)
++                stripePath.lineTo(x + stripeW, bandBottom)
++                stripePath.lineTo(x + stripeW + slant, bandTop)
++                stripePath.lineTo(x + slant, bandTop)
++                stripePath.close()
++                x += pitch
++            }
++        }
++
++        override fun draw(canvas: Canvas) {
++            super.draw(canvas)
++            val b = bounds
++            if (b.isEmpty) return
++            val save = canvas.save()
++            canvas.clipPath(clipPath)
++            canvas.drawPath(stripePath, stripePaint)
++            canvas.restoreToCount(save)
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index ef1ce79..0491e47 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -57,20 +57,33 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+         addView(face, LayoutParams(-1, -1))
+     }
+     /** The keycap's colour, and its colour pressed: enter takes a theme's action colour in an action field. */
+-    fun fill(fill: Int, pressed: Int = paints.pressed, stroke: Int? = paints.keyStroke) {
+-        val strokePx = maxOf(1, resources.displayMetrics.density.roundToInt())
+-        fun shape(c: Int) = GradientDrawable().apply {
+-            cornerRadius = cornerDp * resources.displayMetrics.density
++    fun fill(
++        fill: Int,
++        pressed: Int = paints.pressed,
++        stroke: Int? = paints.keyStroke,
++        enterVisual: EnterVisual = EnterVisual.None,
++    ) {
++        val density = resources.displayMetrics.density
++        val effectiveCornerDp = cornerDp * paints.cornerScale
++        val effectiveCornerPx = effectiveCornerDp * density
++        val strokePx = maxOf(1, density.roundToInt())
++        val pressedStroke = paints.pressedStroke ?: stroke
++        fun shape(c: Int, rim: Int?) = GradientDrawable().apply {
++            cornerRadius = effectiveCornerPx
+             setColor(c)
+-            if (stroke != null) setStroke(strokePx, stroke)
++            if (rim != null) setStroke(strokePx, rim)
+         }
++        fun decorate(d: android.graphics.drawable.Drawable): android.graphics.drawable.Drawable =
++            if (enterVisual != EnterVisual.None) IndustrialThemes.decorateEnterDrawable(d, enterVisual, effectiveCornerPx, density) else d
+         face.background = StateListDrawable().apply {
+             if (paints.glossy) {
+-                addState(intArrayOf(android.R.attr.state_pressed), KeyGloss.raised(resources, cornerDp, pressed, stroke, down = true))
+-                addState(intArrayOf(), KeyGloss.raised(resources, cornerDp, fill, stroke, down = false))
++                addState(intArrayOf(android.R.attr.state_pressed),
++                    decorate(KeyGloss.raised(resources, effectiveCornerDp, pressed, pressedStroke, down = true)))
++                addState(intArrayOf(),
++                    decorate(KeyGloss.raised(resources, effectiveCornerDp, fill, stroke, down = false)))
+             } else {
+-                addState(intArrayOf(android.R.attr.state_pressed), shape(pressed))
+-                addState(intArrayOf(), shape(fill))
++                addState(intArrayOf(android.R.attr.state_pressed), decorate(shape(pressed, pressedStroke)))
++                addState(intArrayOf(), decorate(shape(fill, stroke)))
+             }
+         }
+     }
+@@ -237,24 +250,29 @@ internal class KeyCaps(private val context: Context, val paints: KeyPaints, priv
+                        private val subtleHaptics: () -> Boolean = { false }) {
+     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
+     val ink = paints.ink
++    val modifierInk = paints.modifierInk
+     val key = paints.key
+     val modifier = paints.modifier
+-    fun cornerPx(shape: KeyShape): Float = shape.radiusDp(expressiveShapes) * context.resources.displayMetrics.density
++    fun cornerPx(shape: KeyShape): Float = shape.radiusDp(expressiveShapes) * paints.cornerScale * context.resources.displayMetrics.density
+ 
+     /** Letters are Gboard's size (19.4 dp capitals) on its Pixel 8 keycap; labels such as ?123 are smaller. [size]
+      * is in dp at that keycap: the drawn size follows each key's own ([KeyLabels]). */
+     fun cap(s: String, desc: String, fill: Int = key, size: Float = 26f, shape: KeyShape = KeyShape.Letter, click: () -> Unit): KeyCap {
+         val c = KeyCap(context, fill, paints, desc, haptics, clickPercent, vibrationPercent, shape.radiusDp(expressiveShapes), subtleHaptics, click)
+-        c.labelSize = size; c.labelBase = labelBase
++        val tint = if (fill == modifier && modifier != key) modifierInk else ink
++        c.labelSize = size * paints.labelScale; c.labelBase = labelBase
+         c.label = TextView(context).apply {
+-            text = s; useInter(HexWeights.forKeyLabel(size))
++            text = s
++            val dotFace = paints.dotMatrixTypeface
++            if (dotFace != null) typeface = dotFace else useInter(HexWeights.forKeyLabel(size))
+             gravity = Gravity.CENTER; includeFontPadding = false
+-            maxLines = 1; setTextColor(ink)
++            maxLines = 1; setTextColor(tint)
+             c.face.addView(this, FrameLayout.LayoutParams(-1, -1))
+         }
+         return c
+     }
+-    fun icon(res: Int, desc: String, fill: Int, click: () -> Unit, tint: Int = ink, size: Int = 24, shape: KeyShape = KeyShape.Letter): KeyCap {
++    fun icon(res: Int, desc: String, fill: Int, click: () -> Unit,
++             tint: Int = if (fill == modifier && modifier != key) modifierInk else ink, size: Int = 24, shape: KeyShape = KeyShape.Letter): KeyCap {
+         val c = KeyCap(context, fill, paints, desc, haptics, clickPercent, vibrationPercent, shape.radiusDp(expressiveShapes), subtleHaptics, click)
+         val image = ImageView(context).apply {
+             setImageResource(res); imageTintList = ColorStateList.valueOf(tint)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index 6497823..76d1e14 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -34,6 +34,14 @@ internal enum class KeyColor(val key: String, val label: Int, val keys: KeyColor
+     GraphiteGreen("graphite_green", R.string.hexplus_key_color_graphite_green, ModernKeyColors.graphiteGreen),
+     GraphiteOrange("graphite_orange", R.string.hexplus_key_color_graphite_orange, ModernKeyColors.graphiteOrange),
+     GraphitePurple("graphite_purple", R.string.hexplus_key_color_graphite_purple, ModernKeyColors.graphitePurple),
++    /** Hex+ › Industrial theme pack: Nothing Glyph, Nothing Glyph Light, Braun, TE OP-1, TE Field, Pocket Operator, Safety Orange. */
++    NothingGlyph("nothing_glyph", R.string.hexplus_key_color_nothing_glyph, IndustrialThemes.nothingGlyph),
++    NothingGlyphLight("nothing_glyph_light", R.string.hexplus_key_color_nothing_glyph_light, IndustrialThemes.nothingGlyphLight),
++    Braun("braun", R.string.hexplus_key_color_braun, IndustrialThemes.braun),
++    TeOp1("te_op1", R.string.hexplus_key_color_te_op1, IndustrialThemes.teOp1),
++    TeField("te_field", R.string.hexplus_key_color_te_field, IndustrialThemes.teField),
++    PocketOperator("pocket_operator", R.string.hexplus_key_color_pocket_operator, IndustrialThemes.pocketOperator),
++    SafetyOrange("safety_orange", R.string.hexplus_key_color_safety_orange, IndustrialThemes.safetyOrange),
+     /** Black keys with white labels, on whichever background the phone shows. */
+     Black("black", R.string.key_color_black, KeyColorSet(keyFill = 0x000000, keyPressedFill = 0x2C2C2E,
+         functionHeldFill = 0x48484A, bubbleFill = 0x1C1C1E, accentSelectFill = 0x3A3A3C, actionFill = 0x007AFF,
+@@ -83,6 +91,25 @@ internal class KeyColorSet(
+     val glossy: Boolean = false,
+     /** Hex+ › Give enter the action colour in every field, not only Send, Go, Search and Done. */
+     val alwaysAction: Boolean = false,
++    /** Hex+ › Optional distinct ink for modifier keys (e.g. TE OP-1 charcoal modifiers with white labels). */
++    modifierInkColor: Int? = null,
++    /** Hex+ › Optional outline stroke applied while a key is pressed (e.g. Safety Orange). */
++    pressedStrokeColor: Int? = null,
++    /** Hex+ › Optional per-role fills/inks for industrial themes (default null leaves existing themes unchanged). */
++    val shiftStyle: KeyRoleStyle? = null,
++    val deleteStyle: KeyRoleStyle? = null,
++    val globeStyle: KeyRoleStyle? = null,
++    val spaceStyle: KeyRoleStyle? = null,
++    /** Hex+ › Use bundled OFL Doto dot-matrix typeface on key labels (Nothing Glyph themes only). */
++    val dotMatrix: Boolean = false,
++    /** Hex+ › Multiplier on key corner radius (e.g. flat minimal corners for Braun). */
++    val cornerScale: Float = 1f,
++    /** Hex+ › Multiplier on key label size (e.g. crisp small labels for TE Field). */
++    val labelScale: Float = 1f,
++    /** Hex+ › Optional static Canvas board pattern (never translucent IME window). */
++    val boardPattern: BoardPattern = BoardPattern.None,
++    /** Hex+ › Optional decorative visual on the Enter key (red/green dot or hazard band). */
++    val enterVisual: EnterVisual = EnterVisual.None,
+ ) {
+     val keyFill = color(keyFill)
+     val modifierFill = color(modifierFill)
+@@ -96,12 +123,14 @@ internal class KeyColorSet(
+     val actionInk = color(actionInkColor)
+     /** A label or icon on a key, its pop-up or a held key's options. */
+     val ink = inkColor?.let(::color) ?: if (darkLabels) Color.BLACK else Color.WHITE
++    val modifierInk = modifierInkColor?.let(::color) ?: ink
+     /** Row 1's digits, the space bar's language and a phone key's letters: white at 0.7 on tinted keys keeps 5:1 or
+      * more, and on White iPhone Hex's grey. */
+     val quiet = quietColor?.let(::color) ?: if (darkLabels) opaque(0x525763) else 0xB3FFFFFF.toInt()
+     val choiceInk = choiceInkColor?.let(::color) ?: ink
+     /** Optional 1 dp outline stroke drawn around key faces and tonal strip containers (Frosted, High contrast). */
+     val keyStroke = keyStrokeColor?.let(::color)
++    val pressedStroke = pressedStrokeColor?.let(::color)
+     private companion object {
+         fun opaque(rgb: Int) = rgb or 0xFF000000.toInt()
+         fun color(argb: Int) = if ((argb ushr 24) == 0) opaque(argb) else argb
+@@ -417,13 +446,26 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     val modifier = set?.modifierFill ?: context.getColor(R.color.modifier)
+     val pressed = set?.keyPressedFill ?: context.getColor(R.color.pressed)
+     val ink = set?.ink ?: context.getColor(R.color.ink)
++    val modifierInk = set?.modifierInk ?: ink
+     val quiet = set?.quiet ?: context.getColor(R.color.quiet)
+     /** Optional 1 dp keycap and strip surface outline colour (used by Frosted and High contrast). */
+     val keyStroke: Int? = set?.keyStroke
+-    /** Hex+ › Raised glossy keycaps (Graphite). */
++    val pressedStroke: Int? = set?.pressedStroke
++    /** Hex+ › Raised glossy keycaps (Graphite, TE OP-1). */
+     val glossy = set?.glossy == true
++    /** Hex+ › Industrial theme pack optional per-role styles, typeface, board texture and Enter visual. */
++    val shiftStyle: KeyRoleStyle? = set?.shiftStyle
++    val deleteStyle: KeyRoleStyle? = set?.deleteStyle
++    val globeStyle: KeyRoleStyle? = set?.globeStyle
++    val spaceStyle: KeyRoleStyle? = set?.spaceStyle
++    val dotMatrix: Boolean = set?.dotMatrix == true
++    val dotMatrixTypeface: android.graphics.Typeface? = if (dotMatrix) DotMatrix.get(context) else null
++    val cornerScale: Float = set?.cornerScale ?: 1f
++    val labelScale: Float = set?.labelScale ?: 1f
++    val boardPattern: BoardPattern = set?.boardPattern ?: BoardPattern.None
++    val enterVisual: EnterVisual = set?.enterVisual ?: EnterVisual.None
+     /** Hex+ › Strip surfaces and text: follow custom-background themes (Dynamic color, OLED Black), else Automatic resources. */
+-    val stripTonal = if (hasCustomBackground) modifier else context.getColor(R.color.modifier)
++    val stripTonal = if (hasCustomBackground) (if (modifierInk != ink) key else modifier) else context.getColor(R.color.modifier)
+     val stripPressed = if (hasCustomBackground) pressed else context.getColor(R.color.pressed)
+     val stripInk = if (hasCustomBackground) ink else context.getColor(R.color.ink)
+     val stripQuiet = if (hasCustomBackground) quiet else context.getColor(R.color.quiet)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index c1a18cb..653f542 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -312,10 +312,14 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             type = { option -> if (option != null) ime.engine.type(option) else comma.performClick() })
+         bottomSlides[comma] = { ime.engine.type(commaText(current)) }
+         // Emoji on the letters; on the symbol pages Gboard's 1234 key, which opens its number pad.
+-        emojiKey = caps.icon(R.drawable.ic_emoji, context.getString(R.string.keyboard_emoji), caps.key,
+-            { if (current?.symbols == true) ime.engine.pad(Pad.Symbols) else host.openEmoji() }, shape = KeyShape.Modifier)
++        val globeStyle = caps.paints.globeStyle
++        emojiKey = caps.icon(R.drawable.ic_emoji, context.getString(R.string.keyboard_emoji), globeStyle?.fill ?: caps.key,
++            { if (current?.symbols == true) ime.engine.pad(Pad.Symbols) else host.openEmoji() },
++            tint = globeStyle?.ink ?: ink, shape = KeyShape.Modifier).also { k ->
++            if (globeStyle != null) k.fill(globeStyle.fill, globeStyle.pressed, stroke = caps.paints.keyStroke)
++        }
+         emojiKey.face.addView(TextView(context).apply {
+-            text = context.getString(R.string.keyboard_pad_label); setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13f); useInter(HexWeights.FUNCTION); setTextColor(ink)
++            text = context.getString(R.string.keyboard_pad_label); setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13f); useInter(HexWeights.FUNCTION); setTextColor(globeStyle?.ink ?: ink)
+             gravity = Gravity.CENTER; includeFontPadding = false; setLineSpacing(0f, 0.9f); visibility = GONE
+         }, FrameLayout.LayoutParams(-1, -1))
+         emojiKey.textEntry = false
+@@ -383,11 +387,13 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     /** Builds one space bar (the single bar unsplit, or either half's bar in Split mode) with cursor
+      * slide, two-thumb selection, rollover and Labs › Keyboard › Hold space (including Dictation lift). */
+     private fun newSpaceKey(): KeyCap {
+-        val bar = caps.cap("", context.getString(R.string.keyboard_space), caps.key, 14f, KeyShape.Pill) {
++        val spaceStyle = caps.paints.spaceStyle
++        val bar = caps.cap("", context.getString(R.string.keyboard_space), spaceStyle?.fill ?: caps.key, 14f, KeyShape.Pill) {
+             ime.engine.space(spacePoint, if (current?.symbols == false) geometry() else null); spacePoint = null
+         }
++        if (spaceStyle != null) bar.fill(spaceStyle.fill, spaceStyle.pressed, stroke = caps.paints.keyStroke)
+         bar.sound = AudioManager.FX_KEYPRESS_SPACEBAR
+-        bar.label?.setTextColor(quiet)
++        bar.label?.setTextColor(spaceStyle?.ink ?: quiet)
+         // TalkBack's long click is one action, not a hold, so it follows the choice: dictate on and off while Hold space
+         // is Dictate (as the Hex key's tap does), and the language list otherwise.
+         bar.setOnLongClickListener {
+@@ -662,8 +668,13 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                     key.hapticRole = HapticRole.Layout
+                     typesOnLift(key, preview = { null }, holds = { emptyList() }, type = { key.performClick() })
+                 }
+-                else caps.icon(shiftIconFor(page), shiftDescription(page), modifier, { ime.engine.shiftDown(); ime.engine.shiftUp() }, shape = KeyShape.Modifier).also { key ->
+-                    shiftIcon = key.face.getChildAt(0) as ImageView
++                else {
++                    val shiftStyle = caps.paints.shiftStyle
++                    caps.icon(shiftIconFor(page), shiftDescription(page), shiftStyle?.fill ?: modifier,
++                        { ime.engine.shiftDown(); ime.engine.shiftUp() },
++                        tint = shiftStyle?.ink ?: caps.modifierInk, shape = KeyShape.Modifier).also { key ->
++                        if (shiftStyle != null) key.fill(shiftStyle.fill, shiftStyle.pressed, stroke = caps.paints.keyStroke)
++                        shiftIcon = key.face.getChildAt(0) as ImageView
+                     // Shift acts as it goes down and again as it lifts: a chord types capitals, and a slide
+                     // onto a letter types its capital (Gboard), then shift goes off. While sliding Space,
+                     // touching Shift with the other thumb extends the selection instead.
+@@ -703,6 +714,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                         true
+                     }
+                 }
++                }
+                 row.add(switch, 0f, side, if (split > 0) TrueSplit.Half.Left else TrueSplit.Half.None); at = side
+             }
+             fun addRowKey(c: Char, position: Int, start: Float, half: TrueSplit.Half) {
+@@ -985,9 +997,14 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     }
+ 
+     /** Delete: a lifted press deletes once; held still it repeats, slid left it selects words to delete. */
+-    private fun newDeleteKey(): KeyCap = caps.icon(R.drawable.ic_delete, context.getString(R.string.keyboard_delete), modifier, ime.engine::delete, shape = KeyShape.Modifier).also { k ->
+-        k.sound = AudioManager.FX_KEYPRESS_DELETE
+-        deleteController.attach(k)
++    private fun newDeleteKey(): KeyCap {
++        val deleteStyle = caps.paints.deleteStyle
++        return caps.icon(R.drawable.ic_delete, context.getString(R.string.keyboard_delete), deleteStyle?.fill ?: modifier,
++            ime.engine::delete, tint = deleteStyle?.ink ?: caps.modifierInk, shape = KeyShape.Modifier).also { k ->
++            if (deleteStyle != null) k.fill(deleteStyle.fill, deleteStyle.pressed, stroke = caps.paints.keyStroke)
++            k.sound = AudioManager.FX_KEYPRESS_DELETE
++            deleteController.attach(k)
++        }
+     }
+ 
+     /** The emoji panel opens in place of the letter rows and the strip above them ([extra]), and grows as
+@@ -1478,13 +1495,15 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+      * white symbol or label, as iPhone Hex's; elsewhere, and always with Automatic, it is a special key. */
+     private fun actionColors(enter: KeyCap, page: KeyboardPage, fill: Int = modifier) {
+         if (caps.paints.color == KeyColor.Automatic) return
++        val visual = caps.paints.enterVisual
+         val action = caps.paints.action(page.enter.action)
+         enter.fill(
+             action ?: fill,
+             if (action != null) caps.paints.actionPressed else caps.paints.pressed,
+             stroke = if (action != null) null else caps.paints.keyStroke,
++            enterVisual = visual,
+         )
+-        val tint = if (action != null) caps.paints.actionInk else ink
++        val tint = if (action != null) caps.paints.actionInk else caps.modifierInk
+         for (v in enter.face.children) when (v) {
+             is ImageView -> v.imageTintList = ColorStateList.valueOf(tint)
+             is TextView -> v.setTextColor(tint)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 1ec37d5..5b9fff8 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -91,7 +91,8 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+             }
+             insets
+         }
+-        setBackgroundColor(paints.background)
++        val board = IndustrialThemes.boardDrawable(context, paints.boardPattern)
++        if (board != null) background = board else setBackgroundColor(paints.background)
+         addView(strip, LayoutParams(LayoutParams.MATCH_PARENT, strip.stripHeight))
+         addView(actionRow, LayoutParams(LayoutParams.MATCH_PARENT, actionRow.rowHeight))
+         addView(tabletopGap, LayoutParams(LayoutParams.MATCH_PARENT, 0))
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index da78594..c36bb08 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -568,6 +568,20 @@
+     <string name="hexplus_key_color_high_contrast_detail" translatable="false">Monochrome black and white with crisp key outlines</string>
+     <string name="hexplus_key_color_warm_sand" translatable="false">Warm sand</string>
+     <string name="hexplus_key_color_warm_sand_detail" translatable="false">Warm neutral porcelain keys with bronze accents</string>
++    <string name="hexplus_key_color_nothing_glyph" translatable="false">Nothing Glyph</string>
++    <string name="hexplus_key_color_nothing_glyph_detail" translatable="false">Smoked dark panel with faint internal lines, dot-matrix labels and red dot</string>
++    <string name="hexplus_key_color_nothing_glyph_light" translatable="false">Nothing Glyph Light</string>
++    <string name="hexplus_key_color_nothing_glyph_light_detail" translatable="false">Frosted white panel with faint internal lines, dot-matrix labels and red dot</string>
++    <string name="hexplus_key_color_braun" translatable="false">Braun</string>
++    <string name="hexplus_key_color_braun_detail" translatable="false">Dieter Rams matte grey body, warm off-white keys, orange space and Enter</string>
++    <string name="hexplus_key_color_te_op1" translatable="false">TE OP-1</string>
++    <string name="hexplus_key_color_te_op1_detail" translatable="false">Brushed aluminum with raised white and charcoal keys and OP-1 accents</string>
++    <string name="hexplus_key_color_te_field" translatable="false">TE Field</string>
++    <string name="hexplus_key_color_te_field_detail" translatable="false">Matte black body and keys with OP-1 orange, blue, white and grey accents</string>
++    <string name="hexplus_key_color_pocket_operator" translatable="false">Pocket Operator</string>
++    <string name="hexplus_key_color_pocket_operator_detail" translatable="false">Bare PCB green with copper traces, yellow labels and copper accents</string>
++    <string name="hexplus_key_color_safety_orange" translatable="false">Safety Orange</string>
++    <string name="hexplus_key_color_safety_orange_detail" translatable="false">Industrial dark grey with safety orange highlights and hazard Enter</string>
+     <string name="hexplus_settings_home" translatable="false">Home</string>
+     <string name="hexplus_profile" translatable="false">Profile</string>
+     <string name="hexplus_typing_sound" translatable="false">Typing sound</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt
+new file mode 100644
+index 0000000..8762439
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt
+@@ -0,0 +1,77 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class IndustrialThemesTest {
++    @Test
++    fun registryHasUniqueKeysRoundTripsAndPreservesExistingOrder() {
++        val entries = KeyColor.entries
++        val keys = entries.map { it.key }
++        assertEquals("KeyColor keys must be unique", keys.size, keys.toSet().size)
++        for (color in entries) {
++            assertEquals(color, KeyColor.of(color.key))
++        }
++        val graphiteIdx = entries.indexOf(KeyColor.GraphitePurple)
++        val blackIdx = entries.indexOf(KeyColor.Black)
++        assertTrue(graphiteIdx >= 0 && blackIdx > graphiteIdx)
++        val expectedOrder = listOf(
++            KeyColor.NothingGlyph,
++            KeyColor.NothingGlyphLight,
++            KeyColor.Braun,
++            KeyColor.TeOp1,
++            KeyColor.TeField,
++            KeyColor.PocketOperator,
++            KeyColor.SafetyOrange,
++        )
++        assertEquals(expectedOrder, entries.subList(graphiteIdx + 1, blackIdx))
++    }
++
++    @Test
++    fun allIndustrialThemesMeetWcagContrastForNormalPressedAndQuiet() {
++        for (theme in IndustrialThemes.allIndustrial) {
++            val set = theme.keys
++            assertNotNull("${theme.name} must define a KeyColorSet", set)
++            set!!
++            assertContrast("${theme.name} ink on keyFill", set.ink, set.keyFill, 4.5)
++            assertContrast("${theme.name} ink on keyPressedFill", set.ink, set.keyPressedFill, 4.5)
++            assertContrast("${theme.name} modifierInk on modifierFill", set.modifierInk, set.modifierFill, 4.5)
++            assertContrast("${theme.name} actionInk on actionFill", set.actionInk, set.actionFill, 4.5)
++            assertContrast("${theme.name} actionInk on actionPressedFill", set.actionInk, set.actionPressedFill, 4.5)
++            assertContrast("${theme.name} choiceInk on accentSelectFill", set.choiceInk, set.accentSelectFill, 4.5)
++            assertContrast("${theme.name} quiet on keyFill", set.quiet, set.keyFill, 3.0)
++
++            set.shiftStyle?.let { role ->
++                assertContrast("${theme.name} shift normal", role.ink, role.fill, 4.5)
++                assertContrast("${theme.name} shift pressed", role.ink, role.pressed, 4.5)
++            }
++            set.deleteStyle?.let { role ->
++                assertContrast("${theme.name} delete normal", role.ink, role.fill, 4.5)
++                assertContrast("${theme.name} delete pressed", role.ink, role.pressed, 4.5)
++            }
++            set.globeStyle?.let { role ->
++                assertContrast("${theme.name} globe normal", role.ink, role.fill, 4.5)
++                assertContrast("${theme.name} globe pressed", role.ink, role.pressed, 4.5)
++            }
++            set.spaceStyle?.let { role ->
++                assertContrast("${theme.name} space normal", role.ink, role.fill, 4.5)
++                assertContrast("${theme.name} space pressed", role.ink, role.pressed, 4.5)
++            }
++        }
++    }
++
++    @Test
++    fun onlyNothingThemesRequestDotMatrixFont() {
++        for (theme in KeyColor.entries) {
++            val isNothing = theme == KeyColor.NothingGlyph || theme == KeyColor.NothingGlyphLight
++            assertEquals(isNothing, theme.keys?.dotMatrix == true)
++        }
++    }
++
++    private fun assertContrast(label: String, fg: Int, bg: Int, minRatio: Double) {
++        val ratio = IndustrialThemes.wcagContrast(fg, bg)
++        assertTrue("$label contrast %.2f < %.1f".format(ratio, minRatio), ratio >= minRatio)
++    }
++}
