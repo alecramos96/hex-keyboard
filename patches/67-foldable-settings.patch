@@ -1,0 +1,127 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index bd8a6d8..92f25dc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -21,6 +21,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
++import androidx.compose.ui.draw.shadow
++import androidx.compose.ui.semantics.selected
+ import androidx.compose.ui.graphics.ColorFilter
+ import androidx.compose.ui.graphics.SolidColor
+ import androidx.compose.ui.layout.boundsInWindow
+@@ -396,11 +398,27 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+         }
+     }
+ 
+-    Box(Modifier.fillMaxSize().background(colorResource(R.color.page)).safeDrawingPadding(),
+-        contentAlignment = Alignment.TopCenter) {
++    // Hex+ › Foldable settings: a floating bottom bar for the five sections, and on a wide screen (the unfolded Fold,
++    // or landscape) the section's page on the left with the page it opened on the right.
++    val twoPane = LocalConfiguration.current.screenWidthDp >= TWO_PANE_DP
++    fun sectionOf(p: Page): Page {
++        var at = p
++        while (at != Page.Home) {
++            val up = parentOf(at)
++            if (up == Page.Home) return if (at in NAV_SECTIONS) at else Page.Home
++            at = up
++        }
++        return Page.Home
++    }
++    val section = sectionOf(page)
++    val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
++    val belowRows = if (imeOpen) 24.dp else 112.dp
++    // One pane: a page's title and rows. Its parameter is the page it shows (the open page, or on the left its section).
++    @Suppress("NAME_SHADOWING")
++    val pane: @Composable (Page, Modifier) -> Unit = { page, paneMod ->
+         key(page) {
+-            Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+-                .padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 24.dp),
++            Column(paneMod.verticalScroll(rememberScrollState())
++                .padding(horizontal = 20.dp).padding(top = 12.dp, bottom = belowRows),
+                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                 Column {
+                     Row(Modifier.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+@@ -1272,6 +1290,68 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+             }
+         }
+     }
++
++    Box(Modifier.fillMaxSize().background(colorResource(R.color.page)).safeDrawingPadding(),
++        contentAlignment = Alignment.TopCenter) {
++        if (twoPane) Row(Modifier.fillMaxSize()) {
++            Box(Modifier.width(LIST_PANE_DP.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
++                pane(section, Modifier.fillMaxWidth())
++            }
++            Box(Modifier.padding(top = 20.dp, bottom = 20.dp).width(1.dp).fillMaxHeight()
++                .background(colorResource(R.color.ink).copy(alpha = 0.08f)))
++            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
++                if (page != section) pane(page, Modifier.widthIn(max = 640.dp).fillMaxWidth())
++                else PanePlaceholder(Modifier.fillMaxSize().padding(bottom = belowRows))
++            }
++        } else pane(page, Modifier.widthIn(max = 520.dp).fillMaxWidth())
++        if (!imeOpen) SettingsNavBar(section, Modifier.align(Alignment.BottomCenter)) { if (it != page) open(it) }
++    }
++}
++
++private const val TWO_PANE_DP = 700
++private const val LIST_PANE_DP = 400
++private val NAV_SECTIONS = listOf(Page.Home, Page.Dictation, Page.Keyboard, Page.Labs, Page.Privacy)
++
++/** Hex+ › The right pane before a row is chosen. */
++@Composable private fun PanePlaceholder(mod: Modifier) {
++    Column(mod, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
++        Image(painterResource(R.drawable.hex_mark), null, Modifier.size(44.dp),
++            colorFilter = ColorFilter.tint(colorResource(R.color.quiet).copy(alpha = 0.5f)))
++        Spacer(Modifier.height(12.dp))
++        Label(stringResource(R.string.hexplus_settings_pick), muted = true, size = 15)
++    }
++}
++
++/** Hex+ › The floating section bar: a translucent pill with the chosen section on an ink capsule. */
++@Composable private fun SettingsNavBar(current: Page, mod: Modifier, go: (Page) -> Unit) {
++    val ink = colorResource(R.color.ink)
++    val shape = RoundedCornerShape(32.dp)
++    Row(mod.padding(bottom = 14.dp).shadow(18.dp, shape, ambientColor = ink.copy(alpha = 0.25f), spotColor = ink.copy(alpha = 0.25f))
++        .clip(shape).background(colorResource(R.color.sheet).copy(alpha = 0.94f))
++        .border(1.dp, ink.copy(alpha = 0.08f), shape).padding(6.dp),
++        horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
++        NAV_SECTIONS.forEach { p ->
++            val on = p == current
++            val fill by androidx.compose.animation.animateColorAsState(if (on) ink else ink.copy(alpha = 0f), label = "nav")
++            val icon = when (p) {
++                Page.Dictation -> R.drawable.ic_mic
++                Page.Keyboard -> R.drawable.ic_keyboard
++                Page.Labs -> R.drawable.ic_ai
++                Page.Privacy -> R.drawable.ic_lock
++                else -> R.drawable.hex_mark
++            }
++            Column(Modifier.clip(RoundedCornerShape(26.dp)).background(fill)
++                .clickable(role = Role.Tab) { go(p) }.semantics { selected = on }
++                .widthIn(min = 62.dp).padding(horizontal = 10.dp, vertical = 7.dp),
++                horizontalAlignment = Alignment.CenterHorizontally) {
++                Image(painterResource(icon), null, Modifier.size(22.dp),
++                    colorFilter = ColorFilter.tint(if (on) colorResource(R.color.page) else ink))
++                Spacer(Modifier.height(2.dp))
++                Label(stringResource(if (p == Page.Home) R.string.hexplus_settings_home else p.title), size = 11,
++                    weight = if (on) FontWeight.SemiBold else FontWeight.Medium, inverted = on)
++            }
++        }
++    }
+ }
+ 
+ @Composable internal fun Label(text: String, size: Int = 16, weight: FontWeight = FontWeight.Normal,
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 81eb4f0..932097b 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -568,6 +568,8 @@
+     <string name="hexplus_key_color_high_contrast_detail" translatable="false">Monochrome black and white with crisp key outlines</string>
+     <string name="hexplus_key_color_warm_sand" translatable="false">Warm sand</string>
+     <string name="hexplus_key_color_warm_sand_detail" translatable="false">Warm neutral porcelain keys with bronze accents</string>
++    <string name="hexplus_settings_home" translatable="false">Home</string>
++    <string name="hexplus_settings_pick" translatable="false">Pick a setting on the left</string>
+     <string name="hexplus_key_color_graphite" translatable="false">Graphite</string>
+     <string name="hexplus_key_color_graphite_red" translatable="false">Graphite Red</string>
+     <string name="hexplus_key_color_graphite_green" translatable="false">Graphite Green</string>
