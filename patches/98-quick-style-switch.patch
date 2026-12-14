@@ -1,0 +1,166 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 327375b..f6a04a2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -325,6 +325,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val splitDictationStage = remember(revision) { typing.splitDictationStage }
+     var autoProfiles by remember(revision) { mutableStateOf(typing.autoProfiles) }
+     var voiceModeButton by remember(revision) { mutableStateOf(typing.voiceModeButton) }
++    var styleSwitch by remember(revision) { mutableStateOf(typing.styleSwitch) }
+     val startInVoiceMode = remember(revision) { typing.startInVoiceMode }
+     var photoKey by remember(revision) { mutableStateOf(typing.photoKey) }
+     var photoTool by remember(revision) { mutableStateOf(typing.photoTool) }
+@@ -733,6 +734,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 // Hex+ › Voice mode button, Photo button on keyboard, and Typing sounds.
+                                 Rule(); Toggle(stringResource(R.string.hexplus_voice_mode_button), stringResource(R.string.hexplus_voice_mode_button_detail),
+                                     voiceModeButton) { typing.voiceModeButton = it; voiceModeButton = it }
++                                Rule(); Toggle(stringResource(R.string.hexplus_style_switch), stringResource(R.string.hexplus_style_switch_detail),
++                                    styleSwitch) { typing.styleSwitch = it; styleSwitch = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_photo_tool), stringResource(R.string.hexplus_photo_tool_detail),
+                                     photoTool) { typing.photoTool = it; photoTool = it }
+                                 // Hex+ › Text editing pad button and Emoji shortcodes.
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 454fb04..f46be19 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 14, 2026", listOf(
++            Item("Switch dictation style in one tap (✎ chip in the toolbar and voice mode): Polished for your boss, Casual for friends", "Settings › Keyboard › Style switch", "Keyboard"),
+             Item("Forget a learned word: long-press its suggestion, or delete it from the list", "Settings › Keyboard › Learned words", "LearnedWords"),
+             Item("Highlight any word or words to add them to your personal dictionary from the strip", "Highlight text in any field"),
+             Item("Five more dictation animations (DNA helix, Sonar radar, Spirograph, Sound rain, Gravity orbit) and ten new color palettes", "Settings › Dictation › Animation style and colors", "DictationLook"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index d1da512..3d15612 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -220,7 +220,22 @@ class HexKeyboard : InputMethodService() {
+         }
+     /** Hex+ › App profiles: the dictation style for this field (the app's, its profile's, or the global one). */
+     internal val activeStyle: ly.anoma.hex.speech.Style
+-        get() = AppKinds.style(currentAppProfile()?.style, activeProfileKind, preferences.style)
++        get() = styleOverride?.takeIf { it.first == fieldPackage }?.second
++            ?: AppKinds.style(currentAppProfile()?.style, activeProfileKind, preferences.style)
++    /** Hex+ › Quick style switch: the style picked from the strip or the voice bar, for this app until you leave it. */
++    private var styleOverride: Pair<String?, ly.anoma.hex.speech.Style>? = null
++    internal fun cycleStyle() {
++        val all = ly.anoma.hex.speech.Style.entries
++        styleOverride = fieldPackage to all[(activeStyle.ordinal + 1) % all.size]
++        view?.toolsChanged()
++        bar?.refreshProfile()
++    }
++    internal fun styleName(style: ly.anoma.hex.speech.Style = activeStyle): String = getString(when (style) {
++        ly.anoma.hex.speech.Style.Polished -> R.string.style_polished
++        ly.anoma.hex.speech.Style.Casual -> R.string.style_casual
++        ly.anoma.hex.speech.Style.Notes -> R.string.style_notes
++        ly.anoma.hex.speech.Style.Verbatim -> R.string.style_verbatim
++    })
+     private fun dictationOptions() = preferences.options(nextEnglish).let { o ->
+         activeStyle.let { if (it == o.style) o else o.copy(style = it) }
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 7947a48..2f8666d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -173,6 +173,17 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val toolRedo = toolButton(R.drawable.ic_redo, R.string.hexplus_tool_redo) { ime.redoEdit() }
+     // Hex+ › Voice mode: switches the keys to the voice panel; its keyboard button switches back.
+     private val toolVoice = toolButton(R.drawable.ic_waveform, R.string.hexplus_tool_voice) { ime.collapseKeys() }
++    // Hex+ › Quick style switch: shows this app's dictation style; a tap moves to the next (Polished, Casual, Notes, Verbatim).
++    private val toolStyleText = TextView(context).apply {
++        useInter(600); setTextColor(ink); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f); includeFontPadding = false
++        maxLines = 1; gravity = Gravity.CENTER; isDuplicateParentStateEnabled = true
++    }
++    private val toolStyle = FrameLayout(context).apply {
++        isFocusable = true
++        addView(toolStyleText, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT, Gravity.CENTER))
++        setPadding(dp(10), 0, dp(10), 0)
++        setOnClickListener { host.flushRollover(); ime.cycleStyle() }
++    }
+     private val staticToolButtons = listOf(toolEmoji, toolGif, toolPhoto, toolPaste, toolClipboard, toolEdit, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo, toolVoice)
+     private val clipboard = context.getSystemService(ClipboardManager::class.java)
+     // Labs › Keyboard › Keyboard tools between words: a key at the line's start that swaps the suggestions for the
+@@ -364,6 +375,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         staticToolButtons.forEach {
+             toolsGroup.addView(it, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MAX_DP), -1))
+         }
++        toolsGroup.addView(toolStyle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+         if (splitStrip) {
+             // Hex+ › Keep the toolbar pill's rounded ends and outline intact when icons scroll inside the split half.
+             fun stylePillScroll(scroll: HorizontalScrollView) {
+@@ -930,6 +942,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolUndo.visibility = if (StripTool.Undo in tools) VISIBLE else GONE
+         toolRedo.visibility = if (StripTool.Redo in tools) VISIBLE else GONE
+         toolVoice.visibility = if (StripTool.Voice in tools) VISIBLE else GONE
++        toolStyle.visibility = if (tools.isNotEmpty() && !compact && ime.feedback.styleSwitch) VISIBLE else GONE
++        toolStyleText.text = "✎ " + ime.styleName()
++        toolStyle.contentDescription = context.getString(R.string.hexplus_style_switch) + ": " + ime.styleName()
+         val splitRightIdle = splitStrip && idle && !choosing && !spoken && !compactReview &&
+             !literalActive && !show && !chips && !undo && !noted && fresh == null && queueNext == null
+         balanceSplitTools(splitRightIdle)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index e7e2327..cfc8565 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -53,6 +53,8 @@ internal class VoiceBarView(
+     private val chipScroll = HorizontalScrollView(context)
+     private val chipRow = LinearLayout(context)
+     private val chipViews = LinkedHashMap<ProfileKind, LinearLayout>()
++    private val styleChip = LinearLayout(context)
++    private val styleLabel = TextView(context)
+     private val bottomRow = LinearLayout(context)
+     private lateinit var globeKey: FrameLayout
+     private lateinit var keyboardKey: FrameLayout
+@@ -135,6 +137,15 @@ internal class VoiceBarView(
+             orientation = HORIZONTAL
+             gravity = Gravity.CENTER
+         }
++        // Hex+ › Quick style switch: the first chip names this app's dictation style; a tap moves to the next.
++        styleChip.apply {
++            gravity = Gravity.CENTER_VERTICAL; isFocusable = true; setPadding(dp(13), 0, dp(13), 0)
++            styleLabel.apply { useInter(600); setTextColor(CHIP_INK); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f); includeFontPadding = false; maxLines = 1 }
++            addView(styleLabel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
++            background = chipBackground(true)
++            setOnClickListener { playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Typing); ime?.cycleStyle() }
++        }
++        if (ime != null) chipRow.addView(styleChip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(CHIP_HEIGHT_DP)).apply { marginEnd = dp(8) })
+         for ((index, kind) in VoiceModeMath.chipOrder.withIndex()) {
+             val chip = buildProfileChip(kind)
+             chipViews[kind] = chip
+@@ -356,6 +367,7 @@ internal class VoiceBarView(
+     /** Syncs the profile chip outlines with the current app's active [ProfileKind]. */
+     fun refreshProfile() {
+         val active = ime?.activeProfileKind ?: return
++        styleLabel.text = "✎ " + ime.styleName()
+         for ((kind, chip) in chipViews) {
+             val selected = kind == active
+             chip.background = chipBackground(selected)
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index d3b3861..8421446 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -396,6 +396,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var autoProfiles: Boolean
+         get() = prefs.getBoolean("hexPlusAutoProfiles", true)
+         set(value) { prefs.edit().putBoolean("hexPlusAutoProfiles", value).apply() }
++    /** Hex+ › Quick style switch: a toolbar chip naming the dictation style, a tap moves to the next. On by default. */
++    var styleSwitch: Boolean
++        get() = prefs.getBoolean("hexPlusStyleSwitch", true)
++        set(value) { prefs.edit().putBoolean("hexPlusStyleSwitch", value).apply() }
+     /** Hex+ › Voice mode button: a toolbar button that swaps the keys for the voice panel. On by default. */
+     var voiceModeButton: Boolean
+         get() = prefs.getBoolean(VOICE_MODE_BUTTON, true)
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 94ba202..ead5551 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -656,6 +656,8 @@
+     <string name="hexplus_themes_group_auto" translatable="false">Follow light and dark mode</string>
+     <string name="hexplus_themes_group_dark" translatable="false">Dark themes</string>
+     <string name="hexplus_themes_group_light" translatable="false">Light themes</string>
++    <string name="hexplus_style_switch" translatable="false">Style switch</string>
++    <string name="hexplus_style_switch_detail" translatable="false">A ✎ chip in the toolbar and voice mode names the dictation style. Tap it for the next one; it lasts until you leave the app</string>
+     <string name="hexplus_learned_words" translatable="false">Learned words</string>
+     <string name="hexplus_learned_words_detail" translatable="false">Words Hex learned from you. Remove any you typed by mistake</string>
+     <string name="hexplus_learned_words_hint" translatable="false">Tap ✕ to forget a word. On the keyboard, long-press a suggestion to forget it.</string>
