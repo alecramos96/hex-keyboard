@@ -1,0 +1,54 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
+index b6dee8f..e40a048 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
+@@ -103,7 +103,7 @@ internal class ActionRowView(
+         }
+         val allowClipPreview = PrivateSession.allowsClipboardPreview(ime.privateSession)
+         val items = ActionRow.visibleItems(
+-            enabled = ime.activeActionRow,
++            enabled = ime.shownActionRow,
+             compact = host.compact,
+             items = ime.feedback.actionRowItems,
+             secure = ime.engine.secure,
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index f231fab..3d591a3 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -186,6 +186,10 @@ class HexKeyboard : InputMethodService() {
+     /** Hex+ › Action row enabled state for the active field, respecting any per-app override. */
+     internal val activeActionRow: Boolean
+         get() = AppProfiles.resolveActionRow(activePackage, feedback.appProfiles, feedback.actionRow)
++    /** Hex+ › One toolbar: whether the Action row is drawn. With Keyboard tools on, the strip already has the tools and
++     * takes the AI key too, so the Action row isn't drawn as a second, repeating row. */
++    internal val shownActionRow: Boolean
++        get() = activeActionRow && !feedback.keyboardTools
+     internal fun rememberCurrentAppProfile() {
+         val pkg = activePackage ?: return
+         val existing = feedback.appProfiles[pkg]
+@@ -299,7 +303,7 @@ class HexKeyboard : InputMethodService() {
+     /** The keys Hex took in [onKeyDown], so their lift goes with them. */
+     private val taken = HashSet<Int>()
+     private fun watchClipboard() {
+-        val actionNeedsClip = activeActionRow && feedback.actionRowItems.any {
++        val actionNeedsClip = shownActionRow && feedback.actionRowItems.any {
+             it == ActionRowItem.Paste || it == ActionRowItem.Clipboard
+         }
+         val watch = viewing && (feedback.keyboardTools || actionNeedsClip) && bar == null
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index d57960a..db8a987 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -763,9 +763,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         }
+         val hideStatusForTools = !splitStrip && tools.isNotEmpty()
+         statusText.visibility = if (idle && !compactReview && !literalActive && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null && queueNext == null) VISIBLE else GONE
+-        val hideLiteralForActionRow = ActionRow.suppressesStripButton(ime.activeActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.Literal)
+-        val hideSnippetsForActionRow = ActionRow.suppressesStripButton(ime.activeActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.Snippets)
+-        val hideAiForActionRow = ActionRow.suppressesStripButton(ime.activeActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.AiQuickFix)
++        val hideLiteralForActionRow = ActionRow.suppressesStripButton(ime.shownActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.Literal)
++        val hideSnippetsForActionRow = ActionRow.suppressesStripButton(ime.shownActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.Snippets)
++        val hideAiForActionRow = ActionRow.suppressesStripButton(ime.shownActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.AiQuickFix)
+         literalKey.visibility = if (idle && !choosing && !reviewActive && !literalActive && !show && !chips && !undo && !noted && !compact && !hideLiteralForActionRow && ime.engine.literalEligible && StripTool.Literal !in tools) VISIBLE else GONE
+         snippetsKey.visibility = if (idle && !choosing && !reviewActive && !show && !chips && !undo && !noted && !compact && !hideSnippetsForActionRow && !ime.engine.secure && ime.hasSnippets() && StripTool.Snippets !in tools) VISIBLE else GONE
+         aiKey.visibility = if (idle && !choosing && !reviewActive && !chips && !compact && !hideAiForActionRow && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
