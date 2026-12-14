@@ -1,0 +1,325 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index e7f792e..1cb2b07 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -328,6 +328,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var photoKey by remember(revision) { mutableStateOf(typing.photoKey) }
+     var photoTool by remember(revision) { mutableStateOf(typing.photoTool) }
+     var editTool by remember(revision) { mutableStateOf(typing.editTool) }
++    var laptopMode by remember(revision) { mutableStateOf(typing.laptopMode) }
+     var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
+     // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
+@@ -646,6 +647,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 Rule(); Toggle(stringResource(R.string.hexplus_tabletop_posture), stringResource(R.string.hexplus_tabletop_posture_detail),
+                                     tabletopPosture) { typing.tabletopPosture = it }
+                                 TabletopPostureDebug(tabletopPosture)
++                                // Hex+ › Laptop mode: a big Hold to talk pad below the fold in tabletop.
++                                Rule(); Toggle(stringResource(R.string.hexplus_laptop_mode), stringResource(R.string.hexplus_laptop_mode_detail),
++                                    laptopMode, noteLines = Int.MAX_VALUE) { typing.laptopMode = it; laptopMode = it }
+                             }
+                         }
+                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+@@ -1598,7 +1602,7 @@ private fun TabletopPostureDebug(enabled: Boolean) {
+                     windowHinge = null
+                 } else {
+                     val horizontal = fold.orientation == FoldingFeature.Orientation.HORIZONTAL
+-                    TabletopDiagnostics.recordOrientation(horizontal = horizontal, rotated90 = isRotated90())
++                    TabletopDiagnostics.recordOrientation(horizontal = horizontal, rotated90 = isRotated90(), context = context)
+                     val winTop = runCatching {
+                         if (act != null) WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(act).bounds.top
+                         else WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(context).bounds.top
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 9ac1d28..189479f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -1294,6 +1294,7 @@ class HexKeyboard : InputMethodService() {
+         view?.hideDictationReview()
+     }
+     private fun insertSpoken(text: String, heard: String, options: SpeechOptions) {
++        view?.laptopSaid(text)
+         // Read now, so a toggle or text changed while it transcribed applies to this dictation. Hex's own
+         // fields, such as Settings' practice box, never get the signature.
+         val own = currentInputEditorInfo?.packageName == packageName
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 176b43a..d9bce21 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -239,6 +239,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         // Hex+ › Tabletop posture: the hinge is watched only while these keys are attached, and never for the
+         // hardware keyboard's strip, which has no keys to move.
+         if (compact || posture != null) return
++        TabletopDiagnostics.load(ime)
+         startHingeSensor()
+         posture = CoroutineScope(Dispatchers.Main.immediate).launch {
+             val windowCtx = ime.window?.window?.context
+@@ -340,7 +341,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     private fun hingeOf(info: WindowLayoutInfo, metricsCtx: Context): Hinge? {
+         val fold = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull() ?: return null
+         val horizontal = fold.orientation == FoldingFeature.Orientation.HORIZONTAL
+-        TabletopDiagnostics.recordOrientation(horizontal = horizontal, rotated90 = isRotated90())
++        TabletopDiagnostics.recordOrientation(horizontal = horizontal, rotated90 = isRotated90(), context = ime)
+         val windowTop = runCatching { WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(metricsCtx).bounds.top }.getOrDefault(0)
+         val offset = if (fold.bounds.top < 0) windowTop else 0
+         return Hinge(
+@@ -365,23 +366,23 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         if (!tabletop) {
+             ime.tabletopCap(null)
+             setTabletop(0, null)
+-            TabletopDiagnostics.ime.value = TabletopReport(
++            report(TabletopReport(
+                 hinge = raw,
+                 angle = sensorAngle,
+                 placement = TabletopPlacement.Normal,
+                 error = windowError,
+                 enabled = enabled,
+-            )
++            ))
+             return
+         }
+         if (!isAttachedToWindow || height == 0) {
+-            TabletopDiagnostics.ime.value = TabletopReport(
++            report(TabletopReport(
+                 hinge = raw,
+                 angle = sensorAngle,
+                 placement = null,
+                 error = windowError,
+                 enabled = enabled,
+-            )
++            ))
+             return
+         }
+         val at = IntArray(2).also(::getLocationOnScreen)
+@@ -395,13 +396,13 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         val fixed = keys.fixedHeight
+         val minKeys = fixed + ((keysHeight - fixed) * KeyboardHeight.entries.first().share / size.height.share).roundToInt()
+         val placed = TabletopPosture.place(active, windowTop, contentBottom, keysHeight, stripHeight, margin, minKeys)
+-        TabletopDiagnostics.ime.value = TabletopReport(
++        report(TabletopReport(
+             hinge = raw,
+             angle = sensorAngle,
+             placement = placed,
+             error = windowError,
+             enabled = enabled,
+-        )
++        ))
+         val cap = placed.keysCap
+         if (cap != null) {
+             // Smaller keys come as a new view, which places itself; until then, the strip stays with them.
+@@ -411,6 +412,36 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+             setTabletop(placed.gap, TabletopPosture.roomBelow(active, contentBottom, margin))
+         }
+     }
++    /** Hex+ › Tabletop diagnostics: the live report, also in logcat (tag HexTabletop) for checking a device over adb. */
++    private fun report(r: TabletopReport) {
++        TabletopDiagnostics.ime.value = r
++        android.util.Log.i("HexTabletop", r.formatSummary() + " angle=" + sensorAngle + " rotated=" + isRotated90())
++        val r2 = r.hinge
++        updateLaptop(r.enabled && r2 != null && r2.halfOpened && r2.horizontal)
++    }
++    // Hex+ › Laptop mode: Hold to talk below the fold while the phone sits half open like a laptop.
++    private val laptop = LaptopPad(context, ime, paints.stripInk, paints.stripQuiet, paints.hexAccent, paints.background) {
++        laptopDismissed = true; updateLaptop(false)
++    }.apply { visibility = GONE }
++    private var laptopDismissed = false
++    private var laptopPosture = false
++    private fun updateLaptop(tabletop: Boolean) {
++        if (compact) return
++        if (!tabletop) laptopDismissed = false
++        laptopPosture = tabletop
++        val want = tabletop && ime.feedback.laptopMode && !laptopDismissed && !ime.engine.secure
++        if (laptop.parent == null) addView(laptop, indexOfChild(keys), LayoutParams(-1, keys.menuHeight))
++        if (want) {
++            if (menu.visibility == VISIBLE || laptop.visibility == VISIBLE) return
++            laptop.layoutParams = (laptop.layoutParams as LayoutParams).apply { height = keys.menuHeight }
++            keys.visibility = GONE; laptop.visibility = VISIBLE
++        } else if (laptop.visibility == VISIBLE) {
++            laptop.visibility = GONE
++            if (menu.visibility != VISIBLE && reviewPanel.visibility != VISIBLE) keys.visibility = VISIBLE
++        }
++    }
++    /** Hex+ › Laptop mode: a finished dictation's words, shown large. */
++    fun laptopSaid(text: String) { if (laptop.visibility == VISIBLE) laptop.said(text) }
+     private fun setTabletop(gap: Int, room: Int?) {
+         if (gap == gapPx && room == emojiRoom) return
+         // A posture change under the emoji panel: back to the keys, which fit the new place.
+@@ -537,6 +568,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         if (!idle) { heldAt = null; hideDictationReview(); closeMenu() }
+         strip.setSplitStageVisible(keys.splitStageVisible)
+         strip.status(phase, hint, menu.visibility == VISIBLE, note)
++        if (laptop.visibility == VISIBLE) laptop.status(phase, hint)
+         keys.setDictationPhase(phase)
+         // Keep the snapshotted paste language visible until this dictation has finished.
+         if (idle) keys.refreshSpace()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+new file mode 100644
+index 0000000..8cd353f
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+@@ -0,0 +1,98 @@
++package ly.anoma.hex.keyboard
++
++import android.annotation.SuppressLint
++import android.content.Context
++import android.graphics.drawable.GradientDrawable
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.HapticFeedbackConstants
++import android.view.MotionEvent
++import android.view.ScaleGestureDetector
++import android.widget.FrameLayout
++import android.widget.ImageView
++import android.widget.LinearLayout
++import android.widget.ScrollView
++import android.widget.TextView
++import ly.anoma.hex.R
++import ly.anoma.hex.speech.SpeechPhase
++import ly.anoma.hex.useInter
++
++/** Hex+ › Laptop mode: folded halfway with the hinge level (tabletop), the keys below the fold give way to a big
++ * Hold to talk button with the words large above it; pinch the words to make them bigger. The keyboard icon
++ * brings the keys back until the phone is opened flat again. */
++@SuppressLint("ViewConstructor")
++internal class LaptopPad(context: Context, private val ime: HexKeyboard, ink: Int, quiet: Int, private val accent: AccentColors,
++                         bg: Int, private val showKeys: () -> Unit) : LinearLayout(context) {
++    private fun dp(n: Int) = (resources.displayMetrics.density * n).toInt()
++    private var textSp = 26f
++    private val words = TextView(context).apply {
++        setTextColor(ink); useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp); gravity = Gravity.CENTER
++        setPadding(dp(20), dp(10), dp(20), dp(6)); text = context.getString(R.string.hexplus_laptop_ready)
++    }
++    private val scroll = ScrollView(context).apply { addView(words, LayoutParams(-1, -2)); isFillViewport = true }
++    private val hint = TextView(context).apply {
++        setTextColor(quiet); useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f); gravity = Gravity.CENTER
++        text = context.getString(R.string.hexplus_laptop_hold); letterSpacing = 0.04f
++    }
++    private var holding = false
++    private val talk = FrameLayout(context).apply {
++        background = GradientDrawable().apply { setColor(accent.fill); cornerRadius = dp(48).toFloat() }
++        contentDescription = context.getString(R.string.hexplus_laptop_hold)
++        addView(ImageView(context).apply { setImageResource(R.drawable.ic_mic); setColorFilter(accent.ink) },
++            FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
++        isFocusable = true
++    }
++    private val scale = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
++        override fun onScale(d: ScaleGestureDetector): Boolean {
++            textSp = (textSp * d.scaleFactor).coerceIn(16f, 64f)
++            words.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
++            return true
++        }
++    })
++
++    init {
++        orientation = VERTICAL
++        setBackgroundColor(bg)
++        addView(scroll, LayoutParams(-1, 0, 1f))
++        addView(hint, LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
++        val row = FrameLayout(context)
++        row.addView(talk, FrameLayout.LayoutParams(dp(220), dp(84), Gravity.CENTER))
++        val keysBack = ImageView(context).apply {
++            setImageResource(R.drawable.ic_keyboard); setColorFilter(ink); setPadding(dp(12), dp(12), dp(12), dp(12))
++            contentDescription = context.getString(R.string.hexplus_laptop_keys)
++            background = GradientDrawable().apply { setColor(0); setStroke(dp(1), quiet); cornerRadius = dp(22).toFloat() }
++            setOnClickListener { ime.finishSpeech(); showKeys() }
++        }
++        row.addView(keysBack, FrameLayout.LayoutParams(dp(56), dp(44), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(16) })
++        addView(row, LayoutParams(-1, dp(100)).apply { bottomMargin = dp(10) })
++        talk.setOnTouchListener { v, e ->
++            when (e.actionMasked) {
++                MotionEvent.ACTION_DOWN -> {
++                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
++                    holding = ime.beginSpeech()
++                    v.animate().scaleX(1.06f).scaleY(1.06f).setDuration(120).start()
++                }
++                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
++                    v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
++                    if (holding) ime.finishSpeech()
++                    holding = false
++                    if (e.actionMasked == MotionEvent.ACTION_UP) v.performClick()
++                }
++            }
++            true
++        }
++        talk.setOnClickListener { }
++        scroll.setOnTouchListener { _, e -> scale.onTouchEvent(e); e.pointerCount > 1 }
++    }
++
++    /** The dictation's phase and line: listening and transcribing show as such, a finished dictation its words. */
++    fun status(phase: SpeechPhase, line: String) {
++        when (phase) {
++            SpeechPhase.Opening, SpeechPhase.Listening -> words.text = context.getString(R.string.hexplus_laptop_listening)
++            SpeechPhase.Transcribing -> words.text = context.getString(R.string.hexplus_laptop_transcribing)
++            SpeechPhase.Idle -> if (line.isNotBlank() && words.text == context.getString(R.string.hexplus_laptop_transcribing)) words.text = line
++        }
++        talk.alpha = if (phase == SpeechPhase.Transcribing) 0.6f else 1f
++    }
++    fun said(text: String) { if (text.isNotBlank()) { words.text = text; scroll.post { scroll.fullScroll(FOCUS_DOWN) } } }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+index 12fa2a0..110f1a7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+@@ -69,10 +69,21 @@ internal object TabletopDiagnostics {
+     @Volatile
+     var naturalHingeHorizontal: Boolean = false
+ 
+-    fun recordOrientation(horizontal: Boolean, rotated90: Boolean) {
++    fun recordOrientation(horizontal: Boolean, rotated90: Boolean, context: android.content.Context? = null) {
+         naturalHingeHorizontal = horizontal xor rotated90
++        // Hex+ › Laptop mode: kept, so the hinge sensor fallback knows this phone's hinge after a restart too.
++        context?.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)?.edit()
++            ?.putBoolean(NATURAL_HORIZONTAL, naturalHingeHorizontal)?.apply()
+     }
+ 
++    /** The calibration a FoldingFeature last gave, read once a keyboard or Settings starts. */
++    fun load(context: android.content.Context) {
++        val prefs = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
++        if (prefs.contains(NATURAL_HORIZONTAL)) naturalHingeHorizontal = prefs.getBoolean(NATURAL_HORIZONTAL, false)
++    }
++    private const val PREFS = "hexplus_tabletop"
++    private const val NATURAL_HORIZONTAL = "naturalHingeHorizontal"
++
+     fun horizontalFoldFor(rotated90: Boolean): Boolean = naturalHingeHorizontal xor rotated90
+ }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 834b811..09febbd 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -413,6 +413,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var photoTool: Boolean
+         get() = prefs.getBoolean(PHOTO_TOOL, true)
+         set(value) { prefs.edit().putBoolean(PHOTO_TOOL, value).apply() }
++    /** Hex+ › Laptop mode: half open like a laptop, a big Hold to talk pad below the fold. On by default. */
++    var laptopMode: Boolean
++        get() = prefs.getBoolean(LAPTOP_MODE, true)
++        set(value) { prefs.edit().putBoolean(LAPTOP_MODE, value).apply() }
+     /** Hex+ › Text editing pad button in the toolbar. On by default. */
+     var editTool: Boolean
+         get() = prefs.getBoolean(EDIT_TOOL, true)
+@@ -595,6 +599,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val PHOTO_KEY = "hexPlusPhotoKey"
+         const val PHOTO_TOOL = "hexPlusPhotoTool"
+         const val EDIT_TOOL = "hexPlusEditTool"
++        const val LAPTOP_MODE = "hexPlusLaptopMode"
+         const val EMOJI_SHORTCODES = "hexPlusEmojiShortcodes"
+         const val HEIGHT = "keyboardHeight"
+         const val HOLD_DELAY = "holdDelay"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 7754446..47c545d 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -613,6 +613,13 @@
+     <string name="hexplus_auto_profiles_detail" translatable="false">Show Messaging, Email, Work, Coding or Browser tools above the keys, picked by app. Change one app from the Hex menu › This app</string>
+     <string name="hexplus_action_photos" translatable="false">Photos</string>
+     <string name="hexplus_action_photos_detail" translatable="false">Pick a photo and send it into the chat</string>
++    <string name="hexplus_laptop_mode" translatable="false">Laptop mode</string>
++    <string name="hexplus_laptop_mode_detail" translatable="false">Fold the phone halfway and stand it like a laptop: a big Hold to talk button below the fold, with your words large above it. Pinch to make them bigger</string>
++    <string name="hexplus_laptop_ready" translatable="false">Hold the button and talk</string>
++    <string name="hexplus_laptop_hold" translatable="false">Hold to talk</string>
++    <string name="hexplus_laptop_listening" translatable="false">Listening…</string>
++    <string name="hexplus_laptop_transcribing" translatable="false">Writing it down…</string>
++    <string name="hexplus_laptop_keys" translatable="false">Show keys</string>
+     <string name="hexplus_edit_tool" translatable="false">Text editing button in toolbar</string>
+     <string name="hexplus_edit_tool_detail" translatable="false">Opens a pad with arrows, word jumps, Select, Copy, Cut and Paste. Also in the Hex menu</string>
+     <string name="hexplus_emoji_shortcodes" translatable="false">Emoji shortcodes</string>
