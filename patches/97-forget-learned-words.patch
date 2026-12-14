@@ -35,7 +35,7 @@ index 24aebcc..327375b 100644
                          hotkeyLetter = letter
                          open(Page.LetterHotkeyPick)
 diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
-index 737e932..94f7857 100644
+index 595b8f9..454fb04 100644
 --- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
 @@ -9,6 +9,7 @@ internal object WhatsNew {
@@ -43,11 +43,11 @@ index 737e932..94f7857 100644
      val days = listOf(
          Day("December 14, 2026", listOf(
 +            Item("Forget a learned word: long-press its suggestion, or delete it from the list", "Settings › Keyboard › Learned words", "LearnedWords"),
-             Item("Return opens the top result in Pixel search (and other search boxes)", "Keyboard › Return key"),
-             Item("Volume slider for the dictation sounds", "Settings › Labs › Dictation sound", "Sounds"),
-             Item("What's new page", "Settings › Home › What's new"),
+             Item("Highlight any word or words to add them to your personal dictionary from the strip", "Highlight text in any field"),
+             Item("Five more dictation animations (DNA helix, Sonar radar, Spirograph, Sound rain, Gravity orbit) and ten new color palettes", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Eight new dictation animations: Glyph matrix, OP-1 tape, Retro VU, Oscilloscope, Circuit pulse, Braun bars, Liquid metal and Hex pulse", "Settings › Dictation › Animation style and colors", "DictationLook"),
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
-index 665945e..8664022 100644
+index e8ff458..d1da512 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
 @@ -586,6 +586,19 @@ class HexKeyboard : InputMethodService() {
@@ -71,10 +71,10 @@ index 665945e..8664022 100644
          if (!undoAllowed()) return
          undoCheckpoint()
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
-index 9906baf..369e5f3 100644
+index 97ae170..7947a48 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
-@@ -290,6 +290,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+@@ -316,6 +316,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
              slotViews[i].apply {
                  isFocusable = true
                  setOnClickListener { host.flushRollover(); offered[i]?.let(ime.engine::pickSuggestion) }
@@ -233,10 +233,10 @@ index 0000000..54780bd
 +    }
 +}
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index 0553c73..45058fe 100644
+index 78e4f73..94ba202 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
-@@ -620,6 +620,12 @@
+@@ -656,6 +656,12 @@
      <string name="hexplus_themes_group_auto" translatable="false">Follow light and dark mode</string>
      <string name="hexplus_themes_group_dark" translatable="false">Dark themes</string>
      <string name="hexplus_themes_group_light" translatable="false">Light themes</string>
