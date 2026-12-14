@@ -1,0 +1,480 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+index 461c66537..f40e8418c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+@@ -77,12 +77,15 @@ internal val HexDictationPalette.label get() = when (this) {
+     val accent = remember { DynamicKeyColors.resolveAccent(context).fill }
+     val inkArgb = context.getColor(R.color.ink)
+     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++        // Hex+ › Settings search reads this page off screen: no live preview there.
++        if (!indexingSettings()) {
+         Label(stringResource(R.string.hexplus_dictation_look_preview), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
+         Card {
+             // The preview reads the chosen style and colours itself on every frame.
+             AndroidView(factory = { HexScopeView(it, inkArgb, accent) { true }.apply { startDemo() } },
+                 modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp, vertical = 6.dp))
+         }
++        }
+         Label(stringResource(R.string.hexplus_dictation_look_style), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
+         Card {
+             HexDictationStyle.entries.forEachIndexed { i, it ->
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 7d3887454..c0b24772a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -28,6 +28,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
+ import androidx.compose.ui.platform.LocalConfiguration
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+ import androidx.compose.ui.res.colorResource
+ import androidx.compose.ui.res.painterResource
+ import androidx.compose.ui.res.pluralStringResource
+@@ -323,13 +324,36 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     LaunchedEffect(page, aiGeminiFallback) { if (page != Page.Keyboard || !aiGeminiFallback) geminiKeyDraft = typing.aiGeminiApiKey }
+     val localCurrency = remember(revision) { typing.localCurrency }
+     var copied by remember(transcript) { mutableStateOf(false) }
++    // Hex+ › Settings search: the query on Home, the index its results come from, and the row a result opened.
++    var search by rememberSaveable { mutableStateOf("") }
++    val searchIndex = remember { SettingsIndex() }
++    var searchTarget by remember { mutableStateOf<SearchTarget?>(null) }
++    val keys = LocalSoftwareKeyboardController.current
+     fun open(next: Page) {
+         // A send in progress keeps the form; leaving it otherwise drops what was written.
+         if (page == Page.Feedback && next != Page.Feedback) { if (Feedback.sending) return; Feedback.close() }
+         if (phase != SpeechPhase.Idle) cancel(); page = next
++        searchTarget = null
+     }
+     fun parentOf(p: Page) = if (p == Page.KeyColors) keyColorsFrom else p.parent
+     BackHandler(page != Page.Home) { open(parentOf(page)) }
++    BackHandler(page == Page.Home && search.isNotEmpty()) { search = "" }
++    // Where a search result sits: its page's names from Settings down ("Keyboard › Height"). Key colors opens from Keyboard.
++    fun trail(p: Page) = generateSequence(p) { (if (it == Page.KeyColors) Page.Keyboard else it.parent).takeIf { up -> up != Page.Home } }
++        .toList().asReversed().joinToString(" › ") { context.getString(it.title) }
++    // The pages search reads: the four main ones, then the lists they open. Pages of the person's own data (snippets,
++    // hotkeys, profiles, words), the documents, Feedback and Diagnostics are left out; a page shows only while its row does.
++    val searchPages = listOfNotNull(Page.Dictation, Page.Keyboard, Page.Labs, Page.Privacy,
++        Page.Styles, Page.Language, Page.DictationLook.takeIf { hexDictationAnimation }, Page.Layout, Page.Height,
++        Page.UnfoldedHeight, Page.SplitWidth, Page.KeyColors, Page.HoldDelays, Page.Holds, Page.Sounds.takeIf { dictationSounds })
++    fun openResult(hit: SearchRow<Page>) {
++        keys?.hide()
++        if (hit.key == Page.KeyColors) { keyColorsFrom = Page.Keyboard; keyColorsDark = false }
++        open(hit.key)
++        lateinit var target: SearchTarget
++        target = SearchTarget(hit.title, hit.detail) { if (searchTarget === target) searchTarget = null }
++        searchTarget = target
++    }
+     // Home's dictation result, painted over in the form's picture of Hex: a transcript never leaves the phone.
+     var transcriptCard by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+     var transcriptCut by remember { mutableStateOf(false) }
+@@ -395,7 +419,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                         }
+                     }
+                 }
+-                when (page) {
++                // Hex+ › Settings search: the field on Home; with a query, its results stand in for Home's own rows.
++                if (page == Page.Home) SettingsSearchField(search) { search = it }
++                // Each page's rows, as a function of the page, so search can read the pages it is not showing.
++                @Suppress("NAME_SHADOWING")
++                val body: @Composable ColumnScope.(Page) -> Unit = { page -> when (page) {
+                     Page.Home -> {
+                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colorResource(R.color.ink))
+                             .height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+@@ -1178,7 +1206,21 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             }
+                         }
+                     }
+-                }
++                } }
++                if (page == Page.Home && search.isNotBlank()) {
++                    SettingsIndexer(searchIndex, searchPages.map { it to trail(it) }) { body(it) }
++                    @Suppress("UNCHECKED_CAST")
++                    val hits = SettingsSearch.rank(search, searchIndex.rows.toList()) as List<SearchRow<Page>>
++                    if (hits.isEmpty()) {
++                        if (searchIndex.rows.isNotEmpty()) Label(stringResource(R.string.hexplus_settings_search_none),
++                            muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
++                    } else Card {
++                        hits.forEachIndexed { i, hit ->
++                            if (i != 0) Rule()
++                            Entry(hit.title, hit.trail, action = { openResult(hit) })
++                        }
++                    }
++                } else CompositionLocalProvider(LocalSearchTarget provides searchTarget) { body(page) }
+             }
+         }
+     }
+@@ -1228,8 +1270,10 @@ private fun reflow(lines: List<String>) = buildString {
+ }
+ @Composable internal fun Entry(title: String, note: String? = null, value: String = "›", action: (() -> Unit)? = null,
+                                titleLines: Int = 1, noteLines: Int = 2) {
++    // Hex+ › Settings search: recorded instead of drawn while search reads the page; highlighted when a result opened it.
++    val found = searchable(title, note) ?: return
+     val click = if (action != null) Modifier.clickable(role = Role.Button, onClick = action) else Modifier
+-    Row(Modifier.fillMaxWidth().then(click).heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp),
++    Row(Modifier.fillMaxWidth().then(found).then(click).heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+         RowTitle(title, note, noteLines, titleLines)
+         if (action != null && value.isNotEmpty()) Label(value, muted = true, size = if (value == "›") 22 else 15)
+@@ -1237,7 +1281,8 @@ private fun reflow(lines: List<String>) = buildString {
+ }
+ @Composable internal fun Toggle(title: String, note: String?, on: Boolean, enabled: Boolean = true, noteLines: Int = 2,
+                                 change: (Boolean) -> Unit) {
+-    Row(Modifier.fillMaxWidth().toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change)
++    val found = searchable(title, note) ?: return
++    Row(Modifier.fillMaxWidth().then(found).toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change)
+         .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+         RowTitle(title, note, noteLines)
+diff --git a/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt b/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt
+index de642e712..b379de583 100644
+--- a/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt
++++ b/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt
+@@ -41,8 +41,10 @@ internal data class KeySwatch(val background: Int, val key: Int, val modifier: I
+ @Composable internal fun KeyColorEntry(color: KeyColor, title: String, note: String?, chosen: Boolean, action: () -> Unit) {
+     val context = LocalContext.current
+     val configuration = LocalConfiguration.current
++    // Hex+ › Settings search: a theme is a searchable row too.
++    val found = searchable(title, note) ?: return
+     val swatch = remember(color, configuration.uiMode) { KeySwatch.of(KeyPaints(context, color)) }
+-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = action).heightIn(min = 52.dp)
++    Row(Modifier.fillMaxWidth().then(found).clickable(role = Role.Button, onClick = action).heightIn(min = 52.dp)
+         .padding(horizontal = 16.dp, vertical = 10.dp),
+         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+         KeySwatchPreview(swatch)
+diff --git a/android/app/src/main/java/ly/anoma/hex/SettingsSearch.kt b/android/app/src/main/java/ly/anoma/hex/SettingsSearch.kt
+new file mode 100644
+index 000000000..2f01e2603
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/SettingsSearch.kt
+@@ -0,0 +1,222 @@
++package ly.anoma.hex
++
++import android.animation.ValueAnimator
++import androidx.compose.animation.core.Animatable
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.Image
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.ColumnScope
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.relocation.BringIntoViewRequester
++import androidx.compose.foundation.relocation.bringIntoViewRequester
++import androidx.compose.foundation.text.BasicTextField
++import androidx.compose.foundation.text.KeyboardActions
++import androidx.compose.foundation.text.KeyboardOptions
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.CompositionLocalProvider
++import androidx.compose.runtime.DisposableEffect
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.key
++import androidx.compose.runtime.mutableStateListOf
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.runtime.staticCompositionLocalOf
++import androidx.compose.runtime.withFrameNanos
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.drawBehind
++import androidx.compose.ui.geometry.Rect
++import androidx.compose.ui.graphics.ColorFilter
++import androidx.compose.ui.graphics.SolidColor
++import androidx.compose.ui.layout.Layout
++import androidx.compose.ui.layout.onSizeChanged
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.platform.LocalSoftwareKeyboardController
++import androidx.compose.ui.res.colorResource
++import androidx.compose.ui.res.painterResource
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.semantics.clearAndSetSemantics
++import androidx.compose.ui.text.TextStyle
++import androidx.compose.ui.text.input.ImeAction
++import androidx.compose.ui.unit.IntSize
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import java.text.Normalizer
++import java.util.Locale
++import kotlinx.coroutines.delay
++
++/** Hex+ › Settings search: one settings row as the search knows it, on page [key] at [trail] ("Keyboard › Height"). */
++internal data class SearchRow<K>(val key: K, val title: String, val detail: String?, val trail: String, val order: Int)
++
++/** Hex+ › Settings search's matching: pure, so it is unit tested. Case, accents and punctuation are ignored; every
++ * word of the query must start a word of the row's title, detail or page trail, or appear inside its title. */
++internal object SettingsSearch {
++    const val LIMIT = 40
++
++    private val MARKS = Regex("""\p{Mn}+""")
++    private val NOT_WORD = Regex("""[^\p{L}\p{N}]+""")
++
++    /** [text] as compared: lower case, accents dropped, anything but letters and digits a single space. */
++    fun normalize(text: String): String =
++        MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase(Locale.ROOT)
++            .replace(NOT_WORD, " ").trim()
++
++    /** [text]'s words, normalized; blank gives none. */
++    fun tokenize(text: String): List<String> = normalize(text).split(' ').filter { it.isNotEmpty() }
++
++    /** How well [query]'s words fit a row; 0 when one of them fits nowhere. Title beats detail beats trail, a whole
++     * title match beats a title that starts with the query, and a word start beats a match inside a word. */
++    fun score(query: List<String>, title: String, detail: String?, trail: String): Int {
++        if (query.isEmpty()) return 0
++        val t = normalize(title)
++        val tWords = t.split(' ')
++        val dWords = detail?.let(::tokenize).orEmpty()
++        val pWords = tokenize(trail)
++        var total = 0
++        for (word in query) {
++            total += when {
++                tWords.any { it == word } -> 120
++                tWords.any { it.startsWith(word) } -> 100
++                word.length >= 3 && word in t -> 60
++                dWords.any { it.startsWith(word) } -> 30
++                pWords.any { it.startsWith(word) } -> 15
++                else -> return 0
++            }
++        }
++        val whole = query.joinToString(" ")
++        if (t == whole) total += 1000 else if (t.startsWith(whole)) total += 400
++        return total
++    }
++
++    /** The rows that fit [query], best first (ties: shorter title, then the order the pages show them), at most
++     * [limit], and each title, detail and page once. A blank query gives none. */
++    fun <K> rank(query: String, rows: List<SearchRow<K>>, limit: Int = LIMIT): List<SearchRow<K>> {
++        val words = tokenize(query)
++        if (words.isEmpty()) return emptyList()
++        return rows.asSequence()
++            .map { it to score(words, it.title, it.detail, it.trail) }
++            .filter { it.second > 0 }
++            .sortedWith(compareByDescending<Pair<SearchRow<K>, Int>> { it.second }
++                .thenBy { it.first.title.length }.thenBy { it.first.order })
++            .map { it.first }
++            .distinctBy { Triple(it.key, it.title, it.detail) }
++            .take(limit)
++            .toList()
++    }
++}
++
++/** Hex+ › Settings search's index: every row of the pages [SettingsIndexer] reads, kept up to date while it runs. */
++internal class SettingsIndex {
++    val rows = mutableStateListOf<SearchRow<Any>>()
++    private var next = 0
++
++    /** Rows of page [key], recorded under [trail]. */
++    inner class Sink(val key: Any, val trail: String) {
++        fun order() = next++
++        fun add(title: String, detail: String?, order: Int) =
++            SearchRow(key, title, detail, trail, order).also { rows.add(it) }
++        fun remove(row: SearchRow<Any>) { rows.remove(row) }
++    }
++}
++
++/** The page whose rows record themselves instead of drawing; null on screen. */
++private val LocalSettingsIndex = staticCompositionLocalOf<SettingsIndex.Sink?> { null }
++
++/** The row a search result opened, scrolled to and highlighted once; null otherwise. */
++internal class SearchTarget(val title: String, val detail: String?, val done: () -> Unit)
++internal val LocalSearchTarget = staticCompositionLocalOf<SearchTarget?> { null }
++
++/** Whether this is Settings search reading pages off screen, for parts that must not run there (a live preview). */
++@Composable internal fun indexingSettings(): Boolean = LocalSettingsIndex.current != null
++
++/** A settings row's hook into search. While the index reads the page it records [title] and [detail] and gives null:
++ * the row then draws nothing. On screen it gives the row's modifier: nothing, or the highlight when a result opened it. */
++@Composable internal fun searchable(title: String, detail: String?): Modifier? {
++    val sink = LocalSettingsIndex.current
++    if (sink != null) {
++        val order = remember(sink) { sink.order() }
++        DisposableEffect(sink, title, detail) {
++            val row = sink.add(title, detail, order)
++            onDispose { sink.remove(row) }
++        }
++        return null
++    }
++    val target = LocalSearchTarget.current
++    if (target == null || target.title != title || target.detail != detail) return Modifier
++    return searchHighlight(target)
++}
++
++/** Scrolls the row into view with room around it, then tints it for about two seconds: a short fade in and out, or
++ * with animations off (the system animator duration scale at 0) a plain tint that comes and goes at once. */
++@Composable private fun searchHighlight(target: SearchTarget): Modifier {
++    val requester = remember { BringIntoViewRequester() }
++    val glow = remember(target) { Animatable(0f) }
++    var size by remember { mutableStateOf(IntSize.Zero) }
++    val room = with(LocalDensity.current) { 96.dp.toPx() }
++    val ink = colorResource(R.color.ink)
++    LaunchedEffect(target) {
++        withFrameNanos { }
++        requester.bringIntoView(Rect(0f, -room, size.width.toFloat(), size.height + room))
++        if (ValueAnimator.areAnimatorsEnabled()) {
++            glow.animateTo(1f, tween(180)); delay(1400); glow.animateTo(0f, tween(600))
++        } else {
++            glow.snapTo(1f); delay(1800); glow.snapTo(0f)
++        }
++        target.done()
++    }
++    return Modifier.bringIntoViewRequester(requester).onSizeChanged { size = it }
++        .drawBehind { if (glow.value > 0f) drawRect(ink.copy(alpha = 0.12f * glow.value)) }
++}
++
++/** Reads [pages] for the index without showing them: each is composed with its rows recording themselves, inside a
++ * layout that measures, places and draws nothing and is hidden from accessibility. Runs only while there is a query. */
++@Composable internal fun <K : Any> SettingsIndexer(index: SettingsIndex, pages: List<Pair<K, String>>,
++                                                  body: @Composable ColumnScope.(K) -> Unit) {
++    Layout({
++        pages.forEach { (page, trail) ->
++            key(page) {
++                val sink = remember(page, trail) { index.Sink(page, trail) }
++                CompositionLocalProvider(LocalSettingsIndex provides sink) { Column { body(page) } }
++            }
++        }
++    }, Modifier.clearAndSetSemantics { }) { _, _ -> layout(0, 0) {} }
++}
++
++/** The search field at the top of Settings: a rounded field with the query, and a ✕ that clears it. */
++@Composable internal fun SettingsSearchField(query: String, change: (String) -> Unit) {
++    val ink = colorResource(R.color.ink)
++    val quiet = colorResource(R.color.quiet)
++    val keys = LocalSoftwareKeyboardController.current
++    Card {
++        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp),
++            verticalAlignment = Alignment.CenterVertically) {
++            Image(painterResource(R.drawable.ic_action_search), null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(quiet))
++            Spacer(Modifier.width(10.dp))
++            BasicTextField(value = query, onValueChange = change, singleLine = true, modifier = Modifier.weight(1f),
++                textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 16.sp), cursorBrush = SolidColor(ink),
++                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
++                keyboardActions = KeyboardActions(onSearch = { keys?.hide() }),
++                decorationBox = { field ->
++                    Box { if (query.isEmpty()) Label(stringResource(R.string.hexplus_settings_search), muted = true); field() }
++                })
++            if (query.isNotEmpty()) {
++                val clear = stringResource(R.string.hexplus_settings_search_clear)
++                Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = clear) { change("") },
++                    contentAlignment = Alignment.Center) {
++                    Image(painterResource(R.drawable.ic_cancel), clear, Modifier.size(16.dp), colorFilter = ColorFilter.tint(quiet))
++                }
++            } else Spacer(Modifier.width(14.dp))
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/UnfoldedLayoutPicker.kt b/android/app/src/main/java/ly/anoma/hex/UnfoldedLayoutPicker.kt
+index 3fed93ca8..351713651 100644
+--- a/android/app/src/main/java/ly/anoma/hex/UnfoldedLayoutPicker.kt
++++ b/android/app/src/main/java/ly/anoma/hex/UnfoldedLayoutPicker.kt
+@@ -52,8 +52,10 @@ internal object UnfoldedLayoutPreview {
+ /** Hex+ › Illustrated Unfolded width selector replacing the cycling text row in Keyboard settings. */
+ @Composable
+ internal fun UnfoldedLayoutPicker(selected: UnfoldedWidth, onSelect: (UnfoldedWidth) -> Unit) {
++    // Hex+ › Settings search: the picker is found by its title and line, as a row is.
++    val found = searchable(stringResource(R.string.hexplus_unfolded_width), stringResource(R.string.hexplus_unfolded_width_detail)) ?: return
+     Column(
+-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
++        Modifier.fillMaxWidth().then(found).padding(horizontal = 16.dp, vertical = 12.dp),
+         verticalArrangement = Arrangement.spacedBy(10.dp),
+     ) {
+         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 96cc0488d..eaf5f3eaa 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -743,4 +743,7 @@
+     <string name="hexplus_day_night_colors_detail" translatable="false">Pick one Key colors theme for light mode and another for dark mode; the keys switch with the system setting. Needs Labs › Keyboard › Key colors on.</string>
+     <string name="hexplus_key_color_light" translatable="false">Light mode colors</string>
+     <string name="hexplus_key_color_dark" translatable="false">Dark mode colors</string>
++    <string name="hexplus_settings_search" translatable="false">Search settings</string>
++    <string name="hexplus_settings_search_clear" translatable="false">Clear search</string>
++    <string name="hexplus_settings_search_none" translatable="false">No settings match</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/SettingsSearchTest.kt b/android/app/src/test/java/ly/anoma/hex/SettingsSearchTest.kt
+new file mode 100644
+index 000000000..f726bf934
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/SettingsSearchTest.kt
+@@ -0,0 +1,75 @@
++package ly.anoma.hex
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class SettingsSearchTest {
++    private fun row(title: String, detail: String? = null, trail: String = "Keyboard", order: Int = 0) =
++        SearchRow(trail, title, detail, trail, order)
++
++    @Test
++    fun normalizeDropsCaseAccentsAndPunctuation() {
++        assertEquals("cafe clean link", SettingsSearch.normalize("  Café / Clean-link! "))
++        assertEquals("labs keyboard key colors", SettingsSearch.normalize("Labs › Keyboard › Key colors"))
++        assertEquals(listOf("hex", "menu"), SettingsSearch.tokenize("Hex+ menu"))
++        assertEquals(emptyList<String>(), SettingsSearch.tokenize(" ›  "))
++    }
++
++    @Test
++    fun everyWordMustFitSomewhere() {
++        val words = SettingsSearch.tokenize("key col")
++        assertTrue(SettingsSearch.score(words, "Key colors", null, "Keyboard") > 0)
++        assertEquals(0, SettingsSearch.score(words, "Key click volume", null, "Labs"))
++    }
++
++    @Test
++    fun titleBeatsDetailBeatsTrail() {
++        val words = SettingsSearch.tokenize("clipboard")
++        val title = SettingsSearch.score(words, "Clipboard history", null, "Labs")
++        val later = SettingsSearch.score(words, "Smart clipboard", null, "Labs")
++        val onlyDetail = SettingsSearch.score(words, "Offer what I just copied", "Reads what Clipboard history keeps", "Labs")
++        val onlyTrail = SettingsSearch.score(SettingsSearch.tokenize("labs"), "Hold delay", null, "Labs")
++        assertTrue(title > later)
++        assertTrue(later > onlyDetail)
++        assertTrue(onlyDetail > onlyTrail)
++        assertTrue(onlyTrail > 0)
++    }
++
++    @Test
++    fun aWholeTitleMatchComesFirst() {
++        val rows = listOf(
++            row("Key colors detail row", order = 0),
++            row("Key color", trail = "Labs", order = 1),
++            row("Key colors", order = 2),
++        )
++        assertEquals("Key colors", SettingsSearch.rank("key colors", rows).first().title)
++    }
++
++    @Test
++    fun matchesInsideATitleNeedThreeLetters() {
++        assertTrue(SettingsSearch.score(listOf("board"), "Keyboard tools", null, "Labs") > 0)
++        assertEquals(0, SettingsSearch.score(listOf("bo"), "Keyboard tools", null, "Labs"))
++    }
++
++    @Test
++    fun rankKeepsPageOrderForTiesDropsDuplicatesAndLimits() {
++        val rows = listOf(
++            row("Haptics", order = 3, trail = "Keyboard"),
++            row("Haptics", order = 1, trail = "Labs"),
++            row("Haptics", order = 4, trail = "Labs"),
++        )
++        val ranked = SettingsSearch.rank("haptics", rows)
++        assertEquals(listOf("Labs", "Keyboard"), ranked.map { it.trail })
++        val many = (0 until 100).map { row("Sound $it", order = it) }
++        assertEquals(SettingsSearch.LIMIT, SettingsSearch.rank("sound", many).size)
++        assertEquals(emptyList<SearchRow<String>>(), SettingsSearch.rank("   ", many))
++    }
++
++    @Test
++    fun accentsInTheQueryOrTheRowsStillMatch() {
++        val rows = listOf(row("Español"), row("English"))
++        assertEquals(listOf("Español"), SettingsSearch.rank("espanol", rows).map { it.title })
++        assertEquals(listOf("Español"), SettingsSearch.rank("ESPAÑ", rows).map { it.title })
++    }
++}
