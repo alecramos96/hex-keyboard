@@ -1,0 +1,859 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index d10c126..7d057a9 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -310,6 +310,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val startInVoiceMode = remember(revision) { typing.startInVoiceMode }
+     var photoKey by remember(revision) { mutableStateOf(typing.photoKey) }
+     var photoTool by remember(revision) { mutableStateOf(typing.photoTool) }
++    var editTool by remember(revision) { mutableStateOf(typing.editTool) }
++    var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
+     // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
+     LaunchedEffect(page, signature) { if (page != Page.Labs || !signature) signatureDraft = speech.signatureText }
+@@ -505,6 +507,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             practiceCut = practiceCard!!.height < it.size.height - 1 || practiceCard!!.width < it.size.width - 1
+                         }) { practice = it }
+                         Updates.HomeCard()
++                        // Hex+ › Themes: one tap from Home to every key theme, with the one in use.
++                        Card {
++                            Entry(stringResource(R.string.hexplus_themes),
++                                value = if (keyColors) stringResource(keyColor.label) else stringResource(R.string.hexplus_themes_off),
++                                action = { keyColorsFrom = Page.Home; keyColorsDark = false; open(Page.KeyColors) })
++                        }
+                         Card {
+                             listOf(Page.Dictation, Page.Keyboard, Page.Privacy, Page.Labs).forEachIndexed { i, dest ->
+                                 if (i != 0) Rule()
+@@ -695,6 +703,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     voiceModeButton) { typing.voiceModeButton = it; voiceModeButton = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_photo_tool), stringResource(R.string.hexplus_photo_tool_detail),
+                                     photoTool) { typing.photoTool = it; photoTool = it }
++                                // Hex+ › Text editing pad button and Emoji shortcodes.
++                                Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
++                                    editTool) { typing.editTool = it; editTool = it }
++                                Rule(); Toggle(stringResource(R.string.hexplus_emoji_shortcodes), stringResource(R.string.hexplus_emoji_shortcodes_detail),
++                                    emojiShortcodes) { typing.emojiShortcodes = it; emojiShortcodes = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_photo_key), stringResource(R.string.hexplus_photo_key_detail),
+                                     photoKey) { typing.photoKey = it; photoKey = it }
+                                 Rule(); Entry(stringResource(R.string.hexplus_typing_sound), value = stringResource(typingSound.label),
+@@ -1253,12 +1266,16 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 KeyColor.TeField -> stringResource(R.string.hexplus_key_color_te_field_detail)
+                                 KeyColor.PocketOperator -> stringResource(R.string.hexplus_key_color_pocket_operator_detail)
+                                 KeyColor.SafetyOrange -> stringResource(R.string.hexplus_key_color_safety_orange_detail)
++                                KeyColor.RetroDeck -> stringResource(R.string.hexplus_key_color_retro_deck_detail)
++                                KeyColor.RetroDeckLight, KeyColor.RetroDeckDark -> stringResource(R.string.hexplus_key_color_retro_deck_fixed_detail)
+                                 else -> null
+                             }
+                             // Hex+ › Key color swatches: a miniature of each theme before its name.
+                             val chosen = if (keyColorsDark) keyColorDark else keyColor
+                             KeyColorEntry(it, stringResource(it.label), note, it == chosen) {
+                                 if (keyColorsDark) typing.keyColorDark = it else typing.keyColor = it
++                                // Hex+ › Themes: choosing one turns Key colors on, wherever the page was opened from.
++                                if (!typing.keyColors) typing.keyColors = true
+                                 open(keyColorsFrom)
+                             }
+                         }
+@@ -1361,7 +1378,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+         if (twoPane) Row(Modifier.fillMaxSize()) {
+             // The sidebar: search and the five sections, as the Claude app's; the page itself always fills the right.
+             SettingsSidebar(section, search, { search = it; if (it.isNotBlank() && page != Page.Home) open(Page.Home) },
+-                Modifier.width(LIST_PANE_DP.dp).fillMaxHeight()) { if (it != page) { search = ""; open(it) } }
++                Modifier.width(LIST_PANE_DP.dp).fillMaxHeight(), themesOn = page == Page.KeyColors,
++                themes = { search = ""; keyColorsFrom = Page.Home; keyColorsDark = false; open(Page.KeyColors) }) { if (it != page) { search = ""; open(it) } }
+             Box(Modifier.padding(vertical = 20.dp).width(1.dp).fillMaxHeight()
+                 .background(colorResource(R.color.ink).copy(alpha = 0.08f)))
+             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+@@ -1378,7 +1396,7 @@ private val NAV_SECTIONS = listOf(Page.Home, Page.Dictation, Page.Keyboard, Page
+ 
+ /** Hex+ › The wide screen's sidebar: the Hex+ name, search, and the five sections with the open one on an ink capsule. */
+ @Composable private fun SettingsSidebar(current: Page, search: String, searchChange: (String) -> Unit, mod: Modifier,
+-                                        go: (Page) -> Unit) {
++                                        themesOn: Boolean = false, themes: () -> Unit = {}, go: (Page) -> Unit) {
+     val ink = colorResource(R.color.ink)
+     Column(mod.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 12.dp, top = 18.dp, bottom = 24.dp),
+         verticalArrangement = Arrangement.spacedBy(6.dp)) {
+@@ -1390,7 +1408,7 @@ private val NAV_SECTIONS = listOf(Page.Home, Page.Dictation, Page.Keyboard, Page
+         SettingsSearchField(search, searchChange)
+         Spacer(Modifier.height(6.dp))
+         NAV_SECTIONS.forEach { p ->
+-            val on = p == current && search.isBlank()
++            val on = p == current && search.isBlank() && !themesOn
+             val fill by androidx.compose.animation.animateColorAsState(if (on) ink else ink.copy(alpha = 0f), label = "side")
+             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(fill)
+                 .clickable(role = Role.Tab) { go(p) }.semantics { selected = on }
+@@ -1402,6 +1420,17 @@ private val NAV_SECTIONS = listOf(Page.Home, Page.Dictation, Page.Keyboard, Page
+                     weight = if (on) FontWeight.SemiBold else FontWeight.Normal, inverted = on)
+             }
+         }
++        // Hex+ › Themes: the key themes have their own place in the sidebar.
++        val fill by androidx.compose.animation.animateColorAsState(if (themesOn) ink else ink.copy(alpha = 0f), label = "side")
++        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(fill)
++            .clickable(role = Role.Tab) { themes() }.semantics { selected = themesOn }
++            .heightIn(min = 52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
++            Image(painterResource(R.drawable.ic_palette), null, Modifier.size(22.dp),
++                colorFilter = ColorFilter.tint(if (themesOn) colorResource(R.color.page) else ink))
++            Spacer(Modifier.width(14.dp))
++            Label(stringResource(R.string.hexplus_themes), size = 17,
++                weight = if (themesOn) FontWeight.SemiBold else FontWeight.Normal, inverted = themesOn)
++        }
+     }
+ }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/EditPad.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/EditPad.kt
+new file mode 100644
+index 0000000..e9bbd81
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/EditPad.kt
+@@ -0,0 +1,83 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import android.graphics.drawable.GradientDrawable
++import android.graphics.drawable.StateListDrawable
++import android.os.Handler
++import android.os.Looper
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.KeyEvent
++import android.view.MotionEvent
++import android.widget.LinearLayout
++import android.widget.TextView
++import ly.anoma.hex.R
++import ly.anoma.hex.useInter
++
++/** Hex+ › Text editing pad: arrows (held, they repeat), word and line jumps, a Select toggle that turns every move
++ * into a selection, and Select all, Copy, Cut, Paste and Delete, in place of the keys. */
++internal class EditPad(private val context: Context, private val ime: HexKeyboard, private val ink: Int, private val fill: Int,
++                       private val pressedFill: Int, private val accent: Int, private val accentInk: Int) {
++    private var selecting = false
++    private val handler = Handler(Looper.getMainLooper())
++    private fun dp(n: Int) = (context.resources.displayMetrics.density * n).toInt()
++    private fun s(id: Int) = context.getString(id)
++
++    fun fill(body: LinearLayout, redraw: () -> Unit) {
++        val shift = if (selecting) KeyEvent.META_SHIFT_ON else 0
++        val word = KeyEvent.META_CTRL_ON or shift
++        fun move(code: Int, meta: Int = shift) = { ime.profileKey(code, meta) }
++        row(body,
++            button(s(R.string.hexplus_edit_select), on = selecting) { selecting = !selecting; redraw() },
++            button("↑", repeat = true, run = move(KeyEvent.KEYCODE_DPAD_UP)),
++            button(s(R.string.hexplus_edit_select_all)) { ime.editAction(android.R.id.selectAll) })
++        row(body,
++            button("←", repeat = true, run = move(KeyEvent.KEYCODE_DPAD_LEFT)),
++            button("↓", repeat = true, run = move(KeyEvent.KEYCODE_DPAD_DOWN)),
++            button("→", repeat = true, run = move(KeyEvent.KEYCODE_DPAD_RIGHT)))
++        row(body,
++            button("⇤", desc = s(R.string.hexplus_edit_line_start), run = move(KeyEvent.KEYCODE_MOVE_HOME)),
++            button("« " + s(R.string.hexplus_edit_word), repeat = true, run = move(KeyEvent.KEYCODE_DPAD_LEFT, word)),
++            button(s(R.string.hexplus_edit_word) + " »", repeat = true, run = move(KeyEvent.KEYCODE_DPAD_RIGHT, word)),
++            button("⇥", desc = s(R.string.hexplus_edit_line_end), run = move(KeyEvent.KEYCODE_MOVE_END)))
++        row(body,
++            button(s(R.string.hexplus_edit_copy)) { ime.editAction(android.R.id.copy) },
++            button(s(R.string.hexplus_edit_cut)) { ime.editAction(android.R.id.cut) },
++            button(s(R.string.hexplus_edit_paste)) { ime.editAction(android.R.id.paste) },
++            button("⌫", desc = s(R.string.hexplus_edit_delete), repeat = true, run = { ime.profileKey(KeyEvent.KEYCODE_DEL) }))
++    }
++
++    private fun row(body: LinearLayout, vararg buttons: TextView) {
++        val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), dp(3), dp(8), dp(3)) }
++        buttons.forEach { line.addView(it, LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginStart = dp(3); marginEnd = dp(3) }) }
++        body.addView(line, LinearLayout.LayoutParams(-1, -2))
++    }
++
++    private fun face(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(12).toFloat() }
++
++    private fun button(label: String, on: Boolean = false, desc: String? = null, repeat: Boolean = false, run: () -> Unit) =
++        TextView(context).apply {
++            text = label; gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (label.length <= 2) 20f else 14f)
++            useInter(550); includeFontPadding = false; maxLines = 1
++            setTextColor(if (on) accentInk else ink)
++            contentDescription = desc ?: label; isFocusable = true
++            background = StateListDrawable().apply {
++                addState(intArrayOf(android.R.attr.state_pressed), face(pressedFill))
++                addState(intArrayOf(), face(if (on) accent else fill))
++            }
++            if (!repeat) setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); run() }
++            else {
++                val again = object : Runnable { override fun run() { run(); handler.postDelayed(this, 60) } }
++                setOnTouchListener { v, e ->
++                    when (e.actionMasked) {
++                        MotionEvent.ACTION_DOWN -> { v.isPressed = true; v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
++                            run(); handler.postDelayed(again, 380) }
++                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; handler.removeCallbacks(again)
++                            if (e.actionMasked == MotionEvent.ACTION_UP) v.performClick() }
++                    }
++                    true
++                }
++                setOnClickListener { }
++            }
++        }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/EmojiShortcode.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/EmojiShortcode.kt
+new file mode 100644
+index 0000000..b7b7b3d
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/EmojiShortcode.kt
+@@ -0,0 +1,15 @@
++package ly.anoma.hex.keyboard
++
++/** Hex+ › Emoji shortcodes: whether [token], the word being typed, is a shortcode (":fire") in the text before the
++ * cursor [before]: a colon right before it that starts a word (the field's start, a space, a new line or an opening
++ * bracket before it), so a time ("10:30"), a URL ("https:") or "Note:" never is. Letters only, two or more. */
++internal object EmojiShortcode {
++    fun applies(before: String, token: String): Boolean {
++        if (token.length < 2 || !token.all { it.isLetter() }) return false
++        if (!before.endsWith(":$token")) return false
++        val at = before.length - token.length - 2
++        if (at < 0) return true
++        val c = before[at]
++        return c.isWhitespace() || c in "([{\"'“‘"
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 78e8669..c935f23 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -233,6 +233,21 @@ class HexKeyboard : InputMethodService() {
+         ic.sendKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_UP, code, 0, meta))
+         engine.pasted()
+     }
++    /** Hex+ › Text editing pad: Select all, Copy, Cut or Paste on the app's field. */
++    internal fun editAction(id: Int) {
++        val ic = currentInputConnection ?: return
++        if (engine.secure && id != android.R.id.paste && id != android.R.id.selectAll) return
++        runCatching { ic.finishComposingText() }
++        if (ic.performContextMenuAction(id)) engine.pasted()
++    }
++    internal fun showsEditTool(): Boolean = feedback.editTool && !engine.secure
++    /** Hex+ › Emoji shortcodes: up to [limit] emoji for the word after a colon, or none until the index is read. */
++    internal fun shortcodes(query: String, limit: Int): List<String> {
++        if (!feedback.emojiShortcodes) return emptyList()
++        val index = emojiSearchIndex.index
++        if (index == null) { emojiSearchIndex.load { mainExecutor.execute { engine.emojiSuggestionsChanged() } }; return emptyList() }
++        return index.search(query, limit)
++    }
+     /** Hex+ › App profiles: text a Browser or Email tool types (www., .com, /, @). */
+     internal fun profileText(text: String) {
+         if (engine.secure) return
+@@ -312,6 +327,7 @@ class HexKeyboard : InputMethodService() {
+             wideScreen = { wideScreen },
+             snippets = { feedback.snippets },
+             swipeWords = { if (feedback.swipeAccuracy) ly.anoma.hex.typing.SwipeWordsStore.get(this) else null })
++            .also { it.shortcodes = { q -> shortcodes(q, 3) } }
+     }
+     /** Labs › Keyboard › Emoji search's index, read the first time a search opens. */
+     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
+@@ -338,7 +354,7 @@ class HexKeyboard : InputMethodService() {
+         }
+         if (key == TypingPreferences.VOICE_MODE_BUTTON) view?.toolsChanged()
+         if (key == TypingPreferences.PHOTO_KEY || key == TypingPreferences.PHOTO_TOOL) { view?.refreshPhotoKey(); bar?.refreshPhotoKey() }
+-        if (key == TypingPreferences.PHOTO_TOOL) view?.toolsChanged()
++        if (key == TypingPreferences.PHOTO_TOOL || key == TypingPreferences.EDIT_TOOL) view?.toolsChanged()
+         if (key == TypingPreferences.PASSWORD_MANAGER_SUGGESTIONS) clearInline()
+         if (key == TypingPreferences.HEIGHT || key == TypingPreferences.UNFOLDED_HEIGHT) resize()
+         if (key == TypingPreferences.UNFOLDED_WIDTH || key == TypingPreferences.SPLIT_HALF_DP) relayout()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index 76d1e14..e2aa2fc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -42,6 +42,11 @@ internal enum class KeyColor(val key: String, val label: Int, val keys: KeyColor
+     TeField("te_field", R.string.hexplus_key_color_te_field, IndustrialThemes.teField),
+     PocketOperator("pocket_operator", R.string.hexplus_key_color_pocket_operator, IndustrialThemes.pocketOperator),
+     SafetyOrange("safety_orange", R.string.hexplus_key_color_safety_orange, IndustrialThemes.safetyOrange),
++    /** Hex+ › Retro deck: grey body, raised glossy keys, black delete, orange-red Return, gradient pill and knobs.
++     * Retro deck follows light and dark mode; the other two stay as named. */
++    RetroDeck("retro_deck", R.string.hexplus_key_color_retro_deck, RetroThemes.dark),
++    RetroDeckLight("retro_deck_light", R.string.hexplus_key_color_retro_deck_light, RetroThemes.light),
++    RetroDeckDark("retro_deck_dark", R.string.hexplus_key_color_retro_deck_dark, RetroThemes.dark),
+     /** Black keys with white labels, on whichever background the phone shows. */
+     Black("black", R.string.key_color_black, KeyColorSet(keyFill = 0x000000, keyPressedFill = 0x2C2C2E,
+         functionHeldFill = 0x48484A, bubbleFill = 0x1C1C1E, accentSelectFill = 0x3A3A3C, actionFill = 0x007AFF,
+@@ -110,7 +115,13 @@ internal class KeyColorSet(
+     val boardPattern: BoardPattern = BoardPattern.None,
+     /** Hex+ › Optional decorative visual on the Enter key (red/green dot or hazard band). */
+     val enterVisual: EnterVisual = EnterVisual.None,
++    /** Hex+ › Retro deck: two knobs beside the strip (cursor and word). */
++    val knobs: Boolean = false,
++    /** Hex+ › Retro deck: the suggestion pill as a left-to-right gradient (ARGB stops), with [pillInkColor] on it. */
++    val pillGradient: IntArray? = null,
++    pillInkColor: Int? = null,
+ ) {
++    val pillInk = pillInkColor?.let(::color)
+     val keyFill = color(keyFill)
+     val modifierFill = color(modifierFill)
+     val backgroundFill = backgroundFill?.let(::opaque)
+@@ -464,6 +475,9 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     val labelScale: Float = set?.labelScale ?: 1f
+     val boardPattern: BoardPattern = set?.boardPattern ?: BoardPattern.None
+     val enterVisual: EnterVisual = set?.enterVisual ?: EnterVisual.None
++    val knobs: Boolean = set?.knobs == true
++    val pillGradient: IntArray? = set?.pillGradient
++    val pillInk: Int? = set?.pillInk
+     /** Hex+ › Strip surfaces and text: follow custom-background themes (Dynamic color, OLED Black), else Automatic resources. */
+     val stripTonal = if (hasCustomBackground) (if (modifierInk != ink) key else modifier) else context.getColor(R.color.modifier)
+     val stripPressed = if (hasCustomBackground) pressed else context.getColor(R.color.pressed)
+@@ -499,13 +513,15 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+ 
+     companion object {
+         fun isAdaptive(color: KeyColor): Boolean = color == KeyColor.Dynamic || color == KeyColor.OledBlack ||
+-            color == KeyColor.Frosted || color == KeyColor.HighContrast || ModernKeyColors.isGraphite(color)
++            color == KeyColor.Frosted || color == KeyColor.HighContrast || ModernKeyColors.isGraphite(color) ||
++            color == KeyColor.RetroDeck
+ 
+         private fun resolveSet(context: Context, color: KeyColor): KeyColorSet? = when (color) {
+             KeyColor.Dynamic -> DynamicKeyColors.resolve(context)
+             KeyColor.OledBlack -> OledBlackKeyColors.resolve(context)
+             KeyColor.Frosted -> ModernKeyColors.resolveFrosted(context)
+             KeyColor.HighContrast -> ModernKeyColors.resolveHighContrast(context)
++            KeyColor.RetroDeck -> if (DynamicKeyColors.isDark(context)) RetroThemes.dark else RetroThemes.light
+             else -> if (ModernKeyColors.isGraphite(color) && !DynamicKeyColors.isDark(context))
+                 ModernKeyColors.graphiteLight(color.keys!!) else color.keys
+         }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 25e1310..bd28e49 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -773,10 +773,23 @@ internal class KeyboardEngine(
+     // their slots from one strip to the next while the same word is typed ([SteadyStrip]).
+     private fun showSuggestions(w: TypingWord?) {
+         cancelChip()
++        shortcodeHits = emptyList()
+         if (literal.active) {
+             showStrip(emptyList())
+             return
+         }
++        // Hex+ › Emoji shortcodes: a word straight after a colon that starts a word (":fire") offers emoji instead.
++        if (w != null && !w.standIn && w.token.length >= 2 && !secure && emojiQuery == null) {
++            val lookup = shortcodes
++            if (lookup != null && EmojiShortcode.applies(w.textBefore + w.token, w.token)) {
++                val hits = lookup(w.token)
++                if (hits.isNotEmpty()) {
++                    shortcodeHits = hits
++                    showStrip(hits.map { Suggestion(it, Suggestion.Kind.Word) })
++                    return
++                }
++            }
++        }
+         if (w != null && w.token.isNotEmpty()) {
+             // A stand-in's strip already is the finished one: nothing there changes after the pause.
+             // A field that asked for no suggestions of its own gets no fix: space leaves its words alone.
+@@ -880,6 +893,9 @@ internal class KeyboardEngine(
+ 
+     /** Labs › Keyboard › Emoji search's query while its field is open: every key types into it instead of the app's
+      * field, and nothing typed there is suggested, corrected, learned or remembered ([searchEmoji]). */
++    /** Hex+ › Emoji shortcodes: the lookup ([HexKeyboard.shortcodes]) and the emoji the strip offers now. */
++    var shortcodes: ((String) -> List<String>)? = null
++    private var shortcodeHits: List<String> = emptyList()
+     var emojiQuery: EmojiQuery? = null
+         private set
+ 
+@@ -1070,6 +1086,13 @@ internal class KeyboardEngine(
+     fun pickSuggestion(text: String) {
+         if (literal.clear()) surface?.toolsChanged()
+         val w = word ?: return
++        if (text in shortcodeHits) {
++            val old = ":" + w.token
++            shortcodeHits = emptyList()
++            edited()
++            if (replace(old, "$text ")) { resetTyping(); showPredictions(before()); inputDone() }
++            return
++        }
+         if (pickSwiped(text)) return
+         edited()
+         if (secure || (symbols && w.token.isEmpty())) return
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+index d9a3e1d..9054b7b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+@@ -4,7 +4,7 @@ import ly.anoma.hex.typing.TypingWord
+ import ly.anoma.hex.typing.UnfoldedWidth
+ 
+ /** A button the strip shows in its empty line (Labs › Keyboard › Keyboard tools), left to right. */
+-internal enum class StripTool { Emoji, Photo, Paste, Clipboard, Snippets, Literal, Settings, Undo, Redo, Voice }
++internal enum class StripTool { Emoji, Photo, Paste, Clipboard, Edit, Snippets, Literal, Settings, Undo, Redo, Voice }
+ 
+ /** Which tools the strip shows: none in a password field, while it has suggestions, Undo dictation, a
+  * notice, the menu or a dictation to show instead, or with the lab off. Emoji needs the letters page,
+@@ -16,7 +16,7 @@ internal object KeyboardTools {
+               canUndo: () -> Boolean, clipboard: () -> Boolean, history: () -> Boolean,
+               literal: (() -> Boolean)? = null, snippets: (() -> Boolean)? = null,
+               canRedo: () -> Boolean = { false }, voice: () -> Boolean = { false },
+-              photo: () -> Boolean = { false }): List<StripTool> {
++              photo: () -> Boolean = { false }, edit: () -> Boolean = { false }): List<StripTool> {
+         if (!enabled || busy || secure()) return emptyList()
+         val letters = emoji()
+         val clip = clipboard()
+@@ -31,7 +31,9 @@ internal object KeyboardTools {
+                 (it != StripTool.Snippets || hasSnippets) && (it != StripTool.Literal || lit) && (it != StripTool.Undo || undo) &&
+                 (it != StripTool.Redo || redo) && (it != StripTool.Voice || voice()) &&
+                 // Hex+ › Photo button: in the toolbar, next to Emoji, instead of narrowing the space bar.
+-                (it != StripTool.Photo || (letters && photo()))
++                (it != StripTool.Photo || (letters && photo())) &&
++                // Hex+ › Text editing pad: its button sits after Clipboard.
++                (it != StripTool.Edit || edit())
+         }
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 5b9fff8..4c38844 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -99,7 +99,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         addView(keys, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+         if (compact) keys.visibility = GONE
+         menu = SpeechMenu(context, ime, strip::title, ::closeMenu, paints.stripInk, paints.stripQuiet, paints.stripPressed,
+-            ::menuFiltering).apply { visibility = GONE }
++            ::menuFiltering, keyFill = paints.key, accent = paints.hexAccent).apply { visibility = GONE }
+         // Above the keys: alone it takes their place as before, and with Clipboard search typing, the keys show under it.
+         addView(menu, indexOfChild(keys), LayoutParams(-1, keys.menuHeight))
+         buildReviewPanel()
+@@ -389,6 +389,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         if (!UnfoldedWidth.applies(resources.configuration.smallestScreenWidthDp)) return
+         openMenu(); if (menu.visibility == VISIBLE) menu.layoutPage(direct = true)
+     }
++    /** Hex+ › Text editing pad: the menu's Edit page, which going back closes. */
++    fun openEditPad() {
++        openMenu(); if (menu.visibility == VISIBLE) menu.editPage(direct = true)
++    }
+     /** Hex+ › Text snippets: the menu's Snippets page, which going back closes. */
+     fun openSnippets() {
+         if (ime.engine.secure) return
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
+new file mode 100644
+index 0000000..bd4b9f5
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
+@@ -0,0 +1,83 @@
++package ly.anoma.hex.keyboard
++
++import android.annotation.SuppressLint
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.LinearGradient
++import android.graphics.Paint
++import android.graphics.Shader
++import android.view.HapticFeedbackConstants
++import android.view.MotionEvent
++import android.view.View
++import kotlin.math.abs
++import kotlin.math.cos
++import kotlin.math.min
++import kotlin.math.sin
++
++/** Hex+ › Retro deck knobs: a round black knob with a line indicator. Dragging it sideways (or up and down) turns it,
++ * calling [step] with -1 or +1 every few dp with a tick of haptics; a tap without a turn calls [tap]. */
++@SuppressLint("ViewConstructor")
++internal class KnobView(context: Context, label: String, private val step: (Int) -> Unit, private val tap: () -> Unit) : View(context) {
++    private val density = resources.displayMetrics.density
++    private val body = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * density; color = 0x40FFFFFF }
++    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2.2f * density; strokeCap = Paint.Cap.ROUND; color = 0xFFF2F2F2.toInt() }
++    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33000000 }
++    private var angle = -90f
++    private var lastX = 0f
++    private var lastY = 0f
++    private var travel = 0f
++    private var turned = false
++    private val stepPx = 9 * density
++
++    init { contentDescription = label; isFocusable = true; isClickable = true }
++
++    override fun onDraw(canvas: Canvas) {
++        val r = min(width, height) / 2f - 3 * density
++        val cx = width / 2f
++        val cy = height / 2f
++        canvas.drawCircle(cx, cy + 1.5f * density, r, shadow)
++        body.shader = LinearGradient(0f, cy - r, 0f, cy + r, 0xFF3A3B3F.toInt(), 0xFF0E0E10.toInt(), Shader.TileMode.CLAMP)
++        canvas.drawCircle(cx, cy, r, body)
++        canvas.drawCircle(cx, cy, r - rim.strokeWidth / 2, rim)
++        val a = Math.toRadians(angle.toDouble())
++        val inner = r * 0.25f
++        val outer = r * 0.78f
++        canvas.drawLine(cx + (cos(a) * inner).toFloat(), cy + (sin(a) * inner).toFloat(),
++            cx + (cos(a) * outer).toFloat(), cy + (sin(a) * outer).toFloat(), line)
++    }
++
++    @SuppressLint("ClickableViewAccessibility")
++    override fun onTouchEvent(event: MotionEvent): Boolean {
++        when (event.actionMasked) {
++            MotionEvent.ACTION_DOWN -> {
++                lastX = event.x; lastY = event.y; travel = 0f; turned = false
++                parent?.requestDisallowInterceptTouchEvent(true)
++                isPressed = true
++            }
++            MotionEvent.ACTION_MOVE -> {
++                val dx = event.x - lastX
++                val dy = lastY - event.y
++                lastX = event.x; lastY = event.y
++                travel += if (abs(dx) >= abs(dy)) dx else dy
++                while (abs(travel) >= stepPx) {
++                    val dir = if (travel > 0) 1 else -1
++                    travel -= dir * stepPx
++                    turned = true
++                    angle += dir * 24f
++                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
++                    step(dir)
++                    invalidate()
++                }
++            }
++            MotionEvent.ACTION_UP -> {
++                isPressed = false
++                if (!turned) { performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); tap() }
++            }
++            MotionEvent.ACTION_CANCEL -> isPressed = false
++        }
++        return true
++    }
++
++    override fun performClick(): Boolean { super.performClick(); tap(); return true }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/RetroThemes.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/RetroThemes.kt
+new file mode 100644
+index 0000000..81ee509
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/RetroThemes.kt
+@@ -0,0 +1,58 @@
++package ly.anoma.hex.keyboard
++
++/** Hex+ › Retro deck: a grey hardware body with raised glossy keys, a black delete key, an orange-red Return, a
++ * sunset-gradient suggestion pill and two knobs beside the strip. Light and dark, and Retro deck follows the phone. */
++internal object RetroThemes {
++    private val pillLight = intArrayOf(0xFFF6C66B.toInt(), 0xFFF6EEDC.toInt(), 0xFFC9B8F0.toInt())
++    private val pillDark = intArrayOf(0xFFE0A84A.toInt(), 0xFFE9DFC9.toInt(), 0xFFA996E0.toInt())
++
++    val light = KeyColorSet(
++        darkLabels = true,
++        backgroundFill = 0xA3A6AB,
++        keyFill = 0xE6E7E9,
++        modifierFill = 0xD3D5D8,
++        keyPressedFill = 0xC9CBCF,
++        functionHeldFill = 0xB7BABF,
++        bubbleFill = 0xF2F2F3,
++        accentSelectFill = 0xF0532D,
++        choiceInkColor = 0x140805,
++        actionFill = 0xF0532D,
++        actionPressedFill = 0xD24322,
++        actionInkColor = 0x140805,
++        inkColor = 0x18191B,
++        quietColor = 0x4B4E54,
++        keyStrokeColor = 0x26000000,
++        glossy = true,
++        alwaysAction = true,
++        deleteStyle = KeyRoleStyle(fill = 0xFF1B1C1F.toInt(), pressed = 0xFF34363B.toInt(), ink = 0xFFF4F4F5.toInt()),
++        knobs = true,
++        pillGradient = pillLight,
++        pillInkColor = 0x141414,
++    )
++
++    val dark = KeyColorSet(
++        darkLabels = false,
++        backgroundFill = 0x1E1F22,
++        keyFill = 0x3B3D42,
++        modifierFill = 0x303236,
++        keyPressedFill = 0x4C4F56,
++        functionHeldFill = 0x5A5E66,
++        bubbleFill = 0x44474D,
++        accentSelectFill = 0xF0532D,
++        choiceInkColor = 0x140805,
++        actionFill = 0xF0532D,
++        actionPressedFill = 0xFF7550,
++        actionInkColor = 0x140805,
++        inkColor = 0xEDEDEF,
++        quietColor = 0xA3A6AD,
++        keyStrokeColor = 0x1AFFFFFF,
++        glossy = true,
++        alwaysAction = true,
++        deleteStyle = KeyRoleStyle(fill = 0xFF0C0C0E.toInt(), pressed = 0xFF26272B.toInt(), ink = 0xFFF4F4F5.toInt()),
++        knobs = true,
++        pillGradient = pillDark,
++        pillInkColor = 0x141414,
++    )
++
++    fun isRetro(color: KeyColor) = color == KeyColor.RetroDeck || color == KeyColor.RetroDeckLight || color == KeyColor.RetroDeckDark
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 6449625..7a753a7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -25,7 +25,10 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                           /** Hex+ › Menu row press: the theme's pressed colour, drawn behind a row while a finger is on it. */
+                           private val pressedColor: Int = context.getColor(R.color.pressed),
+                           /** Hex+ › Clipboard search: the keys show under the page (true) or go (false). */
+-                          private val filtering: (Boolean) -> Unit = {}) : ScrollView(context) {
++                          private val filtering: (Boolean) -> Unit = {},
++                          /** Hex+ › Text editing pad: its buttons' fill and the Select toggle's accent. */
++                          private val keyFill: Int = context.getColor(R.color.key),
++                          private val accent: AccentColors = AccentColors(context.getColor(R.color.ink), context.getColor(R.color.pressed), context.getColor(R.color.page))) : ScrollView(context) {
+     private enum class Page(val title: Int) {
+         Home(R.string.keyboard_menu), Style(R.string.keyboard_menu_style), Language(R.string.keyboard_menu_language),
+         NextDictation(R.string.keyboard_menu_next_dictation), Feedback(R.string.keyboard_menu_feedback),
+@@ -34,7 +37,9 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+         Ai(R.string.hexplus_ai_title), Layout(R.string.hexplus_layout_menu),
+         Snippets(R.string.hexplus_snippets),
+         AppProfile(R.string.hexplus_app_profile_menu),
++        EditPad(R.string.hexplus_edit_pad),
+     }
++    private val editPad by lazy { EditPad(context, ime, inkColor, keyFill, pressedColor, accent.fill, accent.ink) }
+     // Hex+ › Wide menu column: a centred column no wider than 560 dp on the inner screen.
+     private val body: LinearLayout = CappedColumn(context, KeySize.isWide(context.resources.configuration.smallestScreenWidthDp))
+     private var page = Page.Home
+@@ -101,7 +106,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+     fun back() {
+         when {
+             page == Page.CropScreenshot -> { croppingShot = null; show(Page.Clipboard) }
+-            page == Page.Home || page == Page.Accents || (page == Page.Clipboard || page == Page.Ai || page == Page.Layout || page == Page.Snippets) && direct -> close()
++            page == Page.Home || page == Page.Accents || (page == Page.Clipboard || page == Page.Ai || page == Page.Layout || page == Page.Snippets || page == Page.EditPad) && direct -> close()
+             else -> home()
+         }
+     }
+@@ -116,6 +121,10 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+     fun layoutPage(direct: Boolean) {
+         this.direct = direct; show(Page.Layout)
+     }
++    /** Hex+ › Text editing pad, opened from the strip, a knob or the menu. */
++    fun editPage(direct: Boolean) {
++        this.direct = direct; show(Page.EditPad)
++    }
+     /** Hex+ › Text snippets picker opened from the action row, strip or menu. */
+     fun snippetsPage(direct: Boolean) {
+         this.direct = direct; show(Page.Snippets)
+@@ -138,6 +147,8 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                 // Hex+ › Photo picker: always reachable from the Hex menu in any non-password field.
+                 if (!ime.engine.secure)
+                     row(s(R.string.hexplus_action_photos), "") { close(); ime.pickPhoto() }
++                // Hex+ › Text editing pad: cursor, selection and copy/cut/paste in place of the keys.
++                row(s(R.string.hexplus_edit_pad), s(R.string.keyboard_menu_arrow)) { editPage(direct = false) }
+                 // Hex+ › Text snippets: user-saved snippets; never in a password field.
+                 if (!ime.engine.secure && ime.hasSnippets())
+                     row(s(R.string.hexplus_snippets), s(R.string.keyboard_menu_arrow)) { snippetsPage(direct = false) }
+@@ -286,6 +297,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                     }
+                 }
+             }
++            Page.EditPad -> editPad.fill(body) { show(Page.EditPad) }
+             Page.Snippets -> {
+                 val list = ime.feedback.snippets
+                 if (list.isEmpty()) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 30b8720..fb40a76 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -132,6 +132,18 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val toolPhoto = toolButton(R.drawable.ic_photos, R.string.hexplus_action_photos) { ime.pickPhoto() }
+     private val toolPaste = toolButton(R.drawable.ic_paste, R.string.keyboard_tool_paste) { ime.pasteClipboard() }
+     private val toolClipboard = toolButton(R.drawable.ic_clipboard, R.string.keyboard_menu_clipboard) { host.openClipboard() }
++    // Hex+ › Text editing pad button.
++    private val toolEdit = toolButton(R.drawable.ic_text_cursor, R.string.hexplus_edit_pad) { host.openEditPad() }
++    // Hex+ › Retro deck knobs: the left one moves the cursor a letter at a time, the right one a word; a tap opens the
++    // editing pad (left) or undoes (right).
++    private val knobRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
++    private val knobCursor = KnobView(context, context.getString(R.string.hexplus_knob_cursor),
++        step = { ime.profileKey(if (it > 0) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT) },
++        tap = { host.openEditPad() })
++    private val knobWord = KnobView(context, context.getString(R.string.hexplus_knob_word),
++        step = { ime.profileKey(if (it > 0) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT,
++            android.view.KeyEvent.META_CTRL_ON) },
++        tap = { if (ime.canUndoEdit) ime.undoEdit() })
+     private val toolSnippets = toolButton(R.drawable.ic_snippets, R.string.hexplus_snippets) { host.openSnippets() }
+     private val toolLiteral = toolButton(R.drawable.ic_literal, R.string.hexplus_literal_next_word) { ime.engine.toggleLiteralNextWord() }
+     private val toolSettings = toolButton(R.drawable.ic_settings, R.string.keyboard_tool_settings) { ime.openKeyboardSettings() }
+@@ -300,7 +312,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
+             background = InsetDrawable(shape(stripTonal, pill / 2f, host.paints.keyStroke), 0, groupInsetY, 0, groupInsetY)
+         }
+-        listOf(toolEmoji, toolPhoto, toolPaste, toolClipboard, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo, toolVoice).forEach {
++        listOf(toolEmoji, toolPhoto, toolPaste, toolClipboard, toolEdit, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo, toolVoice).forEach {
+             toolsGroup.addView(it, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MAX_DP), -1))
+         }
+         if (splitStrip) {
+@@ -430,6 +442,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setOnClickListener { host.flushRollover(); if (choosing) host.closeMenu() else host.openMenu() }
+             setPadding(dp(8), 0, dp(8), 0); isFocusable = true; minimumWidth = dp(40)
+         }
++        knobRow.addView(knobCursor, LinearLayout.LayoutParams(dp(36), dp(36)))
++        knobRow.addView(knobWord, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(2) })
++        knobRow.visibility = if (host.paints.knobs && !compact) VISIBLE else GONE
++        toolsHost.addView(knobRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1).apply { marginEnd = dp(2) })
+         toolsHost.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+         if (compact) menuKey.visibility = GONE
+         addView(idleRow, LayoutParams(-1, -1))
+@@ -626,10 +642,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             val style = SuggestionStyle.of(slot)
+             this.words[i].text = if (typed) context.getString(R.string.keyboard_literal, s) else s
+             this.words[i].useInter(HexWeights.forSuggestion(fix))
++            // Hex+ › Retro deck: the gradient pill's word in its own dark ink.
++            val pillInk = host.paints.pillInk
++            if (pillInk != null) this.words[i].setTextColor(if (style == SuggestionStyle.Correction) pillInk else ink)
+             if (slotStyles[i] != style) {
+                 slotStyles[i] = style
+                 this.words[i].background = when (style) {
+-                    SuggestionStyle.Correction -> pillPressable(stripTonal)
++                    SuggestionStyle.Correction -> host.paints.pillGradient?.let(::gradientPill) ?: pillPressable(stripTonal)
+                     SuggestionStyle.Alternative -> pillPressable(android.graphics.Color.TRANSPARENT)
+                     SuggestionStyle.Empty -> null
+                 }
+@@ -733,6 +752,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             canRedo = { ime.canRedoEdit },
+             voice = { !compact && ime.feedback.voiceModeButton },
+             photo = { !compact && ime.showsPhotoTool() },
++            edit = { !compact && ime.showsEditTool() },
+             clipboard = { ime.hasClipboard() || (allowClipPreview && ime.hasPasteQueue()) },
+             history = { ime.feedback.clipboardHistory && allowClipPreview },
+             literal = { !compact && ime.feedback.literalInStrip && ime.engine.literalEligible },
+@@ -814,6 +834,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolPaste.visibility = if (StripTool.Paste in tools) VISIBLE else GONE
+         toolClipboard.visibility = if (StripTool.Clipboard in tools) VISIBLE else GONE
+         toolSnippets.visibility = if (StripTool.Snippets in tools) VISIBLE else GONE
++        toolEdit.visibility = if (StripTool.Edit in tools) VISIBLE else GONE
+         toolLiteral.visibility = if (StripTool.Literal in tools) VISIBLE else GONE
+         toolLiteral.isActivated = literalActive
+         toolSettings.visibility = if (StripTool.Settings in tools) VISIBLE else GONE
+@@ -1196,6 +1217,15 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         addState(intArrayOf(android.R.attr.state_pressed), shape(StripChipStyle.pressed(fill, hexAccent, stripPressed), radius, stroke))
+         addState(intArrayOf(), shape(fill, radius, stroke))
+     }
++    /** Hex+ › Retro deck: the suggestion pill as a sunset gradient with a dark outline, darker while pressed. */
++    private fun gradientPill(stops: IntArray) = android.graphics.drawable.StateListDrawable().apply {
++        fun face(dim: Boolean) = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
++            if (dim) stops.map { c -> (c and 0xFF000000.toInt()) or ((((c shr 16) and 0xFF) * 85 / 100) shl 16) or ((((c shr 8) and 0xFF) * 85 / 100) shl 8) or ((c and 0xFF) * 85 / 100) }.toIntArray() else stops).apply {
++            cornerRadius = dp(15).toFloat(); setStroke(maxOf(1, dp(1)) + 1, 0xFF161616.toInt())
++        }
++        addState(intArrayOf(android.R.attr.state_pressed), face(true))
++        addState(intArrayOf(), face(false))
++    }
+     private fun pressable(fill: Int, pressedFill: Int = stripPressed) = android.graphics.drawable.StateListDrawable().apply {
+         addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pressedFill) })
+         addState(intArrayOf(), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) })
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index e36626c..834b811 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -413,6 +413,14 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var photoTool: Boolean
+         get() = prefs.getBoolean(PHOTO_TOOL, true)
+         set(value) { prefs.edit().putBoolean(PHOTO_TOOL, value).apply() }
++    /** Hex+ › Text editing pad button in the toolbar. On by default. */
++    var editTool: Boolean
++        get() = prefs.getBoolean(EDIT_TOOL, true)
++        set(value) { prefs.edit().putBoolean(EDIT_TOOL, value).apply() }
++    /** Hex+ › Emoji shortcodes: typing :fire offers 🔥 in the strip. On by default. */
++    var emojiShortcodes: Boolean
++        get() = prefs.getBoolean(EMOJI_SHORTCODES, true)
++        set(value) { prefs.edit().putBoolean(EMOJI_SHORTCODES, value).apply() }
+     /** Hex+ › Typing sounds. */
+     var typingSound: ly.anoma.hex.keyboard.TypingSound
+         get() = ly.anoma.hex.keyboard.TypingSound.of(prefs.getString(ly.anoma.hex.keyboard.TypingSound.PREF, null))
+@@ -586,6 +594,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val START_IN_VOICE_MODE = "hexPlusStartInVoiceMode"
+         const val PHOTO_KEY = "hexPlusPhotoKey"
+         const val PHOTO_TOOL = "hexPlusPhotoTool"
++        const val EDIT_TOOL = "hexPlusEditTool"
++        const val EMOJI_SHORTCODES = "hexPlusEmojiShortcodes"
+         const val HEIGHT = "keyboardHeight"
+         const val HOLD_DELAY = "holdDelay"
+         const val HEX_KEY_LEFT = "hexKeyLeft"
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt
+index 5d24566..c0fa5c3 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt
+@@ -66,6 +66,8 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
+     // The text before the word, the word before it (lowercase, null after punctuation) and
+     // whether the word starts a sentence.
+     private var before = ""
++    /** Hex+ › Emoji shortcodes: the text before the word, as it started (no read of the field). */
++    val textBefore get() = before
+     private var previousText: String? = null
+     private var sentenceStart = true
+     /** The word a space finished, as it reads and as typed, with its taps and its space tap, while the
+diff --git a/android/app/src/main/res/drawable/ic_palette.xml b/android/app/src/main/res/drawable/ic_palette.xml
+new file mode 100644
+index 0000000..fea9a74
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_palette.xml
+@@ -0,0 +1,4 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M12,3.5 C7,3.5 3.5,7.2 3.5,11.8 C3.5,16.5 7.3,20.5 11.5,20.5 C13,20.5 13.6,19.6 13.2,18.4 C12.8,17.2 13.5,16 14.8,16 L16.5,16 C18.8,16 20.5,14.3 20.5,12 C20.5,7.3 16.8,3.5 12,3.5 Z" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" />
++    <path android:pathData="M8,11 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0 M11,7.7 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0 M15.3,8.6 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0" android:fillColor="#FFFFFF" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_text_cursor.xml b/android/app/src/main/res/drawable/ic_text_cursor.xml
+new file mode 100644
+index 0000000..451c255
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_text_cursor.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M9,4 L15,4 M12,4 L12,20 M9,20 L15,20 M5,9 L2.5,12 L5,15 M19,9 L21.5,12 L19,15" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index ce41d8b..0ccadef 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -610,6 +610,29 @@
+     <string name="hexplus_auto_profiles_detail" translatable="false">Show Messaging, Email, Work, Coding or Browser tools above the keys, picked by app. Change one app from the Hex menu › This app</string>
+     <string name="hexplus_action_photos" translatable="false">Photos</string>
+     <string name="hexplus_action_photos_detail" translatable="false">Pick a photo and send it into the chat</string>
++    <string name="hexplus_edit_tool" translatable="false">Text editing button in toolbar</string>
++    <string name="hexplus_edit_tool_detail" translatable="false">Opens a pad with arrows, word jumps, Select, Copy, Cut and Paste. Also in the Hex menu</string>
++    <string name="hexplus_emoji_shortcodes" translatable="false">Emoji shortcodes</string>
++    <string name="hexplus_emoji_shortcodes_detail" translatable="false">Type a colon and a word, like :fire, and pick the emoji from the suggestions</string>
++    <string name="hexplus_edit_pad" translatable="false">Text editing</string>
++    <string name="hexplus_edit_select" translatable="false">Select</string>
++    <string name="hexplus_edit_select_all" translatable="false">Select all</string>
++    <string name="hexplus_edit_word" translatable="false">Word</string>
++    <string name="hexplus_edit_line_start" translatable="false">Line start</string>
++    <string name="hexplus_edit_line_end" translatable="false">Line end</string>
++    <string name="hexplus_edit_copy" translatable="false">Copy</string>
++    <string name="hexplus_edit_cut" translatable="false">Cut</string>
++    <string name="hexplus_edit_paste" translatable="false">Paste</string>
++    <string name="hexplus_edit_delete" translatable="false">Delete</string>
++    <string name="hexplus_knob_cursor" translatable="false">Cursor knob. Turn to move a letter, tap for text editing</string>
++    <string name="hexplus_knob_word" translatable="false">Word knob. Turn to move a word, tap to undo</string>
++    <string name="hexplus_themes" translatable="false">Themes</string>
++    <string name="hexplus_themes_off" translatable="false">Off</string>
++    <string name="hexplus_key_color_retro_deck" translatable="false">Retro deck</string>
++    <string name="hexplus_key_color_retro_deck_light" translatable="false">Retro deck light</string>
++    <string name="hexplus_key_color_retro_deck_dark" translatable="false">Retro deck dark</string>
++    <string name="hexplus_key_color_retro_deck_detail" translatable="false">Grey hardware body, glossy keys, orange Return, gradient suggestion and two knobs. Light or dark with your phone</string>
++    <string name="hexplus_key_color_retro_deck_fixed_detail" translatable="false">Retro deck, always in this mode. Turn the knobs to move the cursor</string>
+     <string name="hexplus_photo_tool" translatable="false">Photo button in toolbar</string>
+     <string name="hexplus_photo_tool_detail" translatable="false">A photo picker next to Emoji in the toolbar and in voice mode. Also in the Hex menu</string>
+     <string name="hexplus_photo_key" translatable="false">Photo key in bottom row</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/EmojiShortcodeTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/EmojiShortcodeTest.kt
+new file mode 100644
+index 0000000..3ba9628
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/EmojiShortcodeTest.kt
+@@ -0,0 +1,20 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class EmojiShortcodeTest {
++    @Test fun colonStartingAWord() {
++        assertTrue(EmojiShortcode.applies(":fi", "fi"))
++        assertTrue(EmojiShortcode.applies("that is :fire", "fire"))
++        assertTrue(EmojiShortcode.applies("(:heart", "heart"))
++    }
++    @Test fun notTimesUrlsOrLabels() {
++        assertFalse(EmojiShortcode.applies("at 10:30", "30"))
++        assertFalse(EmojiShortcode.applies("Note:hi", "hi"))
++        assertFalse(EmojiShortcode.applies("https:ab", "ab"))
++        assertFalse(EmojiShortcode.applies(":f", "f"))
++        assertFalse(EmojiShortcode.applies("fire", "fire"))
++    }
++}
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt
+index 8762439..262878d 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt
+@@ -26,7 +26,7 @@ class IndustrialThemesTest {
+             KeyColor.PocketOperator,
+             KeyColor.SafetyOrange,
+         )
+-        assertEquals(expectedOrder, entries.subList(graphiteIdx + 1, blackIdx))
++        assertEquals(expectedOrder, entries.subList(graphiteIdx + 1, blackIdx).filterNot(RetroThemes::isRetro))
+     }
+ 
+     @Test
