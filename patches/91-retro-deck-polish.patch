@@ -1,0 +1,442 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index 0491e47..a7009ab 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -76,7 +76,12 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+         fun decorate(d: android.graphics.drawable.Drawable): android.graphics.drawable.Drawable =
+             if (enterVisual != EnterVisual.None) IndustrialThemes.decorateEnterDrawable(d, enterVisual, effectiveCornerPx, density) else d
+         face.background = StateListDrawable().apply {
+-            if (paints.glossy) {
++            if (paints.sculpted) {
++                addState(intArrayOf(android.R.attr.state_pressed),
++                    decorate(KeyGloss.sculpted(resources, effectiveCornerDp, pressed, pressedStroke, down = true)))
++                addState(intArrayOf(),
++                    decorate(KeyGloss.sculpted(resources, effectiveCornerDp, fill, stroke, down = false)))
++            } else if (paints.glossy) {
+                 addState(intArrayOf(android.R.attr.state_pressed),
+                     decorate(KeyGloss.raised(resources, effectiveCornerDp, pressed, pressedStroke, down = true)))
+                 addState(intArrayOf(),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index b1ee091..653c8c5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -99,6 +99,8 @@ internal class KeyColorSet(
+     keyStrokeColor: Int? = null,
+     /** Hex+ › Draw keys raised: a top-lit gradient face over a darker bottom lip that sinks when pressed. */
+     val glossy: Boolean = false,
++    /** Hex+ › Retro deck: sculpted keycap framed inside a crisp dark keywell border with a 3D lip and inner bevel. */
++    val sculpted: Boolean = false,
+     /** Hex+ › Give enter the action colour in every field, not only Send, Go, Search and Done. */
+     val alwaysAction: Boolean = false,
+     /** Hex+ › Optional distinct ink for modifier keys (e.g. TE OP-1 charcoal modifiers with white labels). */
+@@ -125,8 +127,12 @@ internal class KeyColorSet(
+     /** Hex+ › Retro deck: the suggestion pill as a left-to-right gradient (ARGB stops), with [pillInkColor] on it. */
+     val pillGradient: IntArray? = null,
+     pillInkColor: Int? = null,
++    pillBorderColor: Int? = null,
++    pillDividerColor: Int? = null,
+ ) {
+     val pillInk = pillInkColor?.let(::color)
++    val pillBorder = pillBorderColor?.let(::color)
++    val pillDivider = pillDividerColor?.let(::color)
+     val keyFill = color(keyFill)
+     val modifierFill = color(modifierFill)
+     val backgroundFill = backgroundFill?.let(::opaque)
+@@ -469,6 +475,8 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     val pressedStroke: Int? = set?.pressedStroke
+     /** Hex+ › Raised glossy keycaps (Graphite, TE OP-1). */
+     val glossy = set?.glossy == true
++    /** Hex+ › Sculpted keywell-framed keycaps (Retro deck). */
++    val sculpted = set?.sculpted == true
+     /** Hex+ › Industrial theme pack optional per-role styles, typeface, board texture and Enter visual. */
+     val shiftStyle: KeyRoleStyle? = set?.shiftStyle
+     val deleteStyle: KeyRoleStyle? = set?.deleteStyle
+@@ -483,6 +491,8 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     val knobs: Boolean = set?.knobs == true
+     val pillGradient: IntArray? = set?.pillGradient
+     val pillInk: Int? = set?.pillInk
++    val pillBorder: Int? = set?.pillBorder
++    val pillDivider: Int? = set?.pillDivider
+     /** Hex+ › Strip surfaces and text: follow custom-background themes (Dynamic color, OLED Black), else Automatic resources. */
+     val stripTonal = if (hasCustomBackground) (if (modifierInk != ink) key else modifier) else context.getColor(R.color.modifier)
+     val stripPressed = if (hasCustomBackground) pressed else context.getColor(R.color.pressed)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
+index fd3ae88..6a09a56 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
+@@ -31,6 +31,40 @@ internal object KeyGloss {
+         }
+     }
+ 
++    /** Hex+ › Retro deck: sculpted tactile keycap sitting inside a crisp dark keywell outline, with a shaded 3D bottom
++     * lip and a softly cushioned top-lit face that sinks on press. */
++    fun sculpted(res: Resources, cornerDp: Float, fill: Int, border: Int?, down: Boolean): Drawable {
++        val density = res.displayMetrics.density
++        val radius = cornerDp * density
++        val borderPx = maxOf(1, (1.25f * density).roundToInt())
++        val lipPx = (2.75f * density).roundToInt()
++        val isLight = light(fill)
++        val well = GradientDrawable().apply {
++            cornerRadius = radius + borderPx * 0.4f
++            setColor(border ?: 0xFF202226.toInt())
++        }
++        val lip = GradientDrawable().apply {
++            cornerRadius = (radius - borderPx * 0.25f).coerceAtLeast(1f)
++            setColor(mix(fill, 0xFF000000.toInt(), if (isLight) 0.34f else 0.56f))
++        }
++        val topHighlight = mix(fill, 0xFFFFFFFF.toInt(), if (down) 0.05f else if (isLight) 0.28f else 0.16f)
++        val bottomShade = mix(fill, 0xFF000000.toInt(), if (isLight) 0.10f else 0.16f)
++        val innerRim = if (isLight) 0x66FFFFFF else 0x22FFFFFF
++        val face = GradientDrawable(
++            GradientDrawable.Orientation.TOP_BOTTOM,
++            intArrayOf(topHighlight, fill, bottomShade),
++        ).apply {
++            cornerRadius = (radius - borderPx * 0.5f).coerceAtLeast(1f)
++            setStroke(maxOf(1, density.roundToInt()), innerRim)
++        }
++        return LayerDrawable(arrayOf(well, lip, face)).apply {
++            setLayerInset(1, borderPx, borderPx, borderPx, borderPx)
++            val faceTop = borderPx + if (down) lipPx else 0
++            val faceBottom = borderPx + if (down) 0 else lipPx
++            setLayerInset(2, borderPx, faceTop, borderPx, faceBottom)
++        }
++    }
++
+     private fun light(c: Int) =
+         (((c ushr 16) and 0xFF) * 299 + ((c ushr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000 > 160
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
+index bd4b9f5..e3e075d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
+@@ -17,13 +17,20 @@ import kotlin.math.sin
+ /** Hex+ › Retro deck knobs: a round black knob with a line indicator. Dragging it sideways (or up and down) turns it,
+  * calling [step] with -1 or +1 every few dp with a tick of haptics; a tap without a turn calls [tap]. */
+ @SuppressLint("ViewConstructor")
+-internal class KnobView(context: Context, label: String, private val step: (Int) -> Unit, private val tap: () -> Unit) : View(context) {
++internal class KnobView(
++    context: Context,
++    label: String,
++    private val step: (Int) -> Unit,
++    private val tap: () -> Unit,
++    initialAngle: Float = -90f,
++) : View(context) {
+     private val density = resources.displayMetrics.density
++    private val outerRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0A0B0D.toInt() }
+     private val body = Paint(Paint.ANTI_ALIAS_FLAG)
+-    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * density; color = 0x40FFFFFF }
+-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2.2f * density; strokeCap = Paint.Cap.ROUND; color = 0xFFF2F2F2.toInt() }
+-    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33000000 }
+-    private var angle = -90f
++    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.25f * density; color = 0x2BFFFFFF }
++    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.8f * density; strokeCap = Paint.Cap.ROUND; color = 0xFFC8CBD0.toInt() }
++    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x3D000000 }
++    private var angle = initialAngle
+     private var lastX = 0f
+     private var lastY = 0f
+     private var travel = 0f
+@@ -33,16 +40,19 @@ internal class KnobView(context: Context, label: String, private val step: (Int)
+     init { contentDescription = label; isFocusable = true; isClickable = true }
+ 
+     override fun onDraw(canvas: Canvas) {
+-        val r = min(width, height) / 2f - 3 * density
++        val r = min(width, height) / 2f - 2.5f * density
+         val cx = width / 2f
+         val cy = height / 2f
+-        canvas.drawCircle(cx, cy + 1.5f * density, r, shadow)
+-        body.shader = LinearGradient(0f, cy - r, 0f, cy + r, 0xFF3A3B3F.toInt(), 0xFF0E0E10.toInt(), Shader.TileMode.CLAMP)
+-        canvas.drawCircle(cx, cy, r, body)
+-        canvas.drawCircle(cx, cy, r - rim.strokeWidth / 2, rim)
++        canvas.drawCircle(cx, cy + 1.75f * density, r, shadow)
++        canvas.drawCircle(cx, cy, r, outerRing)
++        val innerR = (r - 1.2f * density).coerceAtLeast(1f)
++        body.shader = LinearGradient(cx - innerR * 0.4f, cy - innerR, cx + innerR * 0.4f, cy + innerR,
++            0xFF34363B.toInt(), 0xFF121316.toInt(), Shader.TileMode.CLAMP)
++        canvas.drawCircle(cx, cy, innerR, body)
++        canvas.drawCircle(cx, cy, innerR - rim.strokeWidth / 2, rim)
+         val a = Math.toRadians(angle.toDouble())
+-        val inner = r * 0.25f
+-        val outer = r * 0.78f
++        val inner = innerR * 0.12f
++        val outer = innerR * 0.76f
+         canvas.drawLine(cx + (cos(a) * inner).toFloat(), cy + (sin(a) * inner).toFloat(),
+             cx + (cos(a) * outer).toFloat(), cy + (sin(a) * outer).toFloat(), line)
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/RetroThemes.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/RetroThemes.kt
+index 81ee509..eb807a3 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/RetroThemes.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/RetroThemes.kt
+@@ -1,57 +1,68 @@
+ package ly.anoma.hex.keyboard
+ 
+-/** Hex+ › Retro deck: a grey hardware body with raised glossy keys, a black delete key, an orange-red Return, a
+- * sunset-gradient suggestion pill and two knobs beside the strip. Light and dark, and Retro deck follows the phone. */
++/** Hex+ › Retro deck: a matte anodized hardware body with sculpted keywell-framed keys, a black delete key,
++ * burnt-orange Return with white ink, a full-width framed gradient suggestion pill and two rotary knobs.
++ * Light and dark modes, and Retro deck follows the phone automatically. */
+ internal object RetroThemes {
+-    private val pillLight = intArrayOf(0xFFF6C66B.toInt(), 0xFFF6EEDC.toInt(), 0xFFC9B8F0.toInt())
+-    private val pillDark = intArrayOf(0xFFE0A84A.toInt(), 0xFFE9DFC9.toInt(), 0xFFA996E0.toInt())
++    private val pillLight = intArrayOf(0xFFF4BE5C.toInt(), 0xFFFDF5EA.toInt(), 0xFFEFE8F5.toInt())
++    private val pillDark = intArrayOf(0xFF5C4119.toInt(), 0xFF2B2724.toInt(), 0xFF352B46.toInt())
+ 
+     val light = KeyColorSet(
+         darkLabels = true,
+-        backgroundFill = 0xA3A6AB,
+-        keyFill = 0xE6E7E9,
+-        modifierFill = 0xD3D5D8,
+-        keyPressedFill = 0xC9CBCF,
+-        functionHeldFill = 0xB7BABF,
+-        bubbleFill = 0xF2F2F3,
+-        accentSelectFill = 0xF0532D,
+-        choiceInkColor = 0x140805,
+-        actionFill = 0xF0532D,
+-        actionPressedFill = 0xD24322,
+-        actionInkColor = 0x140805,
+-        inkColor = 0x18191B,
+-        quietColor = 0x4B4E54,
+-        keyStrokeColor = 0x26000000,
++        backgroundFill = 0x9B9C9F,
++        keyFill = 0xDCDDE0,
++        modifierFill = 0xD9DADE,
++        keyPressedFill = 0xC6C8CC,
++        functionHeldFill = 0xB8BABF,
++        bubbleFill = 0xEBECEF,
++        accentSelectFill = 0xC84623,
++        choiceInkColor = 0xFFFFFF,
++        actionFill = 0xC84623,
++        actionPressedFill = 0xA93718,
++        actionInkColor = 0xFFFFFF,
++        inkColor = 0x2F3135,
++        modifierInkColor = 0x5B5D63,
++        quietColor = 0x5B5D63,
++        keyStrokeColor = 0xFF202226.toInt(),
+         glossy = true,
++        sculpted = true,
+         alwaysAction = true,
+-        deleteStyle = KeyRoleStyle(fill = 0xFF1B1C1F.toInt(), pressed = 0xFF34363B.toInt(), ink = 0xFFF4F4F5.toInt()),
++        cornerScale = 0.82f,
++        deleteStyle = KeyRoleStyle(fill = 0xFF191A1D.toInt(), pressed = 0xFF303237.toInt(), ink = 0xFFEBECED.toInt()),
+         knobs = true,
+         pillGradient = pillLight,
+-        pillInkColor = 0x141414,
++        pillInkColor = 0x1A1B1E,
++        pillBorderColor = 0xFF1A1B1E.toInt(),
++        pillDividerColor = 0x2B000000,
+     )
+ 
+     val dark = KeyColorSet(
+         darkLabels = false,
+-        backgroundFill = 0x1E1F22,
+-        keyFill = 0x3B3D42,
+-        modifierFill = 0x303236,
+-        keyPressedFill = 0x4C4F56,
+-        functionHeldFill = 0x5A5E66,
+-        bubbleFill = 0x44474D,
+-        accentSelectFill = 0xF0532D,
+-        choiceInkColor = 0x140805,
+-        actionFill = 0xF0532D,
+-        actionPressedFill = 0xFF7550,
+-        actionInkColor = 0x140805,
+-        inkColor = 0xEDEDEF,
+-        quietColor = 0xA3A6AD,
+-        keyStrokeColor = 0x1AFFFFFF,
++        backgroundFill = 0x1C1D20,
++        keyFill = 0x35373D,
++        modifierFill = 0x32343A,
++        keyPressedFill = 0x474A52,
++        functionHeldFill = 0x545862,
++        bubbleFill = 0x42454C,
++        accentSelectFill = 0xC84623,
++        choiceInkColor = 0xFFFFFF,
++        actionFill = 0xC84623,
++        actionPressedFill = 0xA93718,
++        actionInkColor = 0xFFFFFF,
++        inkColor = 0xE8E9EC,
++        modifierInkColor = 0xA0A3AA,
++        quietColor = 0x989BA3,
++        keyStrokeColor = 0xFF0A0B0D.toInt(),
+         glossy = true,
++        sculpted = true,
+         alwaysAction = true,
+-        deleteStyle = KeyRoleStyle(fill = 0xFF0C0C0E.toInt(), pressed = 0xFF26272B.toInt(), ink = 0xFFF4F4F5.toInt()),
++        cornerScale = 0.82f,
++        deleteStyle = KeyRoleStyle(fill = 0xFF101113.toInt(), pressed = 0xFF26282D.toInt(), ink = 0xFFEBECED.toInt()),
+         knobs = true,
+         pillGradient = pillDark,
+-        pillInkColor = 0x141414,
++        pillInkColor = 0xF5F4F1,
++        pillBorderColor = 0xFF0A0B0D.toInt(),
++        pillDividerColor = 0x2EFFFFFF,
+     )
+ 
+     fun isRetro(color: KeyColor) = color == KeyColor.RetroDeck || color == KeyColor.RetroDeckLight || color == KeyColor.RetroDeckDark
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 9906baf..175e1ea 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -141,11 +141,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val knobRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+     private val knobCursor = KnobView(context, context.getString(R.string.hexplus_knob_cursor),
+         step = { ime.profileKey(if (it > 0) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT) },
+-        tap = { host.openEditPad() })
++        tap = { host.openEditPad() },
++        initialAngle = -45f)
+     private val knobWord = KnobView(context, context.getString(R.string.hexplus_knob_word),
+         step = { ime.profileKey(if (it > 0) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+             android.view.KeyEvent.META_CTRL_ON) },
+-        tap = { if (ime.canUndoEdit) ime.undoEdit() })
++        tap = { if (ime.canUndoEdit) ime.undoEdit() },
++        initialAngle = -78f)
+     private val toolSnippets = toolButton(R.drawable.ic_snippets, R.string.hexplus_snippets) { host.openSnippets() }
+     private val toolLiteral = toolButton(R.drawable.ic_literal, R.string.hexplus_literal_next_word) { ime.engine.toggleLiteralNextWord() }
+     private val toolSettings = toolButton(R.drawable.ic_settings, R.string.keyboard_tool_settings) { ime.openKeyboardSettings() }
+@@ -296,7 +298,24 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             }
+             slotRow.addView(slotViews[i], LinearLayout.LayoutParams(0, -1, 1f))
+         }
+-        suggestionsHost.addView(slotRow, LinearLayout.LayoutParams(0, -1, 1f))
++        val retroPill = host.paints.pillGradient
++        if (retroPill != null) {
++            val barInsetY = ((2 * centre - dp(36)) / 2).coerceAtLeast(0)
++            slotRow.gravity = Gravity.CENTER_VERTICAL
++            slotRow.background = InsetDrawable(
++                framedGradientBar(retroPill, host.paints.pillBorder ?: 0xFF1A1B1E.toInt()),
++                0, barInsetY, 0, barInsetY,
++            )
++            slotRow.showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
++            slotRow.dividerDrawable = GradientDrawable().apply {
++                setSize(maxOf(1, dp(1)), 0)
++                setColor(host.paints.pillDivider ?: 0x2B000000)
++            }
++            slotRow.dividerPadding = barInsetY + dp(8)
++        }
++        suggestionsHost.addView(slotRow, LinearLayout.LayoutParams(0, -1, 1f).apply {
++            if (retroPill != null) marginEnd = dp(6)
++        })
+         inlineArea.orientation = LinearLayout.HORIZONTAL
+         inlineArea.gravity = Gravity.CENTER_VERTICAL
+         inlineChips.gravity = Gravity.CENTER_VERTICAL
+@@ -643,14 +662,17 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             val emoji = slot?.kind == Suggestion.Kind.Emoji
+             val style = SuggestionStyle.of(slot)
+             this.words[i].text = if (typed) context.getString(R.string.keyboard_literal, s) else s
+-            this.words[i].useInter(HexWeights.forSuggestion(fix))
+-            // Hex+ › Retro deck: the gradient pill's word in its own dark ink.
++            val hasFramedPill = host.paints.pillGradient != null
++            this.words[i].useInter(HexWeights.forSuggestion(if (hasFramedPill) (fix || typed) else fix))
++            // Hex+ › Retro deck: all three slots sit inside the continuous framed gradient pill in its ink.
+             val pillInk = host.paints.pillInk
+-            if (pillInk != null) this.words[i].setTextColor(if (style == SuggestionStyle.Correction) pillInk else ink)
++            if (pillInk != null) this.words[i].setTextColor(if (hasFramedPill || style == SuggestionStyle.Correction) pillInk else ink)
+             if (slotStyles[i] != style) {
+                 slotStyles[i] = style
+-                this.words[i].background = when (style) {
+-                    SuggestionStyle.Correction -> host.paints.pillGradient?.let(::gradientPill) ?: pillPressable(stripTonal)
++                this.words[i].background = if (hasFramedPill) {
++                    if (style == SuggestionStyle.Empty) null else slotPressOverlay()
++                } else when (style) {
++                    SuggestionStyle.Correction -> pillPressable(stripTonal)
+                     SuggestionStyle.Alternative -> pillPressable(android.graphics.Color.TRANSPARENT)
+                     SuggestionStyle.Empty -> null
+                 }
+@@ -1221,14 +1243,32 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         addState(intArrayOf(android.R.attr.state_pressed), shape(StripChipStyle.pressed(fill, hexAccent, stripPressed), radius, stroke))
+         addState(intArrayOf(), shape(fill, radius, stroke))
+     }
+-    /** Hex+ › Retro deck: the suggestion pill as a sunset gradient with a dark outline, darker while pressed. */
+-    private fun gradientPill(stops: IntArray) = android.graphics.drawable.StateListDrawable().apply {
+-        fun face(dim: Boolean) = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+-            if (dim) stops.map { c -> (c and 0xFF000000.toInt()) or ((((c shr 16) and 0xFF) * 85 / 100) shl 16) or ((((c shr 8) and 0xFF) * 85 / 100) shl 8) or ((c and 0xFF) * 85 / 100) }.toIntArray() else stops).apply {
+-            cornerRadius = dp(15).toFloat(); setStroke(maxOf(1, dp(1)) + 1, 0xFF161616.toInt())
++    /** Hex+ › Retro deck: continuous full-width sunset-gradient suggestion bar with a crisp dark bezel and subtle inner sheen. */
++    private fun framedGradientBar(stops: IntArray, borderColor: Int): android.graphics.drawable.Drawable {
++        val radius = dp(12).toFloat()
++        val strokePx = maxOf(2, (1.75f * resources.displayMetrics.density).toInt())
++        val fill = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, stops).apply {
++            cornerRadius = radius
++            setStroke(strokePx, borderColor)
+         }
+-        addState(intArrayOf(android.R.attr.state_pressed), face(true))
+-        addState(intArrayOf(), face(false))
++        val sheen = GradientDrawable(
++            GradientDrawable.Orientation.TOP_BOTTOM,
++            intArrayOf(0x33FFFFFF, 0x00FFFFFF, 0x18000000),
++        ).apply {
++            cornerRadius = (radius - strokePx * 0.5f).coerceAtLeast(1f)
++        }
++        return android.graphics.drawable.LayerDrawable(arrayOf(fill, sheen)).apply {
++            setLayerInset(1, strokePx, strokePx, strokePx, strokePx)
++        }
++    }
++    /** Subtle pressed highlight for individual suggestion slots inside the continuous Retro deck bar. */
++    private fun slotPressOverlay() = android.graphics.drawable.StateListDrawable().apply {
++        val pressFill = if (host.paints.pillInk == 0xFFF5F4F1.toInt()) 0x22FFFFFF else 0x18000000
++        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply {
++            cornerRadius = dp(8).toFloat()
++            setColor(pressFill)
++        })
++        addState(intArrayOf(), GradientDrawable().apply { setColor(android.graphics.Color.TRANSPARENT) })
+     }
+     private fun pressable(fill: Int, pressedFill: Int = stripPressed) = android.graphics.drawable.StateListDrawable().apply {
+         addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pressedFill) })
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/RetroThemesTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/RetroThemesTest.kt
+new file mode 100644
+index 0000000..08d79fd
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/RetroThemesTest.kt
+@@ -0,0 +1,54 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNotEquals
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class RetroThemesTest {
++    @Test
++    fun lightAndDarkMeetWcagContrastAcrossKeysAndPillStops() {
++        for ((name, set) in listOf("RetroLight" to RetroThemes.light, "RetroDark" to RetroThemes.dark)) {
++            assertTrue("$name should use sculpted keycaps", set.sculpted)
++            assertTrue("$name should enable rotary knobs", set.knobs)
++            assertTrue("$name should always color Return", set.alwaysAction)
++            assertNotEquals("$name modifierFill must stay distinct from keyFill for modifierInk", set.keyFill, set.modifierFill)
++            assertNotNull("$name must define pillGradient", set.pillGradient)
++            assertNotNull("$name must define pillInk", set.pillInk)
++            assertNotNull("$name must define pillBorder", set.pillBorder)
++            assertNotNull("$name must define pillDivider", set.pillDivider)
++
++            assertContrast("$name ink on keyFill", set.ink, set.keyFill, 4.5)
++            assertContrast("$name ink on keyPressedFill", set.ink, set.keyPressedFill, 4.5)
++            assertContrast("$name modifierInk on modifierFill", set.modifierInk, set.modifierFill, 4.5)
++            assertContrast("$name actionInk on actionFill", set.actionInk, set.actionFill, 4.5)
++            assertContrast("$name actionInk on actionPressedFill", set.actionInk, set.actionPressedFill, 4.5)
++            assertContrast("$name quiet on keyFill", set.quiet, set.keyFill, 3.0)
++
++            val del = set.deleteStyle
++            assertNotNull("$name must define deleteStyle", del)
++            del!!
++            assertContrast("$name delete normal", del.ink, del.fill, 4.5)
++            assertContrast("$name delete pressed", del.ink, del.pressed, 4.5)
++
++            val pillInk = set.pillInk!!
++            set.pillGradient!!.forEachIndexed { idx, stop ->
++                assertContrast("$name pillInk on gradient stop $idx", pillInk, stop, 4.5)
++            }
++        }
++    }
++
++    @Test
++    fun retroDeckIsAdaptiveForAutomaticLightDarkSwitching() {
++        assertTrue(KeyPaints.isAdaptive(KeyColor.RetroDeck))
++        assertEquals(KeyColor.RetroDeck, KeyColor.of("retro_deck"))
++        assertEquals(KeyColor.RetroDeckLight, KeyColor.of("retro_deck_light"))
++        assertEquals(KeyColor.RetroDeckDark, KeyColor.of("retro_deck_dark"))
++    }
++
++    private fun assertContrast(label: String, fg: Int, bg: Int, minRatio: Double) {
++        val ratio = IndustrialThemes.wcagContrast(fg, bg)
++        assertTrue("$label contrast %.2f < %.1f".format(ratio, minRatio), ratio >= minRatio)
++    }
++}
