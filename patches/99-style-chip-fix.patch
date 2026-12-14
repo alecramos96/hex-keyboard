@@ -1,0 +1,79 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 3d15612..3d0296e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -229,6 +229,7 @@ class HexKeyboard : InputMethodService() {
+         styleOverride = fieldPackage to all[(activeStyle.ordinal + 1) % all.size]
+         view?.toolsChanged()
+         bar?.refreshProfile()
++        android.widget.Toast.makeText(this, getString(R.string.hexplus_style_now, styleName()), android.widget.Toast.LENGTH_SHORT).show()
+     }
+     internal fun styleName(style: ly.anoma.hex.speech.Style = activeStyle): String = getString(when (style) {
+         ly.anoma.hex.speech.Style.Polished -> R.string.style_polished
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 2f8666d..c94f7fc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -112,9 +112,17 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private var renderedSplitExtras: List<ActionRowItem> = emptyList()
+     private fun measureToolsPill(available: Int, group: LinearLayout) {
+         var visible = 0
++        var styleWidth = 0
+         for (i in 0 until group.childCount) {
+-            if (group.getChildAt(i).visibility != GONE) visible++
++            val child = group.getChildAt(i)
++            if (child.visibility == GONE) continue
++            // Hex+ › Quick style switch: the ✎ chip keeps its text's width; the icons share what is left.
++            if (child === toolStyle) {
++                child.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(pill, MeasureSpec.AT_MOST))
++                styleWidth = child.measuredWidth
++            } else visible++
+         }
++        @Suppress("NAME_SHADOWING") val available = (available - styleWidth).coerceAtLeast(0)
+         if (visible > 0 && available > 0) {
+             val desiredPx = dp(ToolbarMetrics.buttonWidthDp(available / density, visible))
+             val minTarget = dp(if (splitStrip) ToolbarMetrics.TARGET_COMPACT_DP else 28)
+@@ -122,6 +130,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             val targetPx = minOf(desiredPx, maxFitPx)
+             for (i in 0 until group.childCount) {
+                 val child = group.getChildAt(i)
++                if (child === toolStyle) continue
+                 val lp = child.layoutParams
+                 if (lp != null && lp.width != targetPx) {
+                     lp.width = targetPx
+@@ -1239,6 +1248,11 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                 target.addView(btn, LinearLayout.LayoutParams(widthPx, -1))
+             }
+         }
++        // Hex+ › Quick style switch: the ✎ chip stays last in the left half whatever the split did to the icons.
++        if (toolStyle.parent !== toolsGroup || toolsGroup.indexOfChild(toolStyle) != toolsGroup.childCount - 1) {
++            (toolStyle.parent as? ViewGroup)?.removeView(toolStyle)
++            toolsGroup.addView(toolStyle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
++        }
+         rightToolsRow.visibility = if (desiredRight.isNotEmpty()) VISIBLE else GONE
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index cfc8565..a17dbce 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -143,6 +143,7 @@ internal class VoiceBarView(
+             styleLabel.apply { useInter(600); setTextColor(CHIP_INK); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f); includeFontPadding = false; maxLines = 1 }
+             addView(styleLabel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+             background = chipBackground(true)
++            styleLabel.text = "✎ " + (ime?.styleName() ?: "")
+             setOnClickListener { playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Typing); ime?.cycleStyle() }
+         }
+         if (ime != null) chipRow.addView(styleChip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(CHIP_HEIGHT_DP)).apply { marginEnd = dp(8) })
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index ead5551..8fe1c09 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -656,6 +656,7 @@
+     <string name="hexplus_themes_group_auto" translatable="false">Follow light and dark mode</string>
+     <string name="hexplus_themes_group_dark" translatable="false">Dark themes</string>
+     <string name="hexplus_themes_group_light" translatable="false">Light themes</string>
++    <string name="hexplus_style_now" translatable="false">Dictation style: %1$s</string>
+     <string name="hexplus_style_switch" translatable="false">Style switch</string>
+     <string name="hexplus_style_switch_detail" translatable="false">A ✎ chip in the toolbar and voice mode names the dictation style. Tap it for the next one; it lasts until you leave the app</string>
+     <string name="hexplus_learned_words" translatable="false">Learned words</string>
