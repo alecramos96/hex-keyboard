@@ -1,0 +1,777 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index c0b24772a..99770a935 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -72,6 +72,7 @@ private enum class Page(val title: Int) {
+     Labs(R.string.settings_labs),
+     Language(R.string.settings_dictation_language), Layout(R.string.settings_keyboard_layout), Height(R.string.settings_keyboard_height),
+     UnfoldedHeight(R.string.hexplus_unfolded_height), SplitWidth(R.string.hexplus_split_width),
++    SwipeSensitivity(R.string.hexplus_swipe_sensitivity),
+     ActionRow(R.string.hexplus_action_row), Snippets(R.string.hexplus_snippets),
+     LetterHotkeys(R.string.hexplus_letter_hotkeys), LetterHotkeyPick(R.string.hexplus_letter_hotkeys),
+     AppProfiles(R.string.hexplus_app_profiles),
+@@ -84,7 +85,7 @@ private enum class Page(val title: Int) {
+     val parent get() = when (this) {
+         Diagnostics, KeyColors, HoldDelays, Holds, Sounds -> Labs
+         Language, Styles, Replacements, WordsFile, DictationLook -> Dictation
+-        Layout, Height, UnfoldedHeight, SplitWidth, ActionRow, Snippets, LetterHotkeys, AppProfiles -> Keyboard
++        Layout, Height, UnfoldedHeight, SplitWidth, SwipeSensitivity, ActionRow, Snippets, LetterHotkeys, AppProfiles -> Keyboard
+         LetterHotkeyPick -> LetterHotkeys
+         Policy, Licences -> Privacy
+         Licence -> Licences
+@@ -92,6 +93,18 @@ private enum class Page(val title: Int) {
+     }
+ }
+ 
++/** Hex+ › Swipe sensitivity's names and lines. */
++private val ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.label get() = when (this) {
++    ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.Low -> R.string.hexplus_swipe_sensitivity_low
++    ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.Standard -> R.string.hexplus_swipe_sensitivity_standard
++    ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.High -> R.string.hexplus_swipe_sensitivity_high
++}
++private val ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.note get() = when (this) {
++    ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.Low -> R.string.hexplus_swipe_sensitivity_low_detail
++    ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.Standard -> R.string.hexplus_swipe_sensitivity_standard_detail
++    ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.High -> R.string.hexplus_swipe_sensitivity_high_detail
++}
++
+ /** A dictation style's name, in the app and the keyboard's menu. */
+ internal val Style.label get() = when (this) {
+     Style.Polished -> R.string.style_polished
+@@ -295,6 +308,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val shiftRecase = remember(revision) { typing.shiftRecase }
+     var literalInStrip by remember(revision) { mutableStateOf(typing.literalInStrip) }
+     var undoHistory by remember(revision) { mutableStateOf(typing.undoHistory) }
++    var swipeAccuracy by remember(revision) { mutableStateOf(typing.swipeAccuracy) }
++    val swipeSensitivity = remember(revision) { ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.of(typing.swipeSensitivity) }
++    var swipeWordsCount by remember(revision) { mutableIntStateOf(ly.anoma.hex.typing.SwipeWordsStore.count(context)) }
+     val autocorrect = remember(revision) { typing.autocorrect }
+     val swearWords = remember(revision) { typing.suggestSwearWords }
+     val spatial = remember(revision) { typing.spatial }
+@@ -345,7 +361,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     // hotkeys, profiles, words), the documents, Feedback and Diagnostics are left out; a page shows only while its row does.
+     val searchPages = listOfNotNull(Page.Dictation, Page.Keyboard, Page.Labs, Page.Privacy,
+         Page.Styles, Page.Language, Page.DictationLook.takeIf { hexDictationAnimation }, Page.Layout, Page.Height,
+-        Page.UnfoldedHeight, Page.SplitWidth, Page.KeyColors, Page.HoldDelays, Page.Holds, Page.Sounds.takeIf { dictationSounds })
++        Page.UnfoldedHeight, Page.SplitWidth, Page.SwipeSensitivity.takeIf { swipe && swipeAccuracy }, Page.KeyColors, Page.HoldDelays, Page.Holds, Page.Sounds.takeIf { dictationSounds })
+     fun openResult(hit: SearchRow<Page>) {
+         keys?.hide()
+         if (hit.key == Page.KeyColors) { keyColorsFrom = Page.Keyboard; keyColorsDark = false }
+@@ -681,6 +697,20 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 // Shown under Autocorrect while it is on, as on iPhone (it was alone on an Experiments page, on by default).
+                                 if (autocorrect) { Rule(); Toggle(stringResource(R.string.settings_spatial), stringResource(R.string.settings_spatial_detail), spatial) { typing.spatial = it } }
+                                 Rule(); Toggle(stringResource(R.string.settings_swipe), stringResource(R.string.settings_swipe_detail), swipe) { typing.swipe = it }
++                                // Hex+ › Better swipe accuracy: a layer around the swipe decoder, with local learning; off is upstream's reading.
++                                if (swipe) {
++                                    Rule(); Toggle(stringResource(R.string.hexplus_swipe_accuracy), stringResource(R.string.hexplus_swipe_accuracy_detail),
++                                        swipeAccuracy, noteLines = Int.MAX_VALUE) { typing.swipeAccuracy = it; swipeAccuracy = it }
++                                    if (swipeAccuracy) {
++                                        Rule(); Entry(stringResource(R.string.hexplus_swipe_sensitivity), stringResource(R.string.hexplus_swipe_sensitivity_detail),
++                                            value = stringResource(swipeSensitivity.label), action = { open(Page.SwipeSensitivity) })
++                                    }
++                                    if (swipeWordsCount > 0) {
++                                        Rule(); Entry(stringResource(R.string.hexplus_swipe_words_forget),
++                                            stringResource(R.string.hexplus_swipe_words_count, swipeWordsCount), value = "",
++                                            action = { ly.anoma.hex.typing.SwipeWordsStore.clear(context); swipeWordsCount = 0 })
++                                    }
++                                }
+                                 // Hex+ › Flick down for symbols: pull down on a letter key to type its secondary number or symbol.
+                                 Rule(); Toggle(stringResource(R.string.hexplus_flick_down), stringResource(R.string.hexplus_flick_down_detail),
+                                     flickDownSymbols) { typing.flickDownSymbols = it }
+@@ -832,6 +862,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                             Action(stringResource(R.string.learn_fixes_cancel)) { forgetting = false }
+                                             Action(stringResource(R.string.learn_fixes_delete_action)) {
+                                                 fixStore.clear(); AdaptiveTouchStore.clear(context); typing.forgetFastTapsGain()
++                                                ly.anoma.hex.typing.SwipeWordsStore.clear(context); swipeWordsCount = 0
+                                                 forgetting = false
+                                             }
+                                         }
+@@ -1118,6 +1149,14 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 action = { typing.splitHalfDp = dp; open(Page.Keyboard) })
+                         }
+                     }
++                    Page.SwipeSensitivity -> Card {
++                        ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.entries.forEachIndexed { i, it ->
++                            if (i != 0) Rule()
++                            Entry(stringResource(it.label), stringResource(it.note),
++                                value = if (it == swipeSensitivity) "✓" else "",
++                                action = { typing.swipeSensitivity = it.key; open(Page.Keyboard) })
++                        }
++                    }
+                     Page.ActionRow -> ActionRowPage(typing, revision)
+                     Page.Snippets -> SnippetsPage(typing, revision)
+                     Page.LetterHotkeys -> LetterHotkeysPage(typing, revision) { letter ->
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 5d48401ec..bdb5437a4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -245,7 +245,8 @@ class HexKeyboard : InputMethodService() {
+             swipeUnavailable = ::swipeUnavailable,
+             learnWord = ::learnWord,
+             wideScreen = { wideScreen },
+-            snippets = { feedback.snippets })
++            snippets = { feedback.snippets },
++            swipeWords = { if (feedback.swipeAccuracy) ly.anoma.hex.typing.SwipeWordsStore.get(this) else null })
+     }
+     /** Labs › Keyboard › Emoji search's index, read the first time a search opens. */
+     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 146ae2cdf..f96589255 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -1377,7 +1377,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         }
+         val grid = geometry() ?: return active
+         if (!active) {
+-            if (!allowBegin || st.travelledPitches(grid.pitchX, grid.pitchY) <= 1.0 || feedback.choosing) return false
++            if (!allowBegin || st.travelledPitches(grid.pitchX, grid.pitchY) <= swipeStart() || feedback.choosing) return false
+             val context = ime.engine.beginSwipe() ?: run { forgetStroke(); return false }
+             swipe = context
+             // The key no longer types: no pop-up, no accents, and another key going down ends the swipe first.
+@@ -1386,7 +1386,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             trail.begin(List(st.count) { floatArrayOf(st.xs[it].toFloat(), (st.ys[it] + rows.top).toFloat()) })
+             preview.next()
+         }
+-        swipe?.let { s -> preview.schedule(st, s.reader, grid, s.previous, mapX = swipeMapper()) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
++        swipe?.let { s -> preview.schedule(st, s, grid, mapX = swipeMapper()) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
+         return true
+     }
+ 
+@@ -1398,7 +1398,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         val grid = geometry() ?: run { ime.engine.cancelSwipe(); return }
+         val mapX = swipeMapper()
+         val xs = if (mapX != null) DoubleArray(st.count) { mapX(st.xs[it]) } else st.xs
+-        val readings = s.reader.ranked(s.reader.decode(xs, st.ys, st.ts, st.count, grid, s.previous, 8).candidates)
++        val readings = s.read(xs, st.ys, st.ts, st.count, grid, 8)
+         val letter = key?.let { slidTap(st, it, grid) }
+         if (key != null && letter != null && readings.firstOrNull()?.let { startsAndEnds(it, letter) } != true) {
+             // A tap that slid ("a" dragged a little too far and back): its letter goes in as a tap's would.
+@@ -1409,6 +1409,11 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         ime.engine.endSwipe(readings)
+     }
+ 
++    /** Hex+ › Swipe sensitivity: key pitches a letter touch travels before it is a swipe (upstream's 1 with Better
++     * swipe accuracy off). */
++    private fun swipeStart(): Double =
++        if (ime.feedback.swipeAccuracy) ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.of(ime.feedback.swipeSensitivity).pitches else 1.0
++
+     /** The system took the touch away: nothing goes in. */
+     private fun cancelSwipe() {
+         val active = swipe != null
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 8d1217124..3a3cefb73 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -24,6 +24,7 @@ import ly.anoma.hex.typing.SmartQuotes
+ import ly.anoma.hex.typing.SpatialDecoder
+ import ly.anoma.hex.typing.Suggestion
+ import ly.anoma.hex.typing.SwipeReader
++import ly.anoma.hex.typing.readSwipe
+ import ly.anoma.hex.typing.TypingModel
+ import ly.anoma.hex.typing.TypingPreferences
+ import ly.anoma.hex.typing.TypingWord
+@@ -102,6 +103,8 @@ internal class KeyboardEngine(
+     private val wideScreen: () -> Boolean = { false },
+     /** Hex+ › User-saved text snippets whose optional keywords expand when followed by space. */
+     private val snippets: () -> List<TextSnippet> = { emptyList() },
++    /** Hex+ › Better swipe accuracy's words you kept or picked after a swipe, while the setting is on, else null. */
++    private val swipeWords: () -> ly.anoma.hex.typing.SwipeWords? = { null },
+ ) {
+     private companion object {
+         /** The fix and the decoder's readings wait for this pause in typing: working them out costs a
+@@ -138,6 +141,7 @@ internal class KeyboardEngine(
+         if (privateSession == active) return
+         privateSession = active
+         if (active) {
++            keptSwipe = null
+             tracker.finish()
+             main?.removeCallbacks(checkDictation)
+             adaptive?.forget()
+@@ -719,7 +723,16 @@ internal class KeyboardEngine(
+     fun fastTapsGainChanged(saved: Double) { fast?.retune(saved) }
+     // A key went in now: how fast it came after the last one (0 with Looser fast taps off).
+     private fun keyIn(): Double = fast?.key(clock()) ?: 0.0
+-    private fun forgetSwipe() { swiped = null; takenBack = null }
++    private fun forgetSwipe() { keepSwipe(); swiped = null; takenBack = null }
++
++    // Hex+ › Better swipe accuracy: the word a swipe just typed, in its language, learned as kept once anything else
++    // happens (another swipe, typing on, leaving the field) unless delete takes it back or the strip swaps it first.
++    private var keptSwipe: Pair<String, String>? = null
++    private fun keepSwipe() {
++        val (language, reading) = keptSwipe ?: return
++        keptSwipe = null
++        if (learnsTyping && !secure) swipeWords()?.record(language, reading)
++    }
+     private fun cancelChip() { pendingChip?.let { main?.removeCallbacks(it) }; pendingChip = null }
+     fun configureTyping(keepWord: Boolean = false) {
+         val typing = typingLanguage()
+@@ -1616,7 +1629,12 @@ internal class KeyboardEngine(
+     // MARK: Swipe typing (Keyboard › Swipe typing; SwipeTyping.kt and KeyPlaneView)
+ 
+     /** What a swipe here is read with: the layout's reader and the word before. */
+-    class SwipeContext(val reader: SwipeReader, val previous: String?)
++    class SwipeContext(val reader: SwipeReader, val previous: String?, val accurate: Boolean = false,
++                       val words: ly.anoma.hex.typing.SwipeWords? = null) {
++        /** The swipe's readings best first, at most [limit] (Hex+ › Better swipe accuracy when [accurate]). */
++        fun read(xs: DoubleArray, ys: DoubleArray, ts: DoubleArray?, count: Int, grid: KeyGrid, limit: Int): List<String> =
++            reader.readSwipe(xs, ys, ts, count, grid, previous, limit, accurate, words)
++    }
+ 
+     /** Whether a letter touch may become a swipe now: the setting on, on the letters page of a word field
+      * (not a password, email address or number, where Hex reads no words), with its typing model loaded and not
+@@ -1643,7 +1661,9 @@ internal class KeyboardEngine(
+         swiping = true
+         showStrip(emptyList())
+         val b = before()
+-        return SwipeContext(reader, TypingWord.previousWord(if (SwipeText.needsSpace(b)) "$b " else b).takeIf { it.isNotEmpty() })
++        val accurate = feedback.swipeAccuracy
++        return SwipeContext(reader, TypingWord.previousWord(if (SwipeText.needsSpace(b)) "$b " else b).takeIf { it.isNotEmpty() },
++            accurate, if (accurate) swipeWords() else null)
+     }
+ 
+     /** The swipe under way reads as [readings] so far, best first: the strip shows the first, as it would go in. */
+@@ -1673,6 +1693,7 @@ internal class KeyboardEngine(
+         clearSpaces(); resetTyping()
+         if (!commitToTarget(inserted)) return
+         swiped = Swiped(text, alternatives); takenBack = null
++        keptSwipe = if (feedback.swipeAccuracy && learnsTyping) w.decoder.model.language to ordered.first() else null
+         swipeAnchor = advanceBefore(b, 0, inserted)
+         showStrip(alternatives.map { Suggestion(it, Suggestion.Kind.Word) })
+         inputDone()
+@@ -1736,6 +1757,10 @@ internal class KeyboardEngine(
+         if (text !in s.alternatives) return false
+         val b = before()
+         if (!sameAnchor(swipeAnchor, b) || !replace(s.word, text)) { forgetSwipe(); return false }
++        // Hex+ › Better swipe accuracy: a reading picked from the strip counts double; the one it replaced isn't kept.
++        val language = keptSwipe?.first
++        keptSwipe = null
++        if (language != null && learnsTyping && !secure) swipeWords()?.record(language, text, 2)
+         val alternatives = (listOf(s.word) + s.alternatives.filter { it != text }).take(3)
+         swiped = Swiped(text, alternatives); swipeAnchor = advanceBefore(b, s.word.length, text)
+         showStrip(alternatives.map { Suggestion(it, Suggestion.Kind.Word) })
+@@ -1748,6 +1773,7 @@ internal class KeyboardEngine(
+         val s = swiped ?: return false
+         val b = before()
+         if (!SwipeText.takesBack(b, swipeAnchor, s.word, feedback.swipeDeleteLetters) || !replace(s.word, "")) return false
++        keptSwipe = null
+         adaptive?.forget()
+         if (dictated != null) offerUndo(null)
+         continuation.clear(); clearSpaces(); resetTyping()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt
+index 4720bf04b..c0ae82d69 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt
+@@ -8,7 +8,6 @@ import android.view.View
+ import java.util.concurrent.Executor
+ import java.util.concurrent.Executors
+ import ly.anoma.hex.typing.KeyGrid
+-import ly.anoma.hex.typing.SwipeReader
+ import kotlin.math.hypot
+ 
+ /** Keyboard › Swipe typing's text rules, as Gboard places a glided word (black box, Pixel 8 emulator, API 36) and
+@@ -181,7 +180,7 @@ internal class SwipePreview(private val post: (Runnable) -> Unit) {
+ 
+     fun next() { generation++; last = 0L }
+ 
+-    fun schedule(stroke: SwipeStroke, reader: SwipeReader, grid: KeyGrid, previous: String?,
++    fun schedule(stroke: SwipeStroke, context: KeyboardEngine.SwipeContext, grid: KeyGrid,
+                  mapX: ((Double) -> Double)? = null, show: (List<String>) -> Unit) {
+         val now = SystemClock.uptimeMillis()
+         if (inFlight || stroke.count < 3 || now - last < INTERVAL_MS) return
+@@ -191,7 +190,7 @@ internal class SwipePreview(private val post: (Runnable) -> Unit) {
+         val ys = stroke.ys.copyOf(n); val ts = stroke.ts.copyOf(n)
+         val generation = generation
+         worker.execute {
+-            val words = reader.ranked(reader.decode(xs, ys, ts, n, grid, previous, 3).candidates)
++            val words = context.read(xs, ys, ts, n, grid, 3)
+             post(Runnable { inFlight = false; if (generation == this.generation) show(words) })
+         }
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/SwipeAccuracy.kt b/android/app/src/main/java/ly/anoma/hex/typing/SwipeAccuracy.kt
+new file mode 100644
+index 000000000..4408c6007
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/typing/SwipeAccuracy.kt
+@@ -0,0 +1,203 @@
++package ly.anoma.hex.typing
++
++import android.content.Context
++import java.text.Normalizer
++import java.util.Locale
++import kotlin.math.exp
++import kotlin.math.hypot
++import kotlin.math.ln
++import kotlin.math.min
++
++/** Hex+ › Better swipe accuracy (Settings › Keyboard › Typing, on by default): a layer around upstream's
++ * [SwipeDecoder], which itself is left exactly as it is (its parameters are iPhone Hex's, tuned on a benchmark), so
++ * turning the setting off gives stock readings back. Three things, each measured on fixed noisy sample paths
++ * (SwipeAccuracyTest) to read no worse than stock:
++ * 1. [steadied]: points a slow finger sends within a hair of each other (a finger resting on a key jitters a few
++ *    pixels) are merged into one, keeping the time it rested, so the jitter reads as a pause, not as small turns.
++ *    Fast stretches pass untouched.
++ * 2. [reranked]: the decoder's readings get an extra cost for how far the finger went down and lifted from their
++ *    first and last keys, which a person aims at more carefully than the keys between.
++ * 3. A boost for words you kept or picked after a swipe ([SwipeWords]), learned only on this phone.
++ * All of it only reorders the decoder's own readings: no word the decoder didn't read is ever offered. */
++internal object SwipeAccuracy {
++    /** Nats per squared key pitch between the touch-down (lift) point and the reading's first (last) key's centre. */
++    const val END_WEIGHT = 0.6
++    /** Points closer than this (key pitches) to the last kept one merge while the finger is slow. */
++    const val STEADY_RADIUS = 0.06
++    /** Slower than this (pitches a second) is a resting finger. */
++    const val SLOW_SPEED = 1.5
++
++    /** Swipe sensitivity: how far (key pitches) a letter touch travels before it becomes a swipe. Standard is
++     * upstream's 1.0. */
++    enum class Sensitivity(val key: String, val pitches: Double) {
++        Low("low", 1.3), Standard("standard", 1.0), High("high", 0.75);
++        companion object { fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Standard }
++    }
++
++    /** The path with a slow finger's jitter merged (see the class note): the first [count] points of [xs], [ys] and
++     * [ts] (seconds, or null), in pixels, with key pitches [pitchX] and [pitchY]. The first and last points always stay. */
++    fun steadied(xs: DoubleArray, ys: DoubleArray, ts: DoubleArray?, count: Int, pitchX: Double, pitchY: Double): Path {
++        if (count < 3 || pitchX <= 0 || pitchY <= 0) return Path(xs.copyOf(count), ys.copyOf(count), ts?.copyOf(count), count)
++        val ox = DoubleArray(count); val oy = DoubleArray(count); val ot = ts?.let { DoubleArray(count) }
++        var n = 0
++        ox[0] = xs[0]; oy[0] = ys[0]; ot?.set(0, ts[0]); n = 1
++        for (i in 1 until count - 1) {
++            val d = hypot((xs[i] - ox[n - 1]) / pitchX, (ys[i] - oy[n - 1]) / pitchY)
++            // Only a path with times shows a resting finger; without them every point stays.
++            val slow = ts != null && run {
++                val dt = ts[i] - ts[i - 1]
++                val step = hypot((xs[i] - xs[i - 1]) / pitchX, (ys[i] - ys[i - 1]) / pitchY)
++                dt > 0 && step / dt < SLOW_SPEED
++            }
++            if (d < STEADY_RADIUS && slow) {
++                // Rested: the kept point moves to the middle of the two and stays as late as the merged one.
++                ox[n - 1] = (ox[n - 1] + xs[i]) / 2; oy[n - 1] = (oy[n - 1] + ys[i]) / 2
++                ot!![n - 1] = ts[i]
++                continue
++            }
++            ox[n] = xs[i]; oy[n] = ys[i]; ot?.set(n, ts!![i]); n++
++        }
++        ox[n] = xs[count - 1]; oy[n] = ys[count - 1]; ot?.set(n, ts!![count - 1]); n++
++        return Path(ox, oy, ot, n)
++    }
++    class Path(val xs: DoubleArray, val ys: DoubleArray, val ts: DoubleArray?, val count: Int)
++
++    /** [candidates] (the decoder's, best first) reordered once each costs [endWeight] more per squared pitch its
++     * first and last keys lie from where the finger went down ([startX], [startY]) and lifted ([endX], [endY]), and
++     * [boost] (nats, at least 0) less. Ties keep the decoder's order. */
++    fun reranked(candidates: List<SwipeDecoder.Candidate>, grid: KeyGrid, startX: Double, startY: Double, endX: Double, endY: Double,
++                 endWeight: Double = END_WEIGHT, boost: (String) -> Double = { 0.0 }): List<SwipeDecoder.Candidate> {
++        if (candidates.size < 2 || grid.pitchX <= 0 || grid.pitchY <= 0) return candidates
++        fun squared(key: KeyPoint?, x: Double, y: Double): Double {
++            if (key == null) return 0.0
++            val dx = (key.x - x) / grid.pitchX; val dy = (key.y - y) / grid.pitchY
++            return dx * dx + dy * dy
++        }
++        return candidates.withIndex().map { (i, c) ->
++            val (first, last) = endKeys(c.text, grid)
++            val extra = endWeight * (squared(first, startX, startY) + squared(last, endX, endY)) - boost(c.text).coerceAtLeast(0.0)
++            Triple(i, c, c.cost + extra)
++        }.sortedWith(compareBy<Triple<Int, SwipeDecoder.Candidate, Double>> { it.third }.thenBy { it.first })
++            .map { SwipeDecoder.Candidate(it.second.text, it.third) }
++    }
++
++    /** The key centres a word's first and last letters are swiped on: an accented letter on its base letter's key, ß on
++     * s, œ and æ starting on o and a and ending on e; null for a letter the grid has no key for. */
++    fun endKeys(word: String, grid: KeyGrid): Pair<KeyPoint?, KeyPoint?> {
++        val letters = word.lowercase(Locale.ROOT).filter { it != '\'' && it != '’' }
++        if (letters.isEmpty()) return null to null
++        fun keys(c: Char): String = when (c) {
++            'ß' -> "s"; 'œ' -> "oe"; 'æ' -> "ae"
++            else -> if (grid.centres.containsKey(c)) c.toString()
++                else Normalizer.normalize(c.toString(), Normalizer.Form.NFD).take(1)
++        }
++        return grid.centres[keys(letters.first()).firstOrNull() ?: ' '] to grid.centres[keys(letters.last()).lastOrNull() ?: ' ']
++    }
++}
++
++/** Hex+ › Better swipe accuracy's own words: words you kept after a swipe typed them, or picked from the strip's other
++ * readings, per language, with how often and when last. A word scores a boost ([boost], nats) that grows with use and
++ * halves every [HALF_LIFE_DAYS] since its last use, at most [MAX_BOOST], so a recent favourite wins a near tie but
++ * never a clearly better path. At most [CAP] words: the least used and oldest go first. Pure: [SwipeWordsStore] keeps
++ * it on the phone. */
++internal class SwipeWords(private val clock: () -> Long = { System.currentTimeMillis() }) {
++    companion object {
++        const val CAP = 400
++        const val MAX_BOOST = 2.0
++        const val HALF_LIFE_DAYS = 30.0
++        private const val DAY_MS = 86_400_000.0
++        /** A word as kept: lowercase with a straight apostrophe, so "I'm" and "i’m" are one. */
++        fun key(word: String) = word.lowercase(Locale.ROOT).replace('’', '\'')
++        /** Only single words of letters and apostrophes, 2 to 32 long, are learned (never a shortcut's phrase). */
++        fun learnable(word: String) = word.length in 2..32 && word.all { it.isLetter() || it == '\'' || it == '’' }
++    }
++    private class Use(var count: Int, var last: Long)
++    private val words = LinkedHashMap<String, Use>()
++    /** Called after each change with the new [serialized] form. */
++    var onChange: ((String) -> Unit)? = null
++
++    val size @Synchronized get() = words.size
++
++    /** A swipe's word was kept ([weight] 1) or picked from the strip (2) in [language]. */
++    @Synchronized fun record(language: String, word: String, weight: Int = 1) {
++        if (!learnable(word)) return
++        val id = "$language:${key(word)}"
++        val now = clock()
++        val use = words[id]
++        if (use != null) { use.count = min(use.count + weight, 1000); use.last = now } else words[id] = Use(weight, now)
++        if (words.size > CAP) {
++            val drop = words.entries.minWithOrNull(compareBy<Map.Entry<String, Use>> { score(it.value, now) }.thenBy { it.value.last })
++            drop?.let { words.remove(it.key) }
++        }
++        onChange?.invoke(serialized())
++    }
++
++    /** Nats off [word]'s cost in [language]: 0 for a word never kept. */
++    @Synchronized fun boost(language: String, word: String): Double {
++        val use = words["$language:${key(word)}"] ?: return 0.0
++        return score(use, clock())
++    }
++
++    private fun score(use: Use, now: Long): Double {
++        val days = ((now - use.last).coerceAtLeast(0L)) / DAY_MS
++        val fresh = exp(-ln(2.0) * days / HALF_LIFE_DAYS)
++        return min(MAX_BOOST, 0.6 + 0.5 * ln(use.count.toDouble())) * fresh
++    }
++
++    @Synchronized fun clear() { if (words.isNotEmpty()) { words.clear(); onChange?.invoke(serialized()) } }
++
++    /** One word a line: language:word, count, last use (ms), tab separated. */
++    @Synchronized fun serialized(): String = words.entries.joinToString("\n") { "${it.key}\t${it.value.count}\t${it.value.last}" }
++
++    /** Reads [serialized] text back, skipping any line it can't read; keeps at most [CAP]. */
++    @Synchronized fun load(text: String?) {
++        words.clear()
++        text?.lineSequence()?.forEach { line ->
++            val parts = line.split('\t')
++            if (parts.size != 3 || ':' !in parts[0]) return@forEach
++            val count = parts[1].toIntOrNull()?.takeIf { it > 0 } ?: return@forEach
++            val last = parts[2].toLongOrNull() ?: return@forEach
++            if (words.size < CAP) words[parts[0]] = Use(min(count, 1000), last)
++        }
++    }
++}
++
++/** [SwipeWords] on this phone: the private "hexPlusSwipeWords" preferences, which never go into a backup or a transfer
++ * to a new phone (the app's allowBackup is off and data_extraction_rules leaves out every file), and the one
++ * [SwipeWords] the keyboard and Settings share in this process. */
++internal object SwipeWordsStore {
++    const val FILE = "hexPlusSwipeWords"
++    private const val WORDS = "words"
++    private var shared: SwipeWords? = null
++
++    @Synchronized fun get(context: Context): SwipeWords {
++        shared?.let { return it }
++        val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
++        return SwipeWords().also { words ->
++            words.load(prefs.getString(WORDS, null))
++            words.onChange = { text -> prefs.edit().putString(WORDS, text).apply() }
++            shared = words
++        }
++    }
++
++    /** Forget swipe words, and Delete what Hex learned: gone from memory and from the phone at once. */
++    @Synchronized fun clear(context: Context) {
++        shared?.clear()
++        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().remove(WORDS).apply()
++    }
++
++    fun count(context: Context) = get(context).size
++}
++
++/** A swipe's readings best first as the strip and the keyboard take them: upstream's ([SwipeReader.decode] then
++ * [SwipeReader.ranked]) when [accurate] is off, else through [SwipeAccuracy] with [words]' boosts. At most [limit]. */
++internal fun SwipeReader.readSwipe(xs: DoubleArray, ys: DoubleArray, ts: DoubleArray?, count: Int, grid: KeyGrid, previous: String?,
++                                   limit: Int, accurate: Boolean, words: SwipeWords?): List<String> {
++    if (!accurate || count < 2) return ranked(decode(xs, ys, ts, count, grid, previous, limit).candidates)
++    val path = SwipeAccuracy.steadied(xs, ys, ts, count, grid.pitchX, grid.pitchY)
++    // A wider pool than shown, so a word the end keys or your use lift can come up into the strip's three.
++    val read = decode(path.xs, path.ys, path.ts, path.count, grid, previous, maxOf(limit, 8)).candidates
++    val language = model.language
++    val boost: (String) -> Double = if (words == null) { _ -> 0.0 } else { w -> words.boost(language, w) }
++    return ranked(SwipeAccuracy.reranked(read, grid, xs[0], ys[0], xs[count - 1], ys[count - 1], boost = boost)).take(limit)
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 7727876f5..0440b0e42 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -246,6 +246,17 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var undoHistory: Boolean
+         get() = prefs.getBoolean(UNDO_HISTORY, true)
+         set(value) { prefs.edit().putBoolean(UNDO_HISTORY, value).apply() }
++    /** Hex+ › Better swipe accuracy: a layer around Swipe typing's decoder that steadies a resting finger's jitter,
++     * weighs the keys a swipe starts and ends on more, and favours words you kept or picked after a swipe (learned on
++     * this phone only). On by default; off reads swipes exactly as upstream ([ly.anoma.hex.typing.SwipeAccuracy]). */
++    var swipeAccuracy: Boolean
++        get() = prefs.getBoolean(SWIPE_ACCURACY, true)
++        set(value) { prefs.edit().putBoolean(SWIPE_ACCURACY, value).apply() }
++    /** Hex+ › Swipe sensitivity (with Better swipe accuracy on): how far a letter touch travels before it becomes a
++     * swipe; "standard" is upstream's one key pitch ([ly.anoma.hex.typing.SwipeAccuracy.Sensitivity]). */
++    var swipeSensitivity: String
++        get() = prefs.getString(SWIPE_SENSITIVITY, null) ?: ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.Standard.key
++        set(value) { prefs.edit().putString(SWIPE_SENSITIVITY, value).apply() }
+     /** Hex+ › Smart clipboard: with Clipboard history on, a fresh copy holding a one-time code shows as a strip chip
+      * that types only the code, and a held Clipboard tile offers Clean link, One line and Extract. On by default; it
+      * only reads what Clipboard history kept ([ly.anoma.hex.keyboard.SmartClip]). */
+@@ -496,6 +507,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val OFFER_COPIED = "offerCopied"
+         const val SMART_CLIPBOARD = "hexPlusSmartClipboard"
+         const val UNDO_HISTORY = "hexPlusUndoHistory"
++        const val SWIPE_ACCURACY = "hexPlusSwipeAccuracy"
++        const val SWIPE_SENSITIVITY = "hexPlusSwipeSensitivity"
+         const val VOICE_ONLY = "voiceOnly"
+         const val VOICE_BAR_FROM_MENU = "voiceBarFromMenu"
+         const val VOICE_BAR_FIRST = "voiceBarFirst"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index eaf5f3eaa..88d2265f4 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -736,6 +736,18 @@
+     <string name="hexplus_menu_search_clear" translatable="false">Clear search</string>
+     <string name="hexplus_undo_history" translatable="false">Undo history</string>
+     <string name="hexplus_undo_history_detail" translatable="false">Undo in the toolbar and Action row steps back through the last 15 edits in this field (typing, deletes, pastes and snippets); hold it, or tap Redo, to step forward. Kept in memory only and cleared when you leave the field. Off in password fields, fields that ask not to learn, and the private session.</string>
++    <string name="hexplus_swipe_accuracy" translatable="false">Better swipe accuracy</string>
++    <string name="hexplus_swipe_accuracy_detail" translatable="false">Reads a swipe more carefully where it starts and ends and where your finger rests, and favours words you kept or picked from the strip after a swipe. Those words are learned on this phone only (at most 400, never backed up), never in password fields, fields that ask not to learn, or the private session. Off reads swipes exactly as before.</string>
++    <string name="hexplus_swipe_sensitivity" translatable="false">Swipe sensitivity</string>
++    <string name="hexplus_swipe_sensitivity_detail" translatable="false">How far a finger moves on a letter before it becomes a swipe</string>
++    <string name="hexplus_swipe_sensitivity_low" translatable="false">Low</string>
++    <string name="hexplus_swipe_sensitivity_low_detail" translatable="false">A longer slide starts a swipe: fewer fast taps read as swipes</string>
++    <string name="hexplus_swipe_sensitivity_standard" translatable="false">Standard</string>
++    <string name="hexplus_swipe_sensitivity_standard_detail" translatable="false">One key’s width, as Hex has always done</string>
++    <string name="hexplus_swipe_sensitivity_high" translatable="false">High</string>
++    <string name="hexplus_swipe_sensitivity_high_detail" translatable="false">A swipe starts after three quarters of a key</string>
++    <string name="hexplus_swipe_words_forget" translatable="false">Forget swipe words</string>
++    <string name="hexplus_swipe_words_count" translatable="false">%1$d words learned from your swipes on this phone; tap to forget them</string>
+     <string name="hexplus_tool_redo" translatable="false">Redo</string>
+     <string name="hexplus_action_redo" translatable="false">Redo</string>
+     <string name="hexplus_action_redo_detail" translatable="false">Put back what Undo took away (needs Undo history)</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/typing/SwipeAccuracyTest.kt b/android/app/src/test/java/ly/anoma/hex/typing/SwipeAccuracyTest.kt
+new file mode 100644
+index 000000000..f007071f7
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/typing/SwipeAccuracyTest.kt
+@@ -0,0 +1,219 @@
++package ly.anoma.hex.typing
++
++import java.io.File
++import java.util.Random
++import kotlin.math.PI
++import kotlin.math.ceil
++import kotlin.math.hypot
++import kotlin.math.sin
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/** Hex+ › Better swipe accuracy against upstream's decoder alone, on fixed noisy sample paths: the same seeded
++ * swipes of common English words read by stock and by Hex+'s layer. */
++class SwipeAccuracyTest {
++    private val pitchX = 107.2
++    private val pitchY = 155.0
++    private val grid: KeyGrid by lazy {
++        val rows = ly.anoma.hex.keyboard.KeyboardLetters.rows("en")
++        val columns = maxOf(rows[0].length, rows[1].length)
++        KeyGrid(buildMap {
++            for ((r, row) in rows.withIndex()) for ((i, c) in row.withIndex())
++                if (c.isLetter()) put(c, KeyPoint(((columns - row.length) / 2.0 + i + 0.5) * pitchX, (r + 0.5) * pitchY))
++        }, pitchX, pitchY)
++    }
++    private val reader: SwipeReader by lazy {
++        SwipeReader(SpatialDecoder(TypingModel.file(File("src/main/assets/typing/en.hextm"), "en"))).also { it.prepare(false) }
++    }
++
++    private class Stroke(val xs: DoubleArray, val ys: DoubleArray, val ts: DoubleArray)
++
++    /** A person's swipe of [word]: aims off each key's centre (more at the ends' keys' sides than people think), bows
++     * between keys, slows near each key and speeds up between, rests a moment with a jittering finger on some keys,
++     * and the touch sensor adds a little noise. In pixels and seconds. */
++    private fun humanSwipe(word: String, random: Random, sloppy: Double = 1.0): Stroke {
++        val keys = ArrayList<KeyPoint>()
++        for (c in word) grid.centres[c]?.let { if (keys.lastOrNull() != it) keys.add(it) }
++        fun g(sigma: Double) = random.nextGaussian() * sigma * sloppy
++        val aims = keys.mapIndexed { i, k ->
++            val end = i == 0 || i == keys.size - 1
++            KeyPoint(k.x + g(if (end) 0.22 else 0.28) * pitchX, k.y + g(if (end) 0.2 else 0.25) * pitchY)
++        }
++        val xs = ArrayList<Double>(); val ys = ArrayList<Double>(); val ts = ArrayList<Double>()
++        var t = 0.0
++        fun add(x: Double, y: Double) { xs.add(x + g(0.02) * pitchX); ys.add(y + g(0.02) * pitchY); ts.add(t) }
++        fun rest(at: KeyPoint, seconds: Double) {
++            var left = seconds
++            while (left > 0) { t += 0.008; left -= 0.008; add(at.x + g(0.025) * pitchX, at.y + g(0.025) * pitchY) }
++        }
++        add(aims[0].x, aims[0].y)
++        rest(aims[0], 0.03)
++        for (k in 1 until aims.size) {
++            val a = aims[k - 1]; val b = aims[k]
++            val length = hypot((b.x - a.x) / pitchX, (b.y - a.y) / pitchY)
++            val seconds = 0.06 + length / (7.0 + random.nextDouble() * 3)
++            val steps = maxOf(2, ceil(seconds / 0.008).toInt())
++            val bow = g(0.12)
++            val nx = -(b.y - a.y) / pitchY; val ny = (b.x - a.x) / pitchX
++            val nl = hypot(nx, ny).takeIf { it > 0 } ?: 1.0
++            for (s in 1..steps) {
++                val u = s.toDouble() / steps
++                val e = u * u * (3 - 2 * u) // slow near keys, fast between
++                val side = sin(PI * e) * bow
++                t += seconds / steps
++                add(a.x + (b.x - a.x) * e + side * nx / nl * pitchX, a.y + (b.y - a.y) * e + side * ny / nl * pitchY)
++            }
++            if (k < aims.size - 1 && random.nextDouble() < 0.25) rest(b, 0.05 + random.nextDouble() * 0.06)
++        }
++        return Stroke(xs.toDoubleArray(), ys.toDoubleArray(), ts.toDoubleArray())
++    }
++
++    private val words = listOf(
++        "the", "and", "you", "that", "was", "for", "are", "with", "his", "they", "this", "have", "from", "one", "had", "word",
++        "but", "not", "what", "all", "were", "when", "your", "can", "said", "there", "use", "each", "which", "she", "how",
++        "their", "will", "other", "about", "out", "many", "then", "them", "these", "some", "her", "would", "make", "like",
++        "him", "into", "time", "has", "look", "two", "more", "write", "see", "number", "way", "could", "people", "than",
++        "first", "water", "been", "call", "who", "now", "find", "long", "down", "day", "did", "get", "come", "made", "may",
++        "part", "over", "new", "sound", "take", "only", "little", "work", "know", "place", "year", "live", "back", "give",
++        "most", "very", "after", "thing", "our", "just", "name", "good", "sentence", "man", "think", "say", "great", "where",
++        "help", "through", "much", "before", "line", "right", "too", "mean", "old", "any", "same", "tell", "boy", "follow",
++        "came", "want", "show", "also", "around", "form", "three", "small", "set", "put", "end", "does", "another", "well",
++        "large", "must", "big", "even", "such", "because", "turn", "here", "why", "ask", "went", "men", "read", "need",
++        "land", "different", "home", "move", "try", "kind", "hand", "picture", "again", "change", "off", "play", "spell",
++        "air", "away", "animal", "house", "point", "page", "letter", "mother", "answer", "found", "study", "still", "learn",
++        "should", "world", "high", "every", "near", "add", "food", "between", "own", "below", "country", "plant", "last",
++        "school", "father", "keep", "tree", "never", "start", "city", "earth", "eye", "light", "thought", "head", "under",
++        "story", "saw", "left", "few", "while", "along", "might", "close", "something", "seem", "next", "hard", "open",
++        "example", "begin", "life", "always", "those", "both", "paper", "together", "got", "group", "often", "run",
++        "important", "until", "children", "side", "feet", "car", "mile", "night", "walk", "white", "sea", "began", "grow",
++        "took", "river", "four", "carry", "state", "once", "book", "hear", "stop", "without", "second", "later", "miss",
++        "idea", "enough", "eat", "face", "watch", "far", "really", "almost", "let", "above", "girl", "sometimes",
++        "mountain", "cut", "young", "talk", "soon", "list", "song", "being", "leave", "family", "it's", "hello", "thanks",
++        "tomorrow", "meeting", "tonight", "awesome", "sorry", "maybe", "okay", "love", "happy", "dinner",
++    )
++
++    private class Score(var top1: Int = 0, var top3: Int = 0, var total: Int = 0) {
++        override fun toString() = "top1 %.1f%% top3 %.1f%% (%d)".format(100.0 * top1 / total, 100.0 * top3 / total, total)
++    }
++
++    private fun stock(s: Stroke): List<String> =
++        reader.ranked(reader.decode(s.xs, s.ys, s.ts, s.xs.size, grid, null, 8).candidates)
++
++    private fun hexPlus(s: Stroke, endWeight: Double = SwipeAccuracy.END_WEIGHT, steady: Boolean = true): List<String> {
++        val p = if (steady) SwipeAccuracy.steadied(s.xs, s.ys, s.ts, s.xs.size, pitchX, pitchY)
++            else SwipeAccuracy.Path(s.xs, s.ys, s.ts, s.xs.size)
++        val read = reader.decode(p.xs, p.ys, p.ts, p.count, grid, null, 8).candidates
++        return reader.ranked(SwipeAccuracy.reranked(read, grid, s.xs[0], s.ys[0], s.xs[s.xs.size - 1], s.ys[s.ys.size - 1], endWeight))
++    }
++
++    private fun score(seed: Long, sloppy: Double, read: (Stroke) -> List<String>): Score {
++        val random = Random(seed)
++        val out = Score()
++        for (w in words) {
++            val s = humanSwipe(w, random, sloppy)
++            val got = read(s).map { it.lowercase() }
++            out.total++
++            if (got.firstOrNull() == w) out.top1++
++            if (w in got.take(3)) out.top3++
++        }
++        return out
++    }
++
++    /** Held-out seeds (the weights were chosen on seeds 1 to 3): Hex+ reads at least as many words first and in the
++     * strip's three as stock, at normal and sloppy aim. */
++    @Test fun noisySwipesReadNoWorseThanStock() {
++        var stockTop1 = 0; var plusTop1 = 0; var stockTop3 = 0; var plusTop3 = 0
++        for (seed in 101L..103L) for (sloppy in listOf(1.0, 1.4)) {
++            val a = score(seed, sloppy, ::stock)
++            val b = score(seed, sloppy) { hexPlus(it) }
++            println("seed $seed sloppy $sloppy stock $a | hex+ $b")
++            stockTop1 += a.top1; plusTop1 += b.top1; stockTop3 += a.top3; plusTop3 += b.top3
++        }
++        println("total top1 stock $stockTop1 hex+ $plusTop1; top3 stock $stockTop3 hex+ $plusTop3")
++        assertTrue("top1 $plusTop1 < $stockTop1", plusTop1 >= stockTop1)
++        assertTrue("top3 $plusTop3 < $stockTop3", plusTop3 >= stockTop3)
++    }
++
++    /** A straight stroke from t to d reads "tied" (it runs over r without a pause); once you picked "tired" from the
++     * strip a few times, the same stroke offers "tired" first, and a clean swipe of another word is unchanged. */
++    @Test fun wordsYouPickedWinANearTie() {
++        val keys = "tired".map { grid.centres.getValue(it) }.distinct()
++        val xs = ArrayList<Double>(); val ys = ArrayList<Double>()
++        for (k in 1 until keys.size) for (i in 0 until 8) {
++            xs.add(keys[k - 1].x + (keys[k].x - keys[k - 1].x) * i / 8); ys.add(keys[k - 1].y + (keys[k].y - keys[k - 1].y) * i / 8)
++        }
++        xs.add(keys.last().x); ys.add(keys.last().y)
++        val x = xs.toDoubleArray(); val y = ys.toDoubleArray()
++        assertEquals("tied", reader.readSwipe(x, y, null, x.size, grid, null, 3, accurate = true, words = null).first())
++        var now = 0L
++        val learned = SwipeWords { now }
++        repeat(3) { learned.record("en", "tired", 2) }
++        assertEquals("tired", reader.readSwipe(x, y, null, x.size, grid, null, 3, accurate = true, words = learned).first())
++        // Stock ignores what was learned.
++        assertEquals("tied", reader.readSwipe(x, y, null, x.size, grid, null, 3, accurate = false, words = learned).first())
++        // Unrelated swipes keep their word.
++        val random = Random(7)
++        for (w in listOf("hello", "people", "because", "world")) {
++            val s = humanSwipe(w, random, 0.5)
++            assertEquals(w, reader.readSwipe(s.xs, s.ys, s.ts, s.xs.size, grid, null, 3, accurate = true, words = learned).first())
++        }
++        // A year on the boost has faded away.
++        now += 365L * 86_400_000
++        assertTrue(learned.boost("en", "tired") < 0.01)
++    }
++
++    @Test fun swipeWordsLearnOnlyWordsAndStayCapped() {
++        var now = 1_000L
++        val words = SwipeWords { now }
++        var saved = ""
++        words.onChange = { saved = it }
++        words.record("en", "I’m")
++        assertTrue(words.boost("en", "i'm") > 0)
++        assertEquals(0.0, words.boost("es", "i'm"), 0.0)
++        words.record("en", "on my way") // a shortcut's phrase is never learned
++        words.record("en", "x")
++        assertEquals(1, words.size)
++        // More use, more boost, up to the cap.
++        val once = words.boost("en", "i'm")
++        repeat(50) { words.record("en", "I'm") }
++        assertTrue(words.boost("en", "i'm") > once)
++        assertTrue(words.boost("en", "i'm") <= SwipeWords.MAX_BOOST)
++        // Saved and read back.
++        val copy = SwipeWords { now }.also { it.load(saved + "\nbroken line\nen:zz\t-3\t5") }
++        assertEquals(1, copy.size)
++        assertEquals(words.boost("en", "i'm"), copy.boost("en", "i'm"), 1e-9)
++        // Never more than CAP: the least used, oldest go.
++        for (i in 0 until SwipeWords.CAP + 20) { now++; words.record("en", "w" + "abcdefghij"[i % 10] + "abcdefghij"[i / 10 % 10] + "abcdefghij"[i / 100 % 10]) }
++        assertEquals(SwipeWords.CAP, words.size)
++        assertTrue(words.boost("en", "i'm") > 0)
++        words.clear()
++        assertEquals(0, words.size); assertEquals("", saved)
++    }
++
++    @Test fun steadyingMergesOnlyARestingFingersJitter() {
++        // Rest at x = 0 with 2 px jitter for 0.1 s, then a fast slide.
++        val xs = doubleArrayOf(0.0, 2.0, 0.0, 1.0, 2.0, 60.0, 120.0, 180.0)
++        val ys = DoubleArray(xs.size)
++        val ts = doubleArrayOf(0.0, 0.02, 0.04, 0.06, 0.08, 0.09, 0.1, 0.11)
++        val p = SwipeAccuracy.steadied(xs, ys, ts, xs.size, pitchX, pitchY)
++        assertEquals(4, p.count) // one resting point, then the slide's three
++        assertEquals(0.08, p.ts!![0], 1e-9) // the rest's time stays, for the decoder's pauses
++        assertEquals(180.0, p.xs[p.count - 1], 0.0)
++        // Without times nothing changes.
++        assertEquals(xs.size, SwipeAccuracy.steadied(xs, ys, null, xs.size, pitchX, pitchY).count)
++        assertEquals(SwipeAccuracy.Sensitivity.Standard, SwipeAccuracy.Sensitivity.of(null))
++        assertEquals(1.0, SwipeAccuracy.Sensitivity.Standard.pitches, 0.0)
++    }
++
++    @Test fun explore() {
++        if (System.getenv("HEXPLUS_SWIPE_EXPLORE") == null) return
++        for (seed in 1L..3L) for (sloppy in listOf(1.0, 1.4)) {
++            println("seed $seed sloppy $sloppy stock ${score(seed, sloppy, ::stock)}")
++            println("  steady only ${score(seed, sloppy) { hexPlus(it, 0.0, true) }}")
++            for (w in listOf(0.3, 0.6, 1.0, 1.5, 2.5)) {
++                println("  end $w ${score(seed, sloppy) { hexPlus(it, w, false) }} | +steady ${score(seed, sloppy) { hexPlus(it, w, true) }}")
++            }
++        }
++    }
++}
