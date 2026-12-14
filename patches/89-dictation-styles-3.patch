@@ -1,0 +1,2061 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+index f40e841..1747768 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+@@ -41,6 +41,14 @@ internal val HexDictationStyle.label get() = when (this) {
+     HexDictationStyle.Particles -> R.string.hexplus_dictation_style_particles
+     HexDictationStyle.Flame -> R.string.hexplus_dictation_style_flame
+     HexDictationStyle.Constellation -> R.string.hexplus_dictation_style_constellation
++    HexDictationStyle.GlyphMatrix -> R.string.hexplus_dictation_style_glyph
++    HexDictationStyle.TapeReels -> R.string.hexplus_dictation_style_tape
++    HexDictationStyle.VuMeter -> R.string.hexplus_dictation_style_vu
++    HexDictationStyle.Oscilloscope -> R.string.hexplus_dictation_style_oscilloscope
++    HexDictationStyle.CircuitPulse -> R.string.hexplus_dictation_style_circuit
++    HexDictationStyle.BraunBars -> R.string.hexplus_dictation_style_braun
++    HexDictationStyle.LiquidMetal -> R.string.hexplus_dictation_style_liquid
++    HexDictationStyle.HexPulse -> R.string.hexplus_dictation_style_hex_pulse
+ }
+ 
+ private val HexDictationStyle.detail get() = when (this) {
+@@ -55,6 +63,14 @@ private val HexDictationStyle.detail get() = when (this) {
+     HexDictationStyle.Particles -> R.string.hexplus_dictation_style_particles_detail
+     HexDictationStyle.Flame -> R.string.hexplus_dictation_style_flame_detail
+     HexDictationStyle.Constellation -> R.string.hexplus_dictation_style_constellation_detail
++    HexDictationStyle.GlyphMatrix -> R.string.hexplus_dictation_style_glyph_detail
++    HexDictationStyle.TapeReels -> R.string.hexplus_dictation_style_tape_detail
++    HexDictationStyle.VuMeter -> R.string.hexplus_dictation_style_vu_detail
++    HexDictationStyle.Oscilloscope -> R.string.hexplus_dictation_style_oscilloscope_detail
++    HexDictationStyle.CircuitPulse -> R.string.hexplus_dictation_style_circuit_detail
++    HexDictationStyle.BraunBars -> R.string.hexplus_dictation_style_braun_detail
++    HexDictationStyle.LiquidMetal -> R.string.hexplus_dictation_style_liquid_detail
++    HexDictationStyle.HexPulse -> R.string.hexplus_dictation_style_hex_pulse_detail
+ }
+ 
+ /** Hex+ › an animation palette's name. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 737e932..a580b70 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 14, 2026", listOf(
++            Item("Eight new dictation animations: Glyph matrix, OP-1 tape, Retro VU, Oscilloscope, Circuit pulse, Braun bars, Liquid metal and Hex pulse", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Return opens the top result in Pixel search (and other search boxes)", "Keyboard › Return key"),
+             Item("Volume slider for the dictation sounds", "Settings › Labs › Dictation sound", "Sounds"),
+             Item("What's new page", "Settings › Home › What's new"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationFx.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationFx.kt
+index 9b21adc..0291d46 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationFx.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationFx.kt
+@@ -1,13 +1,17 @@
+ package ly.anoma.hex.keyboard
+ 
++import ly.anoma.hex.speech.SpeechPhase
+ import kotlin.math.PI
+ import kotlin.math.abs
+ import kotlin.math.cos
++import kotlin.math.exp
+ import kotlin.math.pow
++import kotlin.math.roundToInt
+ import kotlin.math.sin
++import kotlin.math.sqrt
+ 
+-/** Hex+ › Pure motion math for the Orb, Aurora, Spectrum ring, Flame and Constellation dictation styles, kept free of
+- * Android types. Every function gives a fixed, calm answer when `animated` is false (animator duration scale 0). */
++/** Hex+ › Pure motion math for the dictation animation styles, kept free of Android types. Every function gives a
++ * fixed, calm answer when `animated` is false (animator duration scale 0). */
+ internal object HexDictationFx {
+     /** Orb › sphere radius as a fraction of the room: breathes slowly and swells with the voice. */
+     fun orbRadius(level: Float, phaseSec: Float, animated: Boolean): Float {
+@@ -82,6 +86,241 @@ internal object HexDictationFx {
+ 
+     /** Below this level a sound counts as silence. */
+     const val QUIET = 0.08f
++
++    /** Glyph matrix › true for the single signature red dot in a [cols] x [rows] grid (top-right corner). */
++    fun glyphIsRedDot(col: Int, row: Int, cols: Int, rows: Int): Boolean =
++        cols > 0 && rows > 0 && col == cols - 1 && row == 0
++
++    /** Glyph matrix › 0..1 brightness for dot ([col], [row]) in a [cols] x [rows] matrix. In [stageMode], builds a
++     * concentric Nothing glyph ring with a lower level bar; in strip mode, symmetric equalizer columns. */
++    fun glyphDotBrightness(
++        col: Int,
++        row: Int,
++        cols: Int,
++        rows: Int,
++        colLevel: Float,
++        liveLevel: Float,
++        phaseSec: Float,
++        stageMode: Boolean,
++        animated: Boolean,
++        phase: SpeechPhase = SpeechPhase.Listening,
++    ): Float {
++        if (cols <= 0 || rows <= 0) return 0f
++        if (animated && phase == SpeechPhase.Idle) return 0f
++        val u = if (cols <= 1) 0.5f else col.toFloat() / (cols - 1).toFloat()
++        val v = if (rows <= 1) 0.5f else row.toFloat() / (rows - 1).toFloat()
++        val halfCol = maxOf(1f, (cols - 1) / 2f)
++        val dx = (col - (cols - 1) / 2f) / halfCol
++        val dyStage = (row - (rows - 1) * 0.43f) / halfCol
++        val radStage = sqrt(dx * dx + dyStage * dyStage)
++
++        if (!animated) {
++            return if (stageMode) {
++                val ring = (1f - abs(radStage - 0.56f) / 0.24f).coerceIn(0f, 1f)
++                val core = (1f - radStage / 0.26f).coerceIn(0f, 1f)
++                val stem = if (abs(dx) <= 0.16f && v in 0.72f..0.88f) 0.5f else 0f
++                maxOf(ring * 0.65f, core * 0.55f, stem).coerceIn(0f, 1f)
++            } else {
++                val midRow = (rows - 1) / 2f
++                val dist = if (midRow <= 0f) 0f else abs(row - midRow) / midRow
++                val env = 0.75f + 0.25f * HexDictationLook.waveEnvelope(u)
++                when {
++                    dist < 0.2f -> 0.65f * env
++                    dist < 0.6f -> 0.28f * env
++                    else -> 0f
++                }.coerceIn(0f, 1f)
++            }
++        }
++
++        if (phase == SpeechPhase.Opening) {
++            val dist = if (stageMode) radStage else abs(u - 0.5f) * 2f
++            val wave = 0.5f + 0.5f * sin(phaseSec * 4.5f - dist * 4.2f)
++            return (0.12f + 0.42f * wave).coerceIn(0f, 1f)
++        }
++        if (phase == SpeechPhase.Transcribing) {
++            val diag = (u + v) * 0.5f
++            val pos = ((phaseSec * 0.9f) % 1f + 1f) % 1f
++            val rawDist = abs(diag - pos)
++            val dist = minOf(rawDist, 1f - rawDist)
++            val crest = (1f - dist / 0.22f).coerceIn(0f, 1f)
++            return (0.06f + 0.88f * crest).coerceIn(0f, 1f)
++        }
++
++        val cLvl = colLevel.coerceIn(0f, 1f)
++        val lLvl = liveLevel.coerceIn(0f, 1f)
++        if (!stageMode) {
++            val midRow = (rows - 1) / 2f
++            val distFromMid = if (midRow <= 0f) 0f else abs(row - midRow) / midRow
++            val ripple = 0.06f * sin(phaseSec * 5.2f + col * 0.45f)
++            val energy = (0.14f + 0.86f * cLvl + ripple).coerceIn(0f, 1f)
++            return ((energy - distFromMid * 0.82f) / 0.36f).coerceIn(0f, 1f)
++        }
++
++        // Stage mode: Nothing Phone inspired central Glyph ring + pulsing core + lower vertical level bar + side bars.
++        val ringRadius = 0.44f + 0.24f * lLvl
++        val ringGlow = (1f - abs(radStage - ringRadius) / 0.26f).coerceIn(0f, 1f) * (0.35f + 0.65f * lLvl)
++        val coreGlow = (1f - radStage / (0.20f + 0.16f * lLvl)).coerceIn(0f, 1f) * (0.28f + 0.72f * lLvl)
++        val stemGlow = if (abs(dx) <= 0.18f && v >= 0.72f) {
++            val stemPos = (1f - v) / 0.28f
++            ((0.18f + 0.82f * lLvl - stemPos * 0.85f) / 0.30f).coerceIn(0f, 1f)
++        } else {
++            0f
++        }
++        val sideGlow = if (abs(dx) >= 0.80f && v in 0.18f..0.70f) {
++            val midV = abs(v - 0.44f) / 0.26f
++            ((0.14f + 0.86f * cLvl - midV * 0.85f) / 0.35f).coerceIn(0f, 1f) * 0.85f
++        } else {
++            0f
++        }
++        return maxOf(ringGlow, coreGlow, stemGlow, sideGlow).coerceIn(0f, 1f)
++    }
++
++    /** Glyph matrix › 0..1 brightness for the single red dot. */
++    fun glyphRedDotBrightness(level: Float, phaseSec: Float, animated: Boolean): Float {
++        if (!animated) return 0.85f
++        val pulse = 0.5f + 0.5f * sin(phaseSec * 4f)
++        return (0.55f + 0.35f * level.coerceIn(0f, 1f) + 0.10f * pulse).coerceIn(0f, 1f)
++    }
++
++    /** OP-1 tape › reel angular speed in degrees per second for [level] (0..1). */
++    fun reelSpeedDegPerSec(level: Float): Float = 45f + 375f * level.coerceIn(0f, 1f)
++
++    /** OP-1 tape › advances [angleDeg] by [dtSec] at the speed for [level], wrapped cleanly into [0f, 360f). */
++    fun advanceReelAngle(angleDeg: Float, level: Float, dtSec: Float): Float {
++        val dt = dtSec.coerceIn(0f, 0.25f)
++        val next = angleDeg + reelSpeedDegPerSec(level) * dt
++        return ((next % 360f) + 360f) % 360f
++    }
++
++    /** OP-1 tape › tape pack radius fraction (0.55..0.85) for reel [reelIndex] (0 = left/top, 1 = right/bottom),
++     * slowly transferring tape between spools while animated. */
++    fun tapePackFraction(reelIndex: Int, phaseSec: Float, animated: Boolean): Float {
++        if (!animated) return if (reelIndex == 0) 0.72f else 0.68f
++        val shift = 0.10f * sin(phaseSec * 0.28f)
++        val base = if (reelIndex == 0) 0.70f + shift else 0.70f - shift
++        return base.coerceIn(0.55f, 0.85f)
++    }
++
++    /** Retro VU › converts normalized VU reading [value] (0..1) into needle angle in degrees within
++     * [-maxSweepDeg, +maxSweepDeg]. */
++    fun vuNeedleAngleDeg(value: Float, maxSweepDeg: Float, animated: Boolean): Float {
++        val sweep = abs(maxSweepDeg)
++        val v = if (animated) value.coerceIn(0f, 1f) else HexVuBallistics.STATIC_NEEDLE
++        return ((v * 2f - 1f) * sweep).coerceIn(-sweep, sweep)
++    }
++
++    /** Oscilloscope › signed vertical deflection (-1..1) of the CRT trace at normalized horizontal position [u] (0..1). */
++    fun oscilloscopeSample(u: Float, colLevel: Float, phaseSec: Float, animated: Boolean): Float {
++        val x = u.coerceIn(0f, 1f)
++        if (x <= 0f || x >= 1f) return 0f
++        val env = HexDictationLook.waveEnvelope(x)
++        if (!animated) return (0.35f * env * sin(x * 4f * PI.toFloat())).coerceIn(-1f, 1f)
++        val lvl = colLevel.coerceIn(0f, 1f)
++        val amp = 0.04f + 0.92f * lvl
++        val carrier = 0.62f * sin(x * 18f + phaseSec * 11f) +
++            0.28f * sin(x * 37f - phaseSec * 19f) +
++            0.10f * sin(x * 61f + phaseSec * 29f)
++        return (env * amp * carrier).coerceIn(-1f, 1f)
++    }
++
++    /** Circuit pulse › interpolates normalized (x, y) position in [0..1] along a 3-segment PCB trace with a 45-degree
++     * dogleg for trace [trackIndex] at [progress] (0..1), writing (x, y) into [out] at indices 0 and 1. */
++    fun circuitTrackPoint(trackIndex: Int, trackCount: Int, progress: Float, stageMode: Boolean, out: FloatArray) {
++        val count = maxOf(1, trackCount)
++        val idx = ((trackIndex % count) + count) % count
++        val p = progress.coerceIn(0f, 1f)
++        if (!stageMode) {
++            val yStart = if (count == 1) 0.5f else 0.22f + 0.56f * (idx.toFloat() / (count - 1).toFloat())
++            val jog = if (idx % 2 == 0) 0.14f else -0.14f
++            val yEnd = (yStart + jog).coerceIn(0.14f, 0.86f)
++            val j0 = 0.30f + 0.09f * (idx % 3)
++            val j1 = j0 + 0.14f
++            val x = 0.04f + 0.92f * p
++            val y = when {
++                p <= j0 -> yStart
++                p >= j1 -> yEnd
++                else -> yStart + (yEnd - yStart) * ((p - j0) / (j1 - j0))
++            }
++            out[0] = x.coerceIn(0f, 1f)
++            out[1] = y.coerceIn(0f, 1f)
++            return
++        }
++
++        // Stage mode: 6 traces fanning upward and downward from a central Hex IC chip at (0.5, 0.5) with 45-degree miters.
++        val isTop = (idx % 6) < 3
++        val lane = (idx % 3) - 1
++        val x0 = 0.5f + lane * 0.09f
++        val y0 = if (isTop) 0.42f else 0.58f
++        val x1 = x0
++        val y1 = if (isTop) 0.34f else 0.66f
++        val x2 = (0.5f + lane * 0.33f).coerceIn(0.12f, 0.88f)
++        val y2 = if (isTop) 0.22f else 0.78f
++        val x3 = x2
++        val y3 = if (isTop) 0.07f else 0.93f
++        when {
++            p <= 0.25f -> {
++                val t = p / 0.25f
++                out[0] = (x0 + (x1 - x0) * t).coerceIn(0f, 1f)
++                out[1] = (y0 + (y1 - y0) * t).coerceIn(0f, 1f)
++            }
++            p <= 0.60f -> {
++                val t = (p - 0.25f) / 0.35f
++                out[0] = (x1 + (x2 - x1) * t).coerceIn(0f, 1f)
++                out[1] = (y1 + (y2 - y1) * t).coerceIn(0f, 1f)
++            }
++            else -> {
++                val t = (p - 0.60f) / 0.40f
++                out[0] = (x2 + (x3 - x2) * t).coerceIn(0f, 1f)
++                out[1] = (y2 + (y3 - y2) * t).coerceIn(0f, 1f)
++            }
++        }
++    }
++
++    /** Braun bars › discrete lit segment count in [0..segments] for normalized column [activity] (0..1). */
++    fun braunLitSegments(activity: Float, segments: Int, animated: Boolean): Int {
++        if (segments <= 0) return 0
++        if (!animated) return (segments * 0.55f).roundToInt().coerceIn(0, segments)
++        return (activity.coerceIn(0f, 1f) * segments).roundToInt().coerceIn(0, segments)
++    }
++
++    /** Braun bars › true when segment [segIndex] (0 = bottom) sits in the upper Braun orange zone. */
++    fun braunIsOrangeSegment(segIndex: Int, segments: Int): Boolean {
++        if (segments <= 1 || segIndex <= 0) return false
++        return segIndex == segments - 1 || segIndex.toFloat() / segments.toFloat() >= 0.55f
++    }
++
++    /** Liquid metal › half-thickness (0.12..0.95) of the horizontal mercury silhouette at [u] (0..1) for strip mode. */
++    fun liquidStripHalfHeight(u: Float, level: Float, phaseSec: Float, animated: Boolean): Float {
++        val x = u.coerceIn(0f, 1f)
++        val env = HexDictationLook.waveEnvelope(x)
++        if (!animated) return (0.24f + 0.28f * env).coerceIn(0.12f, 0.95f)
++        val lvl = level.coerceIn(0f, 1f)
++        val slow = 0.10f * sin(x * 2f * PI.toFloat() * 1.4f + phaseSec * 1.8f)
++        val ripple = (0.04f + 0.34f * lvl) * sin(x * 2f * PI.toFloat() * 3.2f - phaseSec * 5.2f) +
++            (0.02f + 0.18f * lvl) * cos(x * 2f * PI.toFloat() * 5.1f + phaseSec * 3.7f)
++        return (0.18f + (0.22f + 0.42f * lvl + slow + ripple) * env).coerceIn(0.12f, 0.95f)
++    }
++
++    /** Liquid metal › radius multiplier (0.55..1.0) at polar angle [angleRad] for the sculpted stage mercury blob. */
++    fun liquidBlobRadius(angleRad: Float, level: Float, phaseSec: Float, animated: Boolean): Float {
++        if (!animated) return 0.74f
++        val lvl = level.coerceIn(0f, 1f)
++        val w1 = (0.03f + 0.13f * lvl) * sin(angleRad * 2f + phaseSec * 1.9f)
++        val w2 = (0.02f + 0.11f * lvl) * cos(angleRad * 3f - phaseSec * 3.4f)
++        val w3 = (0.01f + 0.07f * lvl) * sin(angleRad * 5f + phaseSec * 5.1f)
++        return (0.68f + 0.14f * lvl + w1 + w2 + w3).coerceIn(0.55f, 1f)
++    }
++
++    /** Hex pulse › axial hexagonal grid ring distance from origin (0, 0) for axial coordinates ([q], [r]). */
++    fun hexRingDistance(q: Int, r: Int): Int = (abs(q) + abs(q + r) + abs(r)) / 2
++
++    /** Hex pulse › static (animations-off) brightness for a hex cell at ring [distance] from the center. */
++    fun hexPulseStaticBrightness(distance: Int): Float = when {
++        distance <= 0 -> 0.85f
++        distance == 1 -> 0.48f
++        distance == 2 -> 0.22f
++        else -> 0.10f
++    }
+ }
+ 
+ /** Hex+ › Particles style: a fixed pool of dots that burst out of the centre of the row with loudness. Coordinates are
+@@ -163,3 +402,276 @@ internal class HexParticleField(val capacity: Int = 48) {
+         const val BURST_SIZE = 8f
+     }
+ }
++
++/** Hex+ › Retro VU meter: fast-attack, slow-release analog needle ballistics with peak LED hold and decay. */
++internal class HexVuBallistics {
++    var needle: Float = 0f
++        private set
++    var peakGlow: Float = 0f
++        private set
++    private var velocity: Float = 0f
++    private var peakHoldSec: Float = 0f
++
++    fun clear() {
++        needle = 0f
++        peakGlow = 0f
++        velocity = 0f
++        peakHoldSec = 0f
++    }
++
++    fun step(dtSec: Float, level: Float, listening: Boolean) {
++        val dt = dtSec.coerceIn(0f, 0.1f)
++        if (dt <= 0f) return
++        val target = level.coerceIn(0f, 1f)
++        val rate = if (target >= needle) ATTACK_RATE else RELEASE_RATE
++        val alpha = (1f - exp((-dt * rate).toDouble()).toFloat()).coerceIn(0f, 1f)
++        if (target >= needle) {
++            val next = needle + (target - needle) * alpha
++            velocity = ((next - needle) / maxOf(dt, 0.004f)).coerceIn(0f, 3.5f) * 0.05f
++            needle = (next + velocity * dt).coerceIn(0f, 1f)
++        } else {
++            val damp = exp((-dt * 18f).toDouble()).toFloat()
++            velocity *= damp
++            needle = (needle + (target - needle) * alpha + velocity * dt).coerceIn(0f, 1f)
++        }
++        if (listening && target >= PEAK_THRESHOLD) {
++            peakGlow = 1f
++            peakHoldSec = PEAK_HOLD_SEC
++        } else if (peakHoldSec > 0f) {
++            peakHoldSec = (peakHoldSec - dt).coerceAtLeast(0f)
++            peakGlow = 1f
++        } else {
++            peakGlow = (peakGlow - dt * 3.2f).coerceIn(0f, 1f)
++        }
++    }
++
++    companion object {
++        const val ATTACK_RATE = 26f
++        const val RELEASE_RATE = 4.2f
++        const val PEAK_THRESHOLD = 0.78f
++        const val PEAK_HOLD_SEC = 0.22f
++        const val STATIC_NEEDLE = 0.42f
++    }
++}
++
++/** Hex+ › Circuit pulse: fixed pool of signal pulses travelling along PCB tracks, zero per-frame allocations. */
++internal class HexCircuitPulses(val capacity: Int = 12, val tracks: Int = 6) {
++    val track = IntArray(capacity)
++    val progress = FloatArray(capacity)
++    val strength = FloatArray(capacity)
++    val active = BooleanArray(capacity)
++    private var spawnDebt = 0f
++    private var serial = 0
++    private var next = 0
++    private var lastLevel = 0f
++
++    fun clear() {
++        active.fill(false)
++        progress.fill(0f)
++        strength.fill(0f)
++        spawnDebt = 0f
++        lastLevel = 0f
++    }
++
++    fun activeCount(): Int {
++        var count = 0
++        for (i in 0 until capacity) if (active[i]) count++
++        return count
++    }
++
++    fun step(dtSec: Float, level: Float, phase: SpeechPhase) {
++        val dt = dtSec.coerceIn(0f, 0.1f)
++        if (dt <= 0f) return
++        val clamped = level.coerceIn(0f, 1f)
++        val speed = 0.65f + 1.35f * clamped
++        for (i in 0 until capacity) {
++            if (!active[i]) continue
++            progress[i] += speed * dt
++            if (progress[i] >= 1f) {
++                active[i] = false
++                progress[i] = 0f
++                strength[i] = 0f
++            }
++        }
++        when (phase) {
++            SpeechPhase.Idle -> {
++                spawnDebt = 0f
++                lastLevel = 0f
++                return
++            }
++            SpeechPhase.Opening -> spawnDebt += dt * 1.4f
++            SpeechPhase.Transcribing -> spawnDebt += dt * 3.4f
++            SpeechPhase.Listening -> {
++                if (clamped > HexDictationFx.QUIET) {
++                    spawnDebt += dt * (2.4f + 14f * clamped)
++                }
++                if (clamped - lastLevel > 0.22f) spawnDebt += 1.4f
++            }
++        }
++        lastLevel = clamped
++        spawnDebt = spawnDebt.coerceAtMost(capacity.toFloat())
++        var guard = capacity
++        while (spawnDebt >= 1f && guard-- > 0) {
++            val pulseStrength = when (phase) {
++                SpeechPhase.Listening -> (0.45f + 0.55f * clamped).coerceIn(0f, 1f)
++                SpeechPhase.Transcribing -> 0.72f
++                else -> 0.5f
++            }
++            spawn(pulseStrength)
++            spawnDebt -= 1f
++        }
++        if (guard <= 0) spawnDebt = 0f
++    }
++
++    private fun spawn(pulseStrength: Float) {
++        var slot = next
++        for (k in 0 until capacity) {
++            val i = (next + k) % capacity
++            if (!active[i]) {
++                slot = i
++                break
++            }
++        }
++        next = (slot + 1) % capacity
++        val trackCount = maxOf(1, tracks)
++        track[slot] = ((HexDictationLook.seed(serial + 313) * trackCount).toInt()).coerceIn(0, trackCount - 1)
++        serial++
++        progress[slot] = 0f
++        strength[slot] = pulseStrength
++        active[slot] = true
++    }
++}
++
++/** Hex+ › Braun bars: per-column peak-hold cap heights (0..1) that snap up instantly, hold, then fall smoothly. */
++internal class HexPeakCaps(val capacity: Int = 32) {
++    val peak = FloatArray(capacity)
++    private val holdSec = FloatArray(capacity)
++
++    fun clear() {
++        peak.fill(0f)
++        holdSec.fill(0f)
++    }
++
++    /** Updates peak caps for [columnCount] columns sampled from [levels]. */
++    fun step(dtSec: Float, levels: FloatArray, columnCount: Int, listening: Boolean) {
++        val dt = dtSec.coerceIn(0f, 0.1f)
++        if (dt <= 0f) return
++        val cols = columnCount.coerceIn(0, capacity)
++        for (c in 0 until cols) {
++            val lvl = if (listening && levels.isNotEmpty()) {
++                val idx = HexDictationLook.historyIndex(c, cols, levels.size, HexDictationStyle.BraunBars)
++                levels[idx].coerceIn(0f, 1f)
++            } else {
++                0f
++            }
++            if (lvl >= peak[c]) {
++                peak[c] = lvl
++                holdSec[c] = if (lvl > 0f) HOLD_SEC else 0f
++            } else if (holdSec[c] > 0f) {
++                holdSec[c] = (holdSec[c] - dt).coerceAtLeast(0f)
++            } else {
++                peak[c] = (peak[c] - FALL_PER_SEC * dt).coerceAtLeast(0f)
++            }
++        }
++    }
++
++    companion object {
++        const val HOLD_SEC = 0.28f
++        const val FALL_PER_SEC = 1.15f
++    }
++}
++
++/** Hex+ › Hex pulse: fixed pool of concentric radial wavefronts expanding outward through the hex lattice. */
++internal class HexWaveRings(val capacity: Int = 6) {
++    /** Current ring radius in hex-ring units (0 = center cell, expands outward to [MAX_RING]). */
++    val radius = FloatArray(capacity)
++    /** 0..1 wave strength, fading as the ring expands. */
++    val strength = FloatArray(capacity)
++    private var cooldownSec = 0f
++    private var lastLevel = 0f
++    private var next = 0
++
++    fun clear() {
++        radius.fill(0f)
++        strength.fill(0f)
++        cooldownSec = 0f
++        lastLevel = 0f
++    }
++
++    fun activeCount(): Int {
++        var count = 0
++        for (i in 0 until capacity) if (strength[i] > 0.01f) count++
++        return count
++    }
++
++    fun step(dtSec: Float, level: Float, phase: SpeechPhase) {
++        val dt = dtSec.coerceIn(0f, 0.1f)
++        if (dt <= 0f) return
++        val clamped = level.coerceIn(0f, 1f)
++        for (i in 0 until capacity) {
++            if (strength[i] <= 0.01f) continue
++            radius[i] += EXPAND_SPEED * dt
++            if (radius[i] >= MAX_RING) {
++                radius[i] = 0f
++                strength[i] = 0f
++            }
++        }
++        cooldownSec = (cooldownSec - dt).coerceAtLeast(0f)
++        when (phase) {
++            SpeechPhase.Idle -> {
++                lastLevel = 0f
++                return
++            }
++            SpeechPhase.Opening -> if (cooldownSec <= 0f) {
++                spawn(0.5f)
++                cooldownSec = 0.95f
++            }
++            SpeechPhase.Transcribing -> if (cooldownSec <= 0f) {
++                spawn(0.72f)
++                cooldownSec = 0.65f
++            }
++            SpeechPhase.Listening -> if (clamped > HexDictationFx.QUIET && (cooldownSec <= 0f || clamped - lastLevel > 0.20f)) {
++                spawn((0.45f + 0.55f * clamped).coerceIn(0f, 1f))
++                cooldownSec = (0.42f - 0.24f * clamped).coerceAtLeast(0.16f)
++            }
++        }
++        lastLevel = clamped
++    }
++
++    /** Combined 0..1 wave energy at hex ring [ringDist]. */
++    fun energyAt(ringDist: Float): Float {
++        var energy = 0f
++        for (i in 0 until capacity) {
++            val s = strength[i]
++            if (s <= 0.01f) continue
++            val dist = abs(ringDist - radius[i])
++            if (dist < WAVE_WIDTH) {
++                val crest = 1f - dist / WAVE_WIDTH
++                val ringFade = (1f - radius[i] / MAX_RING).coerceIn(0f, 1f)
++                val e = s * crest * crest * (0.25f + 0.75f * ringFade)
++                if (e > energy) energy = e
++            }
++        }
++        return energy.coerceIn(0f, 1f)
++    }
++
++    private fun spawn(waveStrength: Float) {
++        var slot = next
++        for (k in 0 until capacity) {
++            val i = (next + k) % capacity
++            if (strength[i] <= 0.01f) {
++                slot = i
++                break
++            }
++        }
++        next = (slot + 1) % capacity
++        radius[slot] = 0f
++        strength[slot] = waveStrength
++    }
++
++    companion object {
++        const val MAX_RING = 6.5f
++        const val EXPAND_SPEED = 4.2f
++        const val WAVE_WIDTH = 1.1f
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+index 44cde78..bee1495 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+@@ -28,7 +28,23 @@ internal enum class HexDictationStyle {
+     /** Flickering flame tongues that rise with the voice. */
+     Flame,
+     /** Stars that link up one by one while you speak. */
+-    Constellation;
++    Constellation,
++    /** Nothing-inspired dot-matrix grid, white on dark with one red dot. */
++    GlyphMatrix,
++    /** Twin OP-1 spinning tape reels whose speed follows the voice. */
++    TapeReels,
++    /** Analog VU needle meter with fast-attack ballistics and a peak light. */
++    VuMeter,
++    /** Phosphor green CRT oscilloscope trace over a faint graticule grid. */
++    Oscilloscope,
++    /** Copper PCB traces with glowing signal pulses racing along them. */
++    CircuitPulse,
++    /** Dieter Rams inspired segmented Braun orange level bars with peak caps. */
++    BraunBars,
++    /** Shifting mercury silhouette with glossy chrome reflections. */
++    LiquidMetal,
++    /** Concentric honeycomb rings sending voice shockwaves outward from the center. */
++    HexPulse;
+ 
+     companion object {
+         fun matching(name: String?) = entries.firstOrNull { it.name == name } ?: Honeycomb
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+index b3b0b7f..1c1b1ee 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+@@ -126,6 +126,63 @@ internal object HexDictationMotion {
+ 
+ /** Hex+ › Opaque white for highlights. */
+ private const val FX_WHITE = 0xFFFFFFFF.toInt()
++/** Hex+ › ~60 fps frame cap so 120 Hz screens do not over-draw Canvas dictation styles. */
++private const val MIN_FRAME_MS = 15L
++
++// Hex+ › Signature hardware colour constants for industrial dictation styles (used when palette == Theme).
++private const val GLYPH_BG = 0xFF121214.toInt()
++private const val GLYPH_STROKE = 0xFF242428.toInt()
++private const val GLYPH_UNLIT = 0xFF2A2A2E.toInt()
++private const val GLYPH_WHITE = 0xFFF5F5F7.toInt()
++private const val GLYPH_RED = 0xFFD71921.toInt()
++private const val GLYPH_RED_HALO = 0xFFFF3B30.toInt()
++
++private const val OP1_DECK_BG = 0xFF1E1E20.toInt()
++private const val OP1_DECK_STROKE = 0xFF3A3A3E.toInt()
++private const val OP1_BLUE = 0xFF0088FF.toInt()
++private const val OP1_ORANGE = 0xFFFF5500.toInt()
++private const val OP1_WHITE = 0xFFF2F2F0.toInt()
++private const val OP1_TAPE = 0xFF8E8E93.toInt()
++private const val OP1_PACK = 0xFF2D2D30.toInt()
++private const val OP1_RIM = 0xFF5A5A5E.toInt()
++private const val OP1_HOLE = 0xFF141416.toInt()
++
++private const val VU_BEZEL = 0xFF1C1B1A.toInt()
++private const val VU_BEZEL_STROKE = 0xFF3D3A36.toInt()
++private const val VU_DIAL = 0xFFF3EAD8.toInt()
++private const val VU_GLOW = 0xFFFFE2B0.toInt()
++private const val VU_TICK = 0xFF2E2A27.toInt()
++private const val VU_RED = 0xFFD93025.toInt()
++private const val VU_NEEDLE = 0xFF1A1817.toInt()
++private const val VU_TIP = 0xFFFF5722.toInt()
++private const val VU_LED_DIM = 0xFF4A1C1C.toInt()
++private const val VU_LED_ON = 0xFFFF2A2A.toInt()
++private const val VU_LED_HALO = 0xFFFF6B6B.toInt()
++
++private const val SCOPE_BG = 0xFF07130B.toInt()
++private const val SCOPE_BEZEL = 0xFF193822.toInt()
++private const val SCOPE_GRID = 0xFF1F5C2E.toInt()
++private const val SCOPE_BLOOM = 0xFF2EE64B.toInt()
++private const val SCOPE_GREEN = 0xFF39FF14.toInt()
++
++private const val PCB_BG = 0xFF0B291B.toInt()
++private const val PCB_BORDER = 0xFF16472F.toInt()
++private const val PCB_COPPER = 0xFFB87333.toInt()
++private const val PCB_PAD = 0xFFD98A43.toInt()
++private const val PCB_HOLE = 0xFF071A11.toInt()
++private const val PCB_CHIP = 0xFF141816.toInt()
++private const val PCB_PULSE = 0xFF34F5A2.toInt()
++private const val PCB_HEAD = 0xFFFFE0A3.toInt()
++
++private const val BRAUN_BG = 0xFF1E1E1D.toInt()
++private const val BRAUN_BEZEL = 0xFF2B2B29.toInt()
++private const val BRAUN_UNLIT = 0xFF343432.toInt()
++private const val BRAUN_OFFWHITE = 0xFFE8E6DF.toInt()
++private const val BRAUN_ORANGE = 0xFFFF6A00.toInt()
++
++private const val CHROME_DARK = 0xFF2B3038.toInt()
++private const val CHROME_MID = 0xFF9EA7B4.toInt()
++private const val CHROME_LIGHT = 0xFFDCE2EC.toInt()
+ 
+ /** Hex+ › Lightweight Canvas-drawn dictation visualizer: pulsing nested Hex brand emblem plus a mic-reactive waveform in
+  * the chosen [HexDictationStyle] and [HexDictationPalette] (falling back to the classic dot scope when turned off).
+@@ -145,6 +202,7 @@ internal class HexScopeView(
+     private val wavePath = Path()
+     private val verts = FloatArray(12)
+     private val barRect = RectF()
++    private val trackPt = FloatArray(2)
+     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+         style = Paint.Style.STROKE
+@@ -172,6 +230,28 @@ internal class HexScopeView(
+     private var particleAspect = 4f
+     /** Constellation style: how much of the row has linked up. */
+     private var constellation = 0f
++    /** OP-1 tape reels: cumulative rotation angle in degrees, monotonically advancing. */
++    private var tapeAngleDeg = 0f
++    /** Retro VU meter: analog needle ballistics and peak LED hold/decay state. */
++    private val vuBallistics = HexVuBallistics()
++    /** Circuit pulse: fixed pool of pulses travelling along PCB traces. */
++    private val circuitPulses = HexCircuitPulses()
++    /** Braun bars: per-column peak-hold heights and hold timers. */
++    private val peakCaps = HexPeakCaps()
++    /** Last drawn column count for Braun bars so peak caps step in lockstep. */
++    private var braunColumns = 16
++    /** Hex pulse: fixed pool of outward-expanding hexagonal wavefront rings. */
++    private val hexRings = HexWaveRings()
++
++    private fun resetStyleState() {
++        particles.clear()
++        constellation = 0f
++        tapeAngleDeg = 0f
++        vuBallistics.clear()
++        circuitPulses.clear()
++        peakCaps.clear()
++        hexRings.clear()
++    }
+ 
+     /** Hex+ › Settings preview: listens to nothing and animates as if someone were talking. */
+     fun startDemo() {
+@@ -186,8 +266,7 @@ internal class HexScopeView(
+         targetLevel = 0f
+         liveLevel = 0f
+         classicTick = 0
+-        particles.clear()
+-        constellation = 0f
++        resetStyleState()
+         invalidate()
+     }
+ 
+@@ -201,8 +280,7 @@ internal class HexScopeView(
+             phaseSec = 0f
+             targetLevel = 0f
+             liveLevel = 0f
+-            particles.clear()
+-            constellation = 0f
++            resetStyleState()
+         }
+         syncTicker()
+         invalidate()
+@@ -271,7 +349,9 @@ internal class HexScopeView(
+                     return@addUpdateListener
+                 }
+                 val now = SystemClock.uptimeMillis()
+-                val dt = ((now - lastFrameMs).coerceIn(0L, 100L)) / 1000f
++                val elapsedMs = now - lastFrameMs
++                if (lastFrameMs != 0L && elapsedMs < MIN_FRAME_MS) return@addUpdateListener
++                val dt = (elapsedMs.coerceIn(0L, 100L)) / 1000f
+                 lastFrameMs = now
+                 phaseSec += dt
+                 if (demo) {
+@@ -292,6 +372,12 @@ internal class HexScopeView(
+                     HexDictationStyle.Particles -> particles.step(dt, particleLevel(), particleAspect)
+                     HexDictationStyle.Constellation -> constellation =
+                         HexDictationFx.constellationGrow(constellation, liveLevel, dt, phase == SpeechPhase.Listening)
++                    HexDictationStyle.TapeReels -> tapeAngleDeg =
++                        HexDictationFx.advanceReelAngle(tapeAngleDeg, reelDriveLevel(), dt)
++                    HexDictationStyle.VuMeter -> vuBallistics.step(dt, vuDriveLevel(), phase == SpeechPhase.Listening)
++                    HexDictationStyle.CircuitPulse -> circuitPulses.step(dt, liveLevel, phase)
++                    HexDictationStyle.BraunBars -> peakCaps.step(dt, smoothLevels, braunColumns, phase == SpeechPhase.Listening)
++                    HexDictationStyle.HexPulse -> hexRings.step(dt, liveLevel, phase)
+                     else -> Unit
+                 }
+                 invalidate()
+@@ -308,7 +394,11 @@ internal class HexScopeView(
+         }
+         val animated = HexDictationMotion.shouldAnimate(KeyMotion.animationsEnabled(), phase)
+         if (!animated && ticker != null) stopAnimation()
+-        style = prefs.hexDictationStyle
++        val nextStyle = prefs.hexDictationStyle
++        if (nextStyle != style) {
++            style = nextStyle
++            resetStyleState()
++        }
+         palette = prefs.hexDictationPalette
+         // Colours hold still with animations off.
+         colorSec = if (animated) phaseSec else 0f
+@@ -341,6 +431,14 @@ internal class HexScopeView(
+             HexDictationStyle.Particles -> drawParticles(canvas, waveStartX, endX, cy, density, animated)
+             HexDictationStyle.Flame -> drawFlame(canvas, waveStartX, endX, cy, density, animated)
+             HexDictationStyle.Constellation -> drawConstellation(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.GlyphMatrix -> drawGlyphMatrix(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.TapeReels -> drawTapeReels(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.VuMeter -> drawVuMeter(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.Oscilloscope -> drawOscilloscope(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.CircuitPulse -> drawCircuitPulse(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.BraunBars -> drawBraunBars(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.LiquidMetal -> drawLiquidMetal(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.HexPulse -> drawHexPulse(canvas, waveStartX, endX, cy, density, animated)
+         }
+     }
+ 
+@@ -352,9 +450,30 @@ internal class HexScopeView(
+         SpeechPhase.Idle -> 0f
+     }
+ 
++    /** OP-1 tape reels: slow spool-up when opening, voice-driven while listening, steady seek while transcribing. */
++    private fun reelDriveLevel() = when (phase) {
++        SpeechPhase.Listening -> liveLevel
++        SpeechPhase.Transcribing -> 0.62f
++        SpeechPhase.Opening -> 0.04f
++        SpeechPhase.Idle -> 0f
++    }
++
++    /** Retro VU meter: soft standby when opening, voice-driven while listening, calm mid-scale sway when transcribing. */
++    private fun vuDriveLevel() = when (phase) {
++        SpeechPhase.Listening -> liveLevel
++        SpeechPhase.Transcribing -> 0.50f + 0.05f * sin(phaseSec * 4.5f)
++        SpeechPhase.Opening -> 0.15f
++        SpeechPhase.Idle -> 0f
++    }
++
+     /** The palette's colour at [t] across the waveform (0 by the emblem, 1 at the far end). */
+     private fun tint(t: Float) = HexDictationLook.color(palette, t, colorSec, accentColor, inkColor)
+ 
++    /** Hardware-styled visualizers keep their signature colours on the default [Theme] palette and adopt [tint] when
++     * the user explicitly selects another palette. */
++    private fun hardwareColor(defaultRgb: Int, t: Float) =
++        if (palette == HexDictationPalette.Theme) defaultRgb else tint(t)
++
+     /** History level for column [col] of [columns], 0 with animations off. */
+     private fun columnLevel(col: Int, columns: Int, animated: Boolean): Float {
+         if (!animated) return 0f
+@@ -728,6 +847,920 @@ internal class HexScopeView(
+ 
+     private fun starY(i: Int, cy: Float, room: Float) = cy + (HexDictationLook.seed(i + 57) * 2f - 1f) * room
+ 
++    /** Draws a rounded dark instrument housing plate into [barRect] so hardware styles keep high contrast on all themes. */
++    private fun drawPanelBacking(
++        canvas: Canvas,
++        left: Float,
++        top: Float,
++        right: Float,
++        bottom: Float,
++        radius: Float,
++        fillColor: Int,
++        strokeColor: Int,
++        density: Float,
++    ) {
++        barRect.set(left, top, right, bottom)
++        fillPaint.color = fillColor
++        fillPaint.alpha = 255
++        canvas.drawRoundRect(barRect, radius, radius, fillPaint)
++        strokePaint.strokeWidth = density * 1f
++        strokePaint.color = strokeColor
++        strokePaint.alpha = 220
++        canvas.drawRoundRect(barRect, radius, radius, strokePaint)
++    }
++
++    /** 1. Nothing Glyph matrix: dot-matrix grid lighting up with voice, white on dark with strictly one red dot. */
++    private fun drawGlyphMatrix(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val w = endX - startX
++        val padY = density * (if (stageMode) 4f else 2f)
++        val top = padY
++        val bottom = height - padY
++        val h = (bottom - top).coerceAtLeast(density * 12f)
++        val corner = if (stageMode) density * 14f else minOf(h / 2f, density * 12f)
++        drawPanelBacking(canvas, startX, top, endX, bottom, corner, GLYPH_BG, GLYPH_STROKE, density)
++
++        val insetX = density * (if (stageMode) 10f else 8f)
++        val insetY = density * (if (stageMode) 10f else 4f)
++        val innerW = (w - insetX * 2f).coerceAtLeast(density * 8f)
++        val innerH = (h - insetY * 2f).coerceAtLeast(density * 8f)
++
++        val rows: Int
++        val cols: Int
++        if (stageMode) {
++            val pitch = minOf(innerW / 10.5f, innerH / 16f).coerceIn(density * 7.5f, density * 14f)
++            cols = (innerW / pitch).toInt().coerceIn(7, 13)
++            rows = (innerH / pitch).toInt().coerceIn(9, 19)
++        } else {
++            rows = if (innerH >= density * 64f) 9 else 5
++            val step = maxOf(innerH / rows.toFloat(), density * 4.8f)
++            cols = (innerW / step).toInt().coerceIn(6, 40)
++        }
++
++        val stepX = innerW / cols.toFloat()
++        val stepY = innerH / rows.toFloat()
++        val baseDotR = minOf(stepX, stepY) * 0.30f
++        val level = if (animated) liveLevel else 0f
++        val redBright = HexDictationFx.glyphRedDotBrightness(level, phaseSec, animated)
++
++        for (r in 0 until rows) {
++            val py = top + insetY + (r + 0.5f) * stepY
++            for (c in 0 until cols) {
++                val px = startX + insetX + (c + 0.5f) * stepX
++                if (HexDictationFx.glyphIsRedDot(c, r, cols, rows)) {
++                    fillPaint.color = GLYPH_RED_HALO
++                    fillPaint.alpha = (45 + 115 * redBright).roundToInt().coerceIn(0, 255)
++                    canvas.drawCircle(px, py, baseDotR * (1.35f + 0.35f * redBright), fillPaint)
++                    fillPaint.color = GLYPH_RED
++                    fillPaint.alpha = (180 + 75 * redBright).roundToInt().coerceIn(0, 255)
++                    canvas.drawCircle(px, py, baseDotR * (0.98f + 0.16f * redBright), fillPaint)
++                    continue
++                }
++                val colLvl = columnLevel(c, cols, animated)
++                val bright = HexDictationFx.glyphDotBrightness(
++                    col = c,
++                    row = r,
++                    cols = cols,
++                    rows = rows,
++                    colLevel = colLvl,
++                    liveLevel = level,
++                    phaseSec = phaseSec,
++                    stageMode = stageMode,
++                    animated = animated,
++                    phase = phase,
++                )
++                val litColor = hardwareColor(GLYPH_WHITE, colFraction(c, cols))
++                fillPaint.color = HexDictationMotion.blendColor(GLYPH_UNLIT, litColor, bright)
++                fillPaint.alpha = (185 + 70 * bright).roundToInt().coerceIn(0, 255)
++                canvas.drawCircle(px, py, baseDotR * (0.84f + 0.28f * bright), fillPaint)
++            }
++        }
++    }
++
++    /** 2. OP-1 tape reels: twin spinning spools whose speed tracks voice level in Teenage Engineering accents. */
++    private fun drawTapeReels(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val w = endX - startX
++        val padY = density * (if (stageMode) 4f else 2f)
++        val top = padY
++        val bottom = height - padY
++        val h = (bottom - top).coerceAtLeast(density * 16f)
++        val corner = if (stageMode) density * 14f else minOf(h / 2f, density * 12f)
++        drawPanelBacking(canvas, startX, top, endX, bottom, corner, OP1_DECK_BG, OP1_DECK_STROKE, density)
++
++        val cx = (startX + endX) / 2f
++        val stacked = stageMode && h > w * 1.15f
++        val leftAccent = hardwareColor(OP1_BLUE, 0f)
++        val rightAccent = hardwareColor(OP1_ORANGE, 1f)
++        val angle1 = if (animated) tapeAngleDeg else 15f
++        val angle2 = if (animated) (tapeAngleDeg + 30f) % 360f else 45f
++        val pack1 = HexDictationFx.tapePackFraction(0, phaseSec, animated)
++        val pack2 = HexDictationFx.tapePackFraction(1, phaseSec, animated)
++
++        if (stacked) {
++            val outerR = minOf(w * 0.34f, h * 0.185f)
++            val r1y = top + h * 0.24f
++            val r2y = bottom - h * 0.24f
++            val tapeHalf = outerR * 0.72f
++            strokePaint.strokeWidth = density * 1.4f
++            strokePaint.color = OP1_TAPE
++            strokePaint.alpha = 185
++            canvas.drawLine(cx - tapeHalf, r1y, cx - tapeHalf, r2y, strokePaint)
++            canvas.drawLine(cx + tapeHalf, r1y, cx + tapeHalf, r2y, strokePaint)
++
++            // Travelling transport ticks along vertical tape tracks.
++            val travel = if (animated) ((tapeAngleDeg / 360f) % 1f) else 0.25f
++            val span = (r2y - r1y).coerceAtLeast(1f)
++            fillPaint.color = OP1_WHITE
++            fillPaint.alpha = 200
++            for (k in 0 until 4) {
++                val frac = (k / 4f + travel) % 1f
++                val ty = r1y + frac * span
++                canvas.drawCircle(cx - tapeHalf, ty, density * 1.1f, fillPaint)
++                canvas.drawCircle(cx + tapeHalf, r2y - frac * span, density * 1.1f, fillPaint)
++            }
++
++            // Central OP-1 segmented level bar between the two reels.
++            val barW = w * 0.62f
++            val barH = density * 6f
++            val segs = 10
++            val segStep = barW / segs
++            val lvl = if (animated) liveLevel else 0.45f
++            val lit = (lvl * segs).roundToInt().coerceIn(0, segs)
++            for (s in 0 until segs) {
++                val sx = cx - barW / 2f + s * segStep + density * 1f
++                barRect.set(sx, cy - barH / 2f, sx + segStep - density * 2f, cy + barH / 2f)
++                fillPaint.color = when {
++                    s >= lit -> OP1_DECK_STROKE
++                    s < 4 -> leftAccent
++                    s < 7 -> OP1_WHITE
++                    else -> rightAccent
++                }
++                fillPaint.alpha = if (s < lit) 245 else 140
++                canvas.drawRoundRect(barRect, density * 1.5f, density * 1.5f, fillPaint)
++            }
++
++            drawOneTapeReel(canvas, cx, r1y, outerR, pack1, leftAccent, angle1, density)
++            drawOneTapeReel(canvas, cx, r2y, outerR, pack2, rightAccent, angle2, density)
++        } else {
++            val outerR = minOf(h * 0.40f, w * 0.145f)
++            val spanHalf = minOf(w * 0.30f, w / 2f - outerR - density * 6f).coerceAtLeast(outerR * 1.25f)
++            val r1x = cx - spanHalf
++            val r2x = cx + spanHalf
++            val tapeYOff = outerR * 0.72f
++            strokePaint.strokeWidth = density * 1.3f
++            strokePaint.color = OP1_TAPE
++            strokePaint.alpha = 185
++            canvas.drawLine(r1x, cy - tapeYOff, r2x, cy - tapeYOff, strokePaint)
++            canvas.drawLine(r1x, cy + tapeYOff, r2x, cy + tapeYOff, strokePaint)
++
++            val travel = if (animated) ((tapeAngleDeg / 360f) % 1f) else 0.25f
++            val span = (r2x - r1x).coerceAtLeast(1f)
++            fillPaint.color = OP1_WHITE
++            fillPaint.alpha = 200
++            for (k in 0 until 4) {
++                val frac = (k / 4f + travel) % 1f
++                canvas.drawCircle(r1x + frac * span, cy - tapeYOff, density * 1f, fillPaint)
++                canvas.drawCircle(r2x - frac * span, cy + tapeYOff, density * 1f, fillPaint)
++            }
++
++            // Small OP-1 indicator dots flanking the tape window (or mini meter in tall VoiceBar).
++            if (h >= density * 68f) {
++                val meterW = (r2x - r1x - outerR * 2.2f).coerceAtLeast(density * 24f)
++                val segs = 8
++                val segStep = meterW / segs
++                val lvl = if (animated) liveLevel else 0.45f
++                val lit = (lvl * segs).roundToInt().coerceIn(0, segs)
++                for (s in 0 until segs) {
++                    val sx = cx - meterW / 2f + s * segStep + density * 1f
++                    barRect.set(sx, cy - density * 3f, sx + segStep - density * 2f, cy + density * 3f)
++                    fillPaint.color = when {
++                        s >= lit -> OP1_DECK_STROKE
++                        s < 3 -> leftAccent
++                        s < 6 -> OP1_WHITE
++                        else -> rightAccent
++                    }
++                    fillPaint.alpha = if (s < lit) 245 else 140
++                    canvas.drawRoundRect(barRect, density * 1.2f, density * 1.2f, fillPaint)
++                }
++            } else {
++                val dotR = density * 2f
++                val lvl = if (animated) liveLevel else 0.4f
++                fillPaint.color = leftAccent
++                fillPaint.alpha = (130 + 125 * lvl).roundToInt().coerceIn(0, 255)
++                canvas.drawCircle(cx - density * 5f, cy, dotR, fillPaint)
++                fillPaint.color = rightAccent
++                fillPaint.alpha = (130 + 125 * lvl).roundToInt().coerceIn(0, 255)
++                canvas.drawCircle(cx + density * 5f, cy, dotR, fillPaint)
++            }
++
++            drawOneTapeReel(canvas, r1x, cy, outerR, pack1, leftAccent, angle1, density)
++            drawOneTapeReel(canvas, r2x, cy, outerR, pack2, rightAccent, angle2, density)
++        }
++    }
++
++    private fun drawOneTapeReel(
++        canvas: Canvas,
++        cx: Float,
++        cy: Float,
++        outerR: Float,
++        packFraction: Float,
++        accent: Int,
++        angleDeg: Float,
++        density: Float,
++    ) {
++        // Magnetic tape pack wound on the spool.
++        fillPaint.color = OP1_PACK
++        fillPaint.alpha = 255
++        canvas.drawCircle(cx, cy, outerR * packFraction, fillPaint)
++
++        // Outer flanged rim.
++        strokePaint.strokeWidth = density * 1.25f
++        strokePaint.color = OP1_RIM
++        strokePaint.alpha = 230
++        canvas.drawCircle(cx, cy, outerR, strokePaint)
++
++        // OP-1 signature coloured hub ring.
++        val hubRingR = outerR * 0.48f
++        strokePaint.strokeWidth = maxOf(density * 1.6f, outerR * 0.14f)
++        strokePaint.color = accent
++        strokePaint.alpha = 245
++        canvas.drawCircle(cx, cy, hubRingR, strokePaint)
++
++        // Three rotating off-white spokes.
++        strokePaint.strokeWidth = maxOf(density * 1.4f, outerR * 0.11f)
++        strokePaint.color = OP1_WHITE
++        strokePaint.alpha = 245
++        val innerSpoke = outerR * 0.18f
++        val outerSpoke = outerR * 0.84f
++        val baseRad = angleDeg * (PI / 180.0)
++        for (i in 0 until 3) {
++            val rad = baseRad + i * (2.0 * PI / 3.0)
++            val dx = cos(rad).toFloat()
++            val dy = sin(rad).toFloat()
++            canvas.drawLine(cx + dx * innerSpoke, cy + dy * innerSpoke, cx + dx * outerSpoke, cy + dy * outerSpoke, strokePaint)
++        }
++
++        // White center cap and dark spindle hole.
++        fillPaint.color = OP1_WHITE
++        fillPaint.alpha = 255
++        canvas.drawCircle(cx, cy, outerR * 0.24f, fillPaint)
++        fillPaint.color = OP1_HOLE
++        fillPaint.alpha = 255
++        canvas.drawCircle(cx, cy, outerR * 0.11f, fillPaint)
++    }
++
++    /** 3. Retro VU meter: analog needle with fast-attack, slow-release ballistics and a red peak light. */
++    private fun drawVuMeter(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val w = endX - startX
++        val needleVal = if (animated) vuBallistics.needle else HexVuBallistics.STATIC_NEEDLE
++        val peakGlow = if (animated) vuBallistics.peakGlow else 0f
++
++        val bezelTop: Float
++        val bezelBottom: Float
++        if (stageMode) {
++            val cabH = minOf(height * 0.62f, w * 1.15f).coerceAtLeast(density * 68f)
++            bezelTop = (cy - cabH * 0.56f).coerceAtLeast(density * 6f)
++            bezelBottom = bezelTop + cabH
++        } else {
++            bezelTop = density * 2f
++            bezelBottom = height - density * 2f
++        }
++        val bezelH = (bezelBottom - bezelTop).coerceAtLeast(density * 20f)
++        val bezelCorner = if (stageMode) density * 12f else minOf(bezelH * 0.35f, density * 10f)
++        drawPanelBacking(canvas, startX, bezelTop, endX, bezelBottom, bezelCorner, VU_BEZEL, VU_BEZEL_STROKE, density)
++
++        // Warm backlit cream dial face inside bezel.
++        val inset = density * (if (stageMode) 5f else 2.5f)
++        val dialL = startX + inset
++        val dialT = bezelTop + inset
++        val dialR = endX - inset
++        val dialB = bezelBottom - inset
++        val dialW = (dialR - dialL).coerceAtLeast(density * 12f)
++        val dialH = (dialB - dialT).coerceAtLeast(density * 12f)
++        val dialCorner = (bezelCorner - inset * 0.6f).coerceAtLeast(density * 4f)
++
++        barRect.set(dialL, dialT, dialR, dialB)
++        fillPaint.color = VU_DIAL
++        fillPaint.alpha = 255
++        canvas.drawRoundRect(barRect, dialCorner, dialCorner, fillPaint)
++        fillPaint.color = VU_GLOW
++        fillPaint.alpha = (35 + 65 * needleVal).roundToInt().coerceIn(0, 255)
++        canvas.drawRoundRect(barRect, dialCorner, dialCorner, fillPaint)
++
++        val dialCx = (dialL + dialR) / 2f
++        val maxSweep = if (stageMode) 42f else if (dialH >= density * 56f) 40f else 33f
++        val pivotY = dialB + dialH * (if (stageMode) 0.44f else 0.78f)
++        val arcR = minOf(pivotY - (dialT + dialH * 0.24f), dialW * 0.56f / sin(maxSweep * PI / 180.0).toFloat())
++
++        // Scale arc (normal zone + red overdrive zone).
++        barRect.set(dialCx - arcR, pivotY - arcR, dialCx + arcR, pivotY + arcR)
++        strokePaint.strokeWidth = density * (if (stageMode) 1.8f else 1.2f)
++        strokePaint.color = VU_TICK
++        strokePaint.alpha = 210
++        val redSplitDeg = maxSweep * 0.44f
++        canvas.drawArc(barRect, -90f - maxSweep, maxSweep + redSplitDeg, false, strokePaint)
++        strokePaint.strokeWidth = density * (if (stageMode) 2.6f else 1.8f)
++        strokePaint.color = VU_RED
++        strokePaint.alpha = 235
++        canvas.drawArc(barRect, -90f + redSplitDeg, maxSweep - redSplitDeg, false, strokePaint)
++
++        // Graduated scale ticks along the arc.
++        val ticks = if (stageMode) 13 else 11
++        val tickMajor = maxOf(density * 4.5f, dialH * 0.14f)
++        val tickMinor = tickMajor * 0.55f
++        for (i in 0 until ticks) {
++            val frac = i.toFloat() / (ticks - 1).toFloat()
++            val deg = (-maxSweep + frac * 2f * maxSweep)
++            val rad = (deg - 90f) * (PI / 180.0)
++            val dx = cos(rad).toFloat()
++            val dy = sin(rad).toFloat()
++            val isMajor = i % 2 == 0
++            val len = if (isMajor) tickMajor else tickMinor
++            strokePaint.strokeWidth = density * (if (isMajor) 1.3f else 0.9f)
++            strokePaint.color = if (frac >= 0.72f) VU_RED else VU_TICK
++            strokePaint.alpha = 220
++            canvas.drawLine(
++                dialCx + dx * (arcR - len * 0.2f),
++                pivotY + dy * (arcR - len * 0.2f),
++                dialCx + dx * (arcR + len * 0.8f),
++                pivotY + dy * (arcR + len * 0.8f),
++                strokePaint,
++            )
++        }
++
++        // Clipped needle + pivot cap inside the meter glass.
++        val needleDeg = HexDictationFx.vuNeedleAngleDeg(needleVal, maxSweep, animated)
++        val needleRad = (needleDeg - 90f) * (PI / 180.0)
++        val ndx = cos(needleRad).toFloat()
++        val ndy = sin(needleRad).toFloat()
++        val needleLen = arcR + tickMajor * 0.55f
++        val tipStart = needleLen * 0.78f
++
++        canvas.save()
++        canvas.clipRect(dialL, dialT, dialR, dialB)
++        strokePaint.strokeWidth = density * (if (stageMode) 2.2f else 1.6f)
++        strokePaint.color = hardwareColor(VU_NEEDLE, needleVal)
++        strokePaint.alpha = 245
++        canvas.drawLine(dialCx, pivotY, dialCx + ndx * tipStart, pivotY + ndy * tipStart, strokePaint)
++        strokePaint.color = if (palette == HexDictationPalette.Theme) VU_TIP else tint(1f)
++        strokePaint.alpha = 255
++        canvas.drawLine(dialCx + ndx * tipStart, pivotY + ndy * tipStart, dialCx + ndx * needleLen, pivotY + ndy * needleLen, strokePaint)
++        fillPaint.color = VU_BEZEL
++        fillPaint.alpha = 255
++        canvas.drawCircle(dialCx, dialB + density * 2f, density * (if (stageMode) 9f else 5.5f), fillPaint)
++        canvas.restore()
++
++        // Peak overdrive LED in upper-right corner of the dial.
++        val ledR = density * (if (stageMode) 4f else 2.6f)
++        val ledX = dialR - ledR * 2.1f
++        val ledY = dialT + ledR * 2.1f
++        if (peakGlow > 0.02f) {
++            fillPaint.color = VU_LED_HALO
++            fillPaint.alpha = (150 * peakGlow).roundToInt().coerceIn(0, 255)
++            canvas.drawCircle(ledX, ledY, ledR * 2.1f, fillPaint)
++        }
++        fillPaint.color = HexDictationMotion.blendColor(VU_LED_DIM, VU_LED_ON, peakGlow)
++        fillPaint.alpha = 255
++        canvas.drawCircle(ledX, ledY, ledR, fillPaint)
++
++        // Stage mode: slim analog ballistics sub-bar below the VU cabinet.
++        if (stageMode && bezelBottom + density * 16f < height) {
++            val barTop = bezelBottom + density * 10f
++            val barH = density * 5f
++            barRect.set(startX + density * 4f, barTop, endX - density * 4f, barTop + barH)
++            fillPaint.color = VU_BEZEL
++            fillPaint.alpha = 210
++            canvas.drawRoundRect(barRect, barH / 2f, barH / 2f, fillPaint)
++            val fillW = ((endX - startX - density * 8f) * needleVal).coerceAtLeast(barH)
++            barRect.set(startX + density * 4f, barTop, startX + density * 4f + fillW, barTop + barH)
++            fillPaint.color = if (needleVal >= HexVuBallistics.PEAK_THRESHOLD) VU_RED else hardwareColor(VU_TIP, needleVal)
++            fillPaint.alpha = 235
++            canvas.drawRoundRect(barRect, barH / 2f, barH / 2f, fillPaint)
++        }
++    }
++
++    /** 4. Oscilloscope: phosphor green CRT waveform over a faint graticule grid. */
++    private fun drawOscilloscope(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val w = endX - startX
++        val padY = density * (if (stageMode) 4f else 2f)
++        val top = padY
++        val bottom = height - padY
++        val h = (bottom - top).coerceAtLeast(density * 14f)
++        val corner = if (stageMode) density * 14f else minOf(h / 2f, density * 10f)
++        drawPanelBacking(canvas, startX, top, endX, bottom, corner, SCOPE_BG, SCOPE_BEZEL, density)
++
++        val insetX = density * (if (stageMode) 7f else 6f)
++        val insetY = density * (if (stageMode) 8f else 3f)
++        val innerL = startX + insetX
++        val innerR = endX - insetX
++        val innerT = top + insetY
++        val innerB = bottom - insetY
++        val innerW = (innerR - innerL).coerceAtLeast(density * 8f)
++        val innerH = (innerB - innerT).coerceAtLeast(density * 8f)
++
++        // Graticule grid.
++        val vDivs = if (stageMode) 6 else if (innerH >= density * 64f) 10 else 6
++        val hDivs = if (stageMode) 10 else if (innerH >= density * 64f) 4 else 2
++        strokePaint.strokeWidth = density * 0.7f
++        strokePaint.color = SCOPE_GRID
++        strokePaint.alpha = 75
++        for (i in 1 until vDivs) {
++            val gx = innerL + innerW * (i.toFloat() / vDivs.toFloat())
++            canvas.drawLine(gx, innerT, gx, innerB, strokePaint)
++        }
++        for (j in 1 until hDivs) {
++            val gy = innerT + innerH * (j.toFloat() / hDivs.toFloat())
++            canvas.drawLine(innerL, gy, innerR, gy, strokePaint)
++        }
++        // Center horizontal graticule axis with small tick marks.
++        strokePaint.alpha = 115
++        canvas.drawLine(innerL, cy, innerR, cy, strokePaint)
++        val tickHalf = density * 2f
++        for (i in 1 until vDivs * 2) {
++            val tx = innerL + innerW * (i.toFloat() / (vDivs * 2).toFloat())
++            canvas.drawLine(tx, cy - tickHalf, tx, cy + tickHalf, strokePaint)
++        }
++
++        val segments = (innerW / (density * 2.5f)).toInt().coerceIn(28, 96)
++        val ampMax = innerH * 0.42f
++
++        // Stage mode faint phosphor persistence afterglow trace.
++        if (stageMode && animated) {
++            buildScopeWavePath(innerL, innerW, cy, ampMax, segments, phaseSec - 0.14f, animated = true)
++            strokePaint.strokeWidth = density * 2.2f
++            strokePaint.color = hardwareColor(SCOPE_BLOOM, 0.25f)
++            strokePaint.alpha = 52
++            canvas.drawPath(wavePath, strokePaint)
++        }
++
++        // Main trace in 3 phosphor layers: outer bloom, neon green core, hot center hairline.
++        buildScopeWavePath(innerL, innerW, cy, ampMax, segments, phaseSec, animated)
++        strokePaint.strokeWidth = density * (if (stageMode) 5.5f else 4.2f)
++        strokePaint.color = hardwareColor(SCOPE_BLOOM, 0.3f)
++        strokePaint.alpha = 65
++        canvas.drawPath(wavePath, strokePaint)
++
++        val mainTraceColor = hardwareColor(SCOPE_GREEN, 0.6f)
++        strokePaint.strokeWidth = density * (if (stageMode) 2.1f else 1.7f)
++        strokePaint.color = mainTraceColor
++        strokePaint.alpha = 235
++        canvas.drawPath(wavePath, strokePaint)
++
++        strokePaint.strokeWidth = density * 0.8f
++        strokePaint.color = HexDictationMotion.blendColor(mainTraceColor, FX_WHITE, 0.72f)
++        strokePaint.alpha = 205
++        canvas.drawPath(wavePath, strokePaint)
++
++        if (stageMode) {
++            fillPaint.color = mainTraceColor
++            fillPaint.alpha = 180
++            canvas.drawCircle(innerR, cy, density * 2.2f, fillPaint)
++            fillPaint.color = FX_WHITE
++            fillPaint.alpha = 220
++            canvas.drawCircle(innerR, cy, density * 1f, fillPaint)
++        }
++    }
++
++    private fun buildScopeWavePath(
++        innerL: Float,
++        innerW: Float,
++        cy: Float,
++        ampMax: Float,
++        segments: Int,
++        timeSec: Float,
++        animated: Boolean,
++    ) {
++        wavePath.rewind()
++        for (i in 0..segments) {
++            val u = i.toFloat() / segments.toFloat()
++            val colLvl = when {
++                !animated -> 0f
++                phase == SpeechPhase.Listening -> columnLevel(i, segments + 1, animated = true)
++                phase == SpeechPhase.Transcribing -> 0.42f
++                phase == SpeechPhase.Opening -> 0.16f
++                else -> 0f
++            }
++            val sample = HexDictationFx.oscilloscopeSample(u, colLvl, timeSec, animated)
++            val x = innerL + u * innerW
++            val y = cy - sample * ampMax
++            if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
++        }
++    }
++
++    /** 5. Circuit pulse: copper PCB traces with glowing signal pulses racing along them. */
++    private fun drawCircuitPulse(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val w = endX - startX
++        val padY = density * (if (stageMode) 4f else 2f)
++        val top = padY
++        val bottom = height - padY
++        val h = (bottom - top).coerceAtLeast(density * 14f)
++        val corner = if (stageMode) density * 14f else minOf(h / 2f, density * 10f)
++        drawPanelBacking(canvas, startX, top, endX, bottom, corner, PCB_BG, PCB_BORDER, density)
++
++        val insetX = density * (if (stageMode) 6f else 5f)
++        val insetY = density * (if (stageMode) 6f else 3f)
++        val innerL = startX + insetX
++        val innerT = top + insetY
++        val innerW = (w - insetX * 2f).coerceAtLeast(density * 8f)
++        val innerH = (h - insetY * 2f).coerceAtLeast(density * 8f)
++        val trackCount = if (stageMode) 6 else if (innerH >= density * 64f) 5 else 3
++
++        // Draw static copper PCB tracks and solder vias.
++        strokePaint.strokeWidth = density * (if (stageMode) 1.8f else 1.4f)
++        strokePaint.color = PCB_COPPER
++        strokePaint.alpha = 165
++        val viaR = density * (if (stageMode) 3.2f else 2.1f)
++        for (t in 0 until trackCount) {
++            val k1 = if (stageMode) 0.25f else 0.30f + 0.09f * (t % 3)
++            val k2 = if (stageMode) 0.60f else k1 + 0.14f
++            wavePath.rewind()
++            HexDictationFx.circuitTrackPoint(t, trackCount, 0f, stageMode, trackPt)
++            val x0 = innerL + trackPt[0] * innerW
++            val y0 = innerT + trackPt[1] * innerH
++            wavePath.moveTo(x0, y0)
++            HexDictationFx.circuitTrackPoint(t, trackCount, k1, stageMode, trackPt)
++            wavePath.lineTo(innerL + trackPt[0] * innerW, innerT + trackPt[1] * innerH)
++            HexDictationFx.circuitTrackPoint(t, trackCount, k2, stageMode, trackPt)
++            wavePath.lineTo(innerL + trackPt[0] * innerW, innerT + trackPt[1] * innerH)
++            HexDictationFx.circuitTrackPoint(t, trackCount, 1f, stageMode, trackPt)
++            val x3 = innerL + trackPt[0] * innerW
++            val y3 = innerT + trackPt[1] * innerH
++            wavePath.lineTo(x3, y3)
++            canvas.drawPath(wavePath, strokePaint)
++
++            // Solder vias at track ends.
++            drawPcbVia(canvas, x0, y0, viaR)
++            drawPcbVia(canvas, x3, y3, viaR)
++        }
++
++        // Stage mode: central Hex IC chip anchoring the 6 radiating copper traces.
++        if (stageMode) {
++            val cx = innerL + innerW * 0.5f
++            val chipR = minOf(innerW * 0.22f, innerH * 0.105f).coerceAtLeast(density * 14f)
++            buildHexPath(cx, cy, chipR, 0f)
++            fillPaint.color = PCB_CHIP
++            fillPaint.alpha = 255
++            canvas.drawPath(hexPath, fillPaint)
++            strokePaint.strokeWidth = density * 1.6f
++            strokePaint.color = PCB_PAD
++            strokePaint.alpha = 235
++            canvas.drawPath(hexPath, strokePaint)
++            buildHexPath(cx, cy, chipR * 0.45f, 0f)
++            strokePaint.strokeWidth = density * 1.1f
++            strokePaint.color = hardwareColor(PCB_PULSE, 0.5f)
++            strokePaint.alpha = (95 + 150 * (if (animated) liveLevel else 0.45f)).roundToInt().coerceIn(0, 255)
++            canvas.drawPath(hexPath, strokePaint)
++        }
++
++        // Active glowing signal pulses racing along the copper tracks.
++        if (!animated) {
++            drawOneCircuitPulse(canvas, 0, trackCount, 0.28f, 0.8f, innerL, innerT, innerW, innerH, density)
++            drawOneCircuitPulse(canvas, 1 % trackCount, trackCount, 0.56f, 0.85f, innerL, innerT, innerW, innerH, density)
++            drawOneCircuitPulse(canvas, 2 % trackCount, trackCount, 0.80f, 0.75f, innerL, innerT, innerW, innerH, density)
++            return
++        }
++        for (i in 0 until circuitPulses.capacity) {
++            if (!circuitPulses.active[i]) continue
++            drawOneCircuitPulse(
++                canvas = canvas,
++                trackIndex = circuitPulses.track[i] % trackCount,
++                trackCount = trackCount,
++                progress = circuitPulses.progress[i],
++                strength = circuitPulses.strength[i],
++                innerL = innerL,
++                innerT = innerT,
++                innerW = innerW,
++                innerH = innerH,
++                density = density,
++            )
++        }
++    }
++
++    private fun drawPcbVia(canvas: Canvas, x: Float, y: Float, radius: Float) {
++        fillPaint.color = PCB_PAD
++        fillPaint.alpha = 235
++        canvas.drawCircle(x, y, radius, fillPaint)
++        fillPaint.color = PCB_HOLE
++        fillPaint.alpha = 255
++        canvas.drawCircle(x, y, radius * 0.48f, fillPaint)
++    }
++
++    private fun drawOneCircuitPulse(
++        canvas: Canvas,
++        trackIndex: Int,
++        trackCount: Int,
++        progress: Float,
++        strength: Float,
++        innerL: Float,
++        innerT: Float,
++        innerW: Float,
++        innerH: Float,
++        density: Float,
++    ) {
++        val tailLen = 0.16f
++        val pStart = (progress - tailLen).coerceAtLeast(0f)
++        val steps = 4
++        val pulseColor = hardwareColor(PCB_PULSE, progress)
++        wavePath.rewind()
++        for (s in 0..steps) {
++            val p = pStart + (progress - pStart) * (s.toFloat() / steps.toFloat())
++            HexDictationFx.circuitTrackPoint(trackIndex, trackCount, p, stageMode, trackPt)
++            val px = innerL + trackPt[0] * innerW
++            val py = innerT + trackPt[1] * innerH
++            if (s == 0) wavePath.moveTo(px, py) else wavePath.lineTo(px, py)
++        }
++        strokePaint.strokeWidth = density * (if (stageMode) 4.6f else 3.6f)
++        strokePaint.color = pulseColor
++        strokePaint.alpha = (75 * strength).roundToInt().coerceIn(0, 255)
++        canvas.drawPath(wavePath, strokePaint)
++
++        strokePaint.strokeWidth = density * (if (stageMode) 2.2f else 1.8f)
++        strokePaint.color = pulseColor
++        strokePaint.alpha = (235 * strength).roundToInt().coerceIn(0, 255)
++        canvas.drawPath(wavePath, strokePaint)
++
++        // Bright head spark at the leading tip (trackPt still holds progress).
++        val headX = innerL + trackPt[0] * innerW
++        val headY = innerT + trackPt[1] * innerH
++        fillPaint.color = if (palette == HexDictationPalette.Theme) PCB_HEAD else FX_WHITE
++        fillPaint.alpha = (240 * strength).roundToInt().coerceIn(0, 255)
++        canvas.drawCircle(headX, headY, density * (if (stageMode) 2.8f else 2.1f), fillPaint)
++    }
++
++    /** 6. Braun bars: Dieter Rams inspired segmented orange level bars with falling peak caps. */
++    private fun drawBraunBars(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val w = endX - startX
++        val padY = density * (if (stageMode) 4f else 2f)
++        val top = padY
++        val bottom = height - padY
++        val h = (bottom - top).coerceAtLeast(density * 14f)
++        val corner = if (stageMode) density * 14f else minOf(h / 2f, density * 10f)
++        drawPanelBacking(canvas, startX, top, endX, bottom, corner, BRAUN_BG, BRAUN_BEZEL, density)
++
++        val insetX = density * (if (stageMode) 10f else 7f)
++        val insetY = density * (if (stageMode) 10f else 4f)
++        val innerL = startX + insetX
++        val innerT = top + insetY
++        val innerW = (w - insetX * 2f).coerceAtLeast(density * 12f)
++        val innerH = (h - insetY * 2f).coerceAtLeast(density * 10f)
++
++        val cols: Int
++        val segs: Int
++        if (stageMode) {
++            cols = 7
++            segs = 14
++        } else if (innerH >= density * 64f) {
++            cols = (innerW / (density * 13f)).toInt().coerceIn(12, 24)
++            segs = 10
++        } else {
++            cols = (innerW / (density * 9.5f)).toInt().coerceIn(8, 22)
++            segs = 5
++        }
++        braunColumns = cols
++
++        val colGap = density * (if (stageMode) 4.5f else 2.5f)
++        val segGap = density * (if (stageMode) 3f else 1.5f)
++        val colW = ((innerW - colGap * (cols - 1)) / cols.toFloat()).coerceAtLeast(density * 2f)
++        val segH = ((innerH - segGap * (segs - 1)) / segs.toFloat()).coerceAtLeast(density * 1.5f)
++        val segR = density * (if (stageMode) 2f else 1f)
++        val lowColor = hardwareColor(BRAUN_OFFWHITE, 0.25f)
++        val highColor = hardwareColor(BRAUN_ORANGE, 0.85f)
++        val capColor = hardwareColor(BRAUN_ORANGE, 1f)
++        val scanPos = if (animated && phase == SpeechPhase.Transcribing) ((phaseSec * 1.15f) % 1f) * cols else -10f
++
++        for (c in 0 until cols) {
++            val colLeft = innerL + c * (colW + colGap)
++            val litCount = when {
++                !animated -> {
++                    val arch = 0.25f + 0.55f * HexDictationLook.waveEnvelope(colFraction(c, cols))
++                    HexDictationFx.braunLitSegments(arch, segs, animated = true)
++                }
++                phase == SpeechPhase.Opening -> 1
++                phase == SpeechPhase.Transcribing -> {
++                    val dist = abs(c - scanPos)
++                    val wrapDist = minOf(dist, cols - dist)
++                    if (wrapDist < 1.3f) segs / 2 else 0
++                }
++                phase == SpeechPhase.Listening -> {
++                    val activity = HexDictationMotion.cellActivity(c, cols, 0, columnLevel(c, cols, true), phaseSec, phase, true)
++                    HexDictationFx.braunLitSegments(activity, segs, animated = true)
++                }
++                else -> 0
++            }
++            val peakVal = if (animated && phase == SpeechPhase.Listening && c < peakCaps.capacity) peakCaps.peak[c] else 0f
++            val peakSeg = if (peakVal > 0.08f) (peakVal * (segs - 1)).roundToInt().coerceIn(0, segs - 1) else -1
++
++            for (s in 0 until segs) {
++                val segBottom = innerT + innerH - s * (segH + segGap)
++                val segTop = segBottom - segH
++                barRect.set(colLeft, segTop, colLeft + colW, segBottom)
++                val isCap = s == peakSeg && s >= litCount
++                if (isCap) {
++                    fillPaint.color = if (peakVal > 0.90f && palette == HexDictationPalette.Theme) FX_WHITE else capColor
++                    fillPaint.alpha = 255
++                } else if (s < litCount) {
++                    val isOrange = phase == SpeechPhase.Transcribing || HexDictationFx.braunIsOrangeSegment(s, segs)
++                    fillPaint.color = if (isOrange) highColor else lowColor
++                    fillPaint.alpha = if (phase == SpeechPhase.Opening) {
++                        (110 + 100 * (0.5f + 0.5f * sin(phaseSec * 3.8f + c * 0.35f))).roundToInt().coerceIn(0, 255)
++                    } else {
++                        245
++                    }
++                } else {
++                    fillPaint.color = BRAUN_UNLIT
++                    fillPaint.alpha = 185
++                }
++                canvas.drawRoundRect(barRect, segR, segR, fillPaint)
++            }
++        }
++    }
++
++    /** 7. Liquid metal: shifting mercury silhouette with glossy chrome reflections. */
++    private fun drawLiquidMetal(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val w = endX - startX
++        val level = when {
++            !animated -> 0f
++            phase == SpeechPhase.Listening -> liveLevel
++            phase == SpeechPhase.Transcribing -> 0.40f
++            phase == SpeechPhase.Opening -> 0.14f
++            else -> 0f
++        }
++        val darkChrome = HexDictationMotion.blendColor(CHROME_DARK, tint(0f), 0.18f)
++        val midChrome = HexDictationMotion.blendColor(CHROME_MID, tint(0.5f), 0.25f)
++        val lightChrome = HexDictationMotion.blendColor(CHROME_LIGHT, tint(1f), 0.20f)
++
++        if (stageMode) {
++            val cx = (startX + endX) / 2f
++            val maxR = minOf(w * 0.42f, height * 0.28f)
++            val vertsCount = 48
++
++            // Outer dark gunmetal contour.
++            buildLiquidBlobPath(cx, cy, maxR, level, vertsCount, animated)
++            fillPaint.color = darkChrome
++            fillPaint.alpha = 245
++            canvas.drawPath(wavePath, fillPaint)
++
++            // Mid liquid chrome body shifted slightly upper-left.
++            buildLiquidBlobPath(cx - maxR * 0.06f, cy - maxR * 0.06f, maxR * 0.86f, level, vertsCount, animated)
++            fillPaint.color = midChrome
++            fillPaint.alpha = 240
++            canvas.drawPath(wavePath, fillPaint)
++
++            // Bright silver upper reflection lobe.
++            buildLiquidBlobPath(cx - maxR * 0.14f, cy - maxR * 0.14f, maxR * 0.54f, level, vertsCount, animated)
++            fillPaint.color = lightChrome
++            fillPaint.alpha = 225
++            canvas.drawPath(wavePath, fillPaint)
++
++            // Crisp specular chrome highlight.
++            fillPaint.color = FX_WHITE
++            fillPaint.alpha = (185 + 55 * level).roundToInt().coerceIn(0, 255)
++            canvas.drawCircle(cx - maxR * 0.24f, cy - maxR * 0.24f, maxR * 0.13f, fillPaint)
++
++            // Satellite mercury droplets detaching above and below on loud speech peaks.
++            if (animated && level > 0.42f) {
++                val lift = ((level - 0.42f) / 0.58f).coerceIn(0f, 1f)
++                val dropR = maxR * (0.10f + 0.09f * lift)
++                val dist = maxR * (0.98f + 0.34f * lift)
++                val sway = maxR * 0.14f * sin(phaseSec * 3.1f)
++                drawChromeDroplet(canvas, cx + sway, cy - dist, dropR, darkChrome, lightChrome)
++                drawChromeDroplet(canvas, cx - sway, cy + dist, dropR * 0.85f, darkChrome, lightChrome)
++            }
++            return
++        }
++
++        // Strip and VoiceBar: horizontal suspended mercury ribbon with layered chrome reflections.
++        val halfH = height * 0.42f
++        val segments = (w / (density * 4f)).toInt().coerceIn(24, 64)
++
++        buildLiquidRibbonPath(startX, w, cy, halfH, 1f, 0f, level, segments, animated)
++        fillPaint.color = darkChrome
++        fillPaint.alpha = 240
++        canvas.drawPath(wavePath, fillPaint)
++
++        buildLiquidRibbonPath(startX, w, cy, halfH, 0.74f, -halfH * 0.08f, level, segments, animated)
++        fillPaint.color = midChrome
++        fillPaint.alpha = 235
++        canvas.drawPath(wavePath, fillPaint)
++
++        buildLiquidRibbonPath(startX, w, cy, halfH, 0.36f, -halfH * 0.20f, level, segments, animated)
++        fillPaint.color = lightChrome
++        fillPaint.alpha = 220
++        canvas.drawPath(wavePath, fillPaint)
++
++        // Specular white highlight along upper crest.
++        wavePath.rewind()
++        for (i in 0..segments) {
++            val u = i.toFloat() / segments.toFloat()
++            val hh = halfH * HexDictationFx.liquidStripHalfHeight(u, level, phaseSec, animated)
++            val x = startX + u * w
++            val y = cy - hh * 0.56f
++            if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
++        }
++        strokePaint.strokeWidth = density * 1.4f
++        strokePaint.color = FX_WHITE
++        strokePaint.alpha = (175 + 65 * level).roundToInt().coerceIn(0, 255)
++        canvas.drawPath(wavePath, strokePaint)
++    }
++
++    private fun drawChromeDroplet(canvas: Canvas, cx: Float, cy: Float, r: Float, dark: Int, light: Int) {
++        fillPaint.color = dark
++        fillPaint.alpha = 240
++        canvas.drawCircle(cx, cy, r, fillPaint)
++        fillPaint.color = light
++        fillPaint.alpha = 225
++        canvas.drawCircle(cx - r * 0.16f, cy - r * 0.16f, r * 0.65f, fillPaint)
++        fillPaint.color = FX_WHITE
++        fillPaint.alpha = 215
++        canvas.drawCircle(cx - r * 0.28f, cy - r * 0.28f, r * 0.22f, fillPaint)
++    }
++
++    private fun buildLiquidBlobPath(cx: Float, cy: Float, maxR: Float, level: Float, vertsCount: Int, animated: Boolean) {
++        wavePath.rewind()
++        for (i in 0 until vertsCount) {
++            val angle = i * 2f * PI.toFloat() / vertsCount.toFloat()
++            val r = maxR * HexDictationFx.liquidBlobRadius(angle, level, phaseSec, animated)
++            val x = cx + cos(angle) * r
++            val y = cy + sin(angle) * r
++            if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
++        }
++        wavePath.close()
++    }
++
++    private fun buildLiquidRibbonPath(
++        startX: Float,
++        w: Float,
++        cy: Float,
++        halfH: Float,
++        scaleY: Float,
++        offsetY: Float,
++        level: Float,
++        segments: Int,
++        animated: Boolean,
++    ) {
++        wavePath.rewind()
++        for (i in 0..segments) {
++            val u = i.toFloat() / segments.toFloat()
++            val hh = halfH * HexDictationFx.liquidStripHalfHeight(u, level, phaseSec, animated) * scaleY
++            val x = startX + u * w
++            val y = cy + offsetY - hh
++            if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
++        }
++        for (i in segments downTo 0) {
++            val u = i.toFloat() / segments.toFloat()
++            val hh = halfH * HexDictationFx.liquidStripHalfHeight(u, level, phaseSec, animated) * scaleY
++            wavePath.lineTo(startX + u * w, cy + offsetY + hh)
++        }
++        wavePath.close()
++    }
++
++    /** 8. Hex pulse: concentric honeycomb rings sending voice shockwaves outward from the center. */
++    private fun drawHexPulse(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val w = endX - startX
++        val cx = (startX + endX) / 2f
++        val hexR = when {
++            stageMode -> minOf(w / 9.0f, height / 11.2f).coerceIn(density * 6f, density * 15f)
++            height >= density * 64f -> minOf(height / 8.5f, density * 11.5f)
++            else -> minOf(height / 4.3f, density * 5.8f)
++        }
++        val stepX = hexR * 1.7320508f
++        val stepY = hexR * 1.5f
++        val maxRow = if (stageMode) 4 else if (height >= density * 64f) 2 else 1
++        val maxQ = ((w / 2f) / stepX).toInt() + maxRow + 2
++        val margin = hexR * 0.72f
++
++        for (r in -maxRow..maxRow) {
++            val py = cy + stepY * r
++            if (py < margin || py > height - margin) continue
++            for (q in -maxQ..maxQ) {
++                val px = cx + stepX * (q + r * 0.5f)
++                if (px < startX + margin || px > endX - margin) continue
++                val dist = HexDictationFx.hexRingDistance(q, r)
++                val energy = if (!animated) {
++                    HexDictationFx.hexPulseStaticBrightness(dist)
++                } else {
++                    val ringEnergy = hexRings.energyAt(dist.toFloat())
++                    val centerBase = if (dist == 0) 0.24f + 0.52f * liveLevel else 0f
++                    maxOf(ringEnergy, centerBase).coerceIn(0f, 1f)
++                }
++                val colorT = (dist / 4f).coerceIn(0f, 1f)
++                val activeColor = tint(colorT)
++                val cellR = hexR * (0.64f + 0.30f * energy)
++                buildHexPath(px, py, cellR, 0f)
++                fillPaint.color = HexDictationMotion.blendColor(inkColor, activeColor, (0.20f + 0.80f * energy).coerceIn(0f, 1f))
++                fillPaint.alpha = (34 + 216 * energy).roundToInt().coerceIn(0, 255)
++                canvas.drawPath(hexPath, fillPaint)
++
++                if (energy > 0.45f) {
++                    val coreFrac = ((energy - 0.45f) / 0.55f).coerceIn(0f, 1f)
++                    buildHexPath(px, py, cellR * 0.42f, 0f)
++                    fillPaint.color = HexDictationMotion.blendColor(activeColor, FX_WHITE, 0.55f)
++                    fillPaint.alpha = (195 * coreFrac).roundToInt().coerceIn(0, 255)
++                    canvas.drawPath(hexPath, fillPaint)
++                }
++            }
++        }
++    }
++
+     private fun colFraction(col: Int, columns: Int) = if (columns <= 1) 0.5f else col.toFloat() / (columns - 1)
+ 
+     private fun buildHexPath(cx: Float, cy: Float, radius: Float, rotationDeg: Float) {
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 0553c73..e22f3b3 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -198,6 +198,22 @@
+     <string name="hexplus_dictation_style_flame_detail" translatable="false">Flickering flames that rise with your voice</string>
+     <string name="hexplus_dictation_style_constellation" translatable="false">Constellation</string>
+     <string name="hexplus_dictation_style_constellation_detail" translatable="false">Stars that link up as you speak</string>
++    <string name="hexplus_dictation_style_glyph" translatable="false">Glyph matrix</string>
++    <string name="hexplus_dictation_style_glyph_detail" translatable="false">Dot matrix that lights up with your voice, white on dark with one red dot</string>
++    <string name="hexplus_dictation_style_tape" translatable="false">OP-1 tape</string>
++    <string name="hexplus_dictation_style_tape_detail" translatable="false">Twin spinning tape reels whose speed follows your voice</string>
++    <string name="hexplus_dictation_style_vu" translatable="false">Retro VU</string>
++    <string name="hexplus_dictation_style_vu_detail" translatable="false">Analog needle meter with fast attack, slow release and a peak light</string>
++    <string name="hexplus_dictation_style_oscilloscope" translatable="false">Oscilloscope</string>
++    <string name="hexplus_dictation_style_oscilloscope_detail" translatable="false">Phosphor green waveform over a faint grid</string>
++    <string name="hexplus_dictation_style_circuit" translatable="false">Circuit pulse</string>
++    <string name="hexplus_dictation_style_circuit_detail" translatable="false">Copper circuit traces with glowing pulses running along them</string>
++    <string name="hexplus_dictation_style_braun" translatable="false">Braun bars</string>
++    <string name="hexplus_dictation_style_braun_detail" translatable="false">Segmented orange level bars with falling peak caps</string>
++    <string name="hexplus_dictation_style_liquid" translatable="false">Liquid metal</string>
++    <string name="hexplus_dictation_style_liquid_detail" translatable="false">Shifting mercury silhouette with bright chrome reflections</string>
++    <string name="hexplus_dictation_style_hex_pulse" translatable="false">Hex pulse</string>
++    <string name="hexplus_dictation_style_hex_pulse_detail" translatable="false">Honeycomb rings that ripple outward from the center as you speak</string>
+     <string name="hexplus_dictation_palette_theme" translatable="false">Keyboard accent</string>
+     <string name="hexplus_dictation_palette_sunset" translatable="false">Sunset</string>
+     <string name="hexplus_dictation_palette_ocean" translatable="false">Ocean</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
+index 2fa7ed7..592e28f 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
+@@ -1,14 +1,24 @@
+ package ly.anoma.hex.keyboard
+ 
++import ly.anoma.hex.speech.SpeechPhase
+ import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
+ import org.junit.Assert.assertTrue
+ import org.junit.Test
++import kotlin.math.PI
++import kotlin.math.abs
+ 
+ class HexDictationFxTest {
+     @Test fun newStylesAreChoosableByName() {
+-        for (name in listOf("Orb", "Aurora", "SpectrumRing", "Particles", "Flame", "Constellation")) {
++        val names = listOf(
++            "Orb", "Aurora", "SpectrumRing", "Particles", "Flame", "Constellation",
++            "GlyphMatrix", "TapeReels", "VuMeter", "Oscilloscope",
++            "CircuitPulse", "BraunBars", "LiquidMetal", "HexPulse",
++        )
++        for (name in names) {
+             assertEquals(name, HexDictationStyle.matching(name).name)
+         }
++        assertEquals(19, HexDictationStyle.entries.size)
+     }
+ 
+     @Test fun orbBreathesAndSwellsButHoldsStillWithAnimationsOff() {
+@@ -97,4 +107,256 @@ class HexDictationFxTest {
+         }
+         assertTrue(loud.alive() > quiet.alive())
+     }
++
++    @Test fun glyphMatrixHasExactlyOneRedDotAndReactsToLevel() {
++        for ((cols, rows) in listOf(18 to 5, 11 to 17, 1 to 1, 9 to 9)) {
++            var redCount = 0
++            for (r in 0 until rows) for (c in 0 until cols) {
++                if (HexDictationFx.glyphIsRedDot(c, r, cols, rows)) redCount++
++            }
++            assertEquals("Grid ${cols}x$rows must have strictly one red dot", 1, redCount)
++        }
++        // Brightness stays in 0..1, rises with level, and holds still with animations off.
++        for (stage in listOf(false, true)) {
++            val cols = if (stage) 11 else 18
++            val rows = if (stage) 17 else 5
++            val midC = cols / 2
++            val midR = rows / 2
++            val quiet = HexDictationFx.glyphDotBrightness(midC, midR, cols, rows, 0f, 0f, 1.2f, stage, animated = true)
++            val loud = HexDictationFx.glyphDotBrightness(midC, midR, cols, rows, 1f, 1f, 1.2f, stage, animated = true)
++            assertTrue(quiet in 0f..1f)
++            assertTrue(loud in 0f..1f)
++            assertTrue(loud > quiet)
++            for (r in 0 until rows) for (c in 0 until cols) {
++                val a = HexDictationFx.glyphDotBrightness(c, r, cols, rows, 0f, 0f, 0f, stage, animated = false)
++                val b = HexDictationFx.glyphDotBrightness(c, r, cols, rows, 1f, 1f, 7.5f, stage, animated = false)
++                assertTrue(a in 0f..1f)
++                assertEquals(a, b, 0.0001f)
++            }
++        }
++        assertTrue(HexDictationFx.glyphRedDotBrightness(1f, 0.5f, true) > HexDictationFx.glyphRedDotBrightness(0f, 0.5f, true))
++        assertEquals(
++            HexDictationFx.glyphRedDotBrightness(0f, 0f, false),
++            HexDictationFx.glyphRedDotBrightness(1f, 6f, false),
++            0.0001f,
++        )
++    }
++
++    @Test fun tapeReelsSpinFasterWithVoiceAndStayBounded() {
++        val idle = HexDictationFx.reelSpeedDegPerSec(0f)
++        val mid = HexDictationFx.reelSpeedDegPerSec(0.5f)
++        val loud = HexDictationFx.reelSpeedDegPerSec(1f)
++        assertTrue(idle > 0f)
++        assertTrue(mid > idle)
++        assertTrue(loud > mid)
++
++        var angle = 350f
++        repeat(40) {
++            angle = HexDictationFx.advanceReelAngle(angle, 1f, 0.05f)
++            assertTrue(angle >= 0f && angle < 360f)
++        }
++        val slowStep = HexDictationFx.advanceReelAngle(0f, 0f, 0.05f)
++        val fastStep = HexDictationFx.advanceReelAngle(0f, 1f, 0.05f)
++        assertTrue(fastStep > slowStep)
++
++        for (i in 0..40) {
++            assertTrue(HexDictationFx.tapePackFraction(0, i * 0.5f, true) in 0.55f..0.85f)
++            assertTrue(HexDictationFx.tapePackFraction(1, i * 0.5f, true) in 0.55f..0.85f)
++        }
++        assertEquals(
++            HexDictationFx.tapePackFraction(0, 0f, false),
++            HexDictationFx.tapePackFraction(0, 11f, false),
++            0.0001f,
++        )
++    }
++
++    @Test fun vuBallisticsHasFastAttackSlowReleaseAndPeakLatch() {
++        val attackMeter = HexVuBallistics()
++        attackMeter.step(0.05f, 1f, listening = true)
++        val attackDelta = attackMeter.needle
++
++        val releaseMeter = HexVuBallistics()
++        repeat(40) { releaseMeter.step(0.05f, 1f, listening = true) }
++        val peakStart = releaseMeter.needle
++        releaseMeter.step(0.05f, 0f, listening = true)
++        val releaseDelta = peakStart - releaseMeter.needle
++        assertTrue("Attack ($attackDelta) should be faster than release ($releaseDelta)", attackDelta > releaseDelta * 2f)
++
++        val peakMeter = HexVuBallistics()
++        peakMeter.step(0.05f, 0.5f, listening = true)
++        assertEquals(0f, peakMeter.peakGlow, 0.0001f)
++        peakMeter.step(0.02f, HexVuBallistics.PEAK_THRESHOLD, listening = true)
++        assertEquals(1f, peakMeter.peakGlow, 0.0001f)
++        // Holds during PEAK_HOLD_SEC even in silence.
++        peakMeter.step(HexVuBallistics.PEAK_HOLD_SEC * 0.5f, 0f, listening = true)
++        assertEquals(1f, peakMeter.peakGlow, 0.0001f)
++        // Decays cleanly after hold expires.
++        repeat(20) { peakMeter.step(0.05f, 0f, listening = true) }
++        assertEquals(0f, peakMeter.peakGlow, 0.0001f)
++
++        for (i in 0..20) {
++            val deg = HexDictationFx.vuNeedleAngleDeg(i / 20f, 40f, animated = true)
++            assertTrue(deg in -40f..40f)
++        }
++        assertEquals(
++            HexDictationFx.vuNeedleAngleDeg(0f, 40f, animated = false),
++            HexDictationFx.vuNeedleAngleDeg(1f, 40f, animated = false),
++            0.0001f,
++        )
++        peakMeter.step(0.05f, 1f, listening = true)
++        peakMeter.clear()
++        assertEquals(0f, peakMeter.needle, 0f)
++        assertEquals(0f, peakMeter.peakGlow, 0f)
++    }
++
++    @Test fun oscilloscopeTraceStaysBoundedAndStaticWhenOff() {
++        var quietMax = 0f
++        var loudMax = 0f
++        for (i in 0..40) {
++            val u = i / 40f
++            val q = HexDictationFx.oscilloscopeSample(u, 0f, 1.3f, animated = true)
++            val l = HexDictationFx.oscilloscopeSample(u, 1f, 1.3f, animated = true)
++            assertTrue(q in -1f..1f)
++            assertTrue(l in -1f..1f)
++            quietMax = maxOf(quietMax, abs(q))
++            loudMax = maxOf(loudMax, abs(l))
++            assertEquals(
++                HexDictationFx.oscilloscopeSample(u, 0f, 0f, animated = false),
++                HexDictationFx.oscilloscopeSample(u, 1f, 9f, animated = false),
++                0.0001f,
++            )
++        }
++        assertTrue(loudMax > quietMax * 3f)
++        assertEquals(0f, HexDictationFx.oscilloscopeSample(0f, 1f, 2f, animated = true), 0f)
++        assertEquals(0f, HexDictationFx.oscilloscopeSample(1f, 1f, 2f, animated = true), 0f)
++    }
++
++    @Test fun circuitPulsesSpawnWithVoiceProgressAlongTracksAndClear() {
++        val quiet = HexCircuitPulses(capacity = 12, tracks = 6)
++        val loud = HexCircuitPulses(capacity = 12, tracks = 6)
++        repeat(25) {
++            quiet.step(0.03f, 0f, SpeechPhase.Listening)
++            loud.step(0.03f, 0.9f, SpeechPhase.Listening)
++        }
++        assertTrue(loud.activeCount() > quiet.activeCount())
++        assertTrue(loud.activeCount() <= loud.capacity)
++        for (i in 0 until loud.capacity) {
++            if (loud.active[i]) assertTrue(loud.progress[i] in 0f..1f)
++        }
++        val pt = FloatArray(2)
++        for (stage in listOf(false, true)) {
++            val tracks = if (stage) 6 else 3
++            for (t in 0 until tracks) for (s in 0..10) {
++                HexDictationFx.circuitTrackPoint(t, tracks, s / 10f, stage, pt)
++                assertTrue(pt[0] in 0f..1f)
++                assertTrue(pt[1] in 0f..1f)
++            }
++        }
++        loud.clear()
++        assertEquals(0, loud.activeCount())
++    }
++
++    @Test fun braunBarsQuantizeSegmentsAndPeakCapsHoldThenFall() {
++        var prev = -1
++        for (i in 0..10) {
++            val lit = HexDictationFx.braunLitSegments(i / 10f, 10, animated = true)
++            assertTrue(lit in 0..10)
++            assertTrue(lit >= prev)
++            prev = lit
++        }
++        assertEquals(
++            HexDictationFx.braunLitSegments(0f, 10, animated = false),
++            HexDictationFx.braunLitSegments(1f, 10, animated = false),
++        )
++        assertFalse(HexDictationFx.braunIsOrangeSegment(0, 10))
++        assertTrue(HexDictationFx.braunIsOrangeSegment(9, 10))
++        assertFalse(HexDictationFx.braunIsOrangeSegment(0, 5))
++        assertTrue(HexDictationFx.braunIsOrangeSegment(4, 5))
++
++        val caps = HexPeakCaps(capacity = 16)
++        val spike = FloatArray(8) { 0.9f }
++        val silence = FloatArray(8) { 0f }
++        caps.step(0.02f, spike, 8, listening = true)
++        assertEquals(0.9f, caps.peak[0], 0.0001f)
++        // Still held during HOLD_SEC.
++        caps.step(HexPeakCaps.HOLD_SEC * 0.5f, silence, 8, listening = true)
++        assertEquals(0.9f, caps.peak[0], 0.0001f)
++        // Falls smoothly after hold expires.
++        repeat(30) { caps.step(0.05f, silence, 8, listening = true) }
++        assertEquals(0f, caps.peak[0], 0.0001f)
++        caps.step(0.02f, spike, 8, listening = true)
++        caps.clear()
++        assertEquals(0f, caps.peak[0], 0f)
++    }
++
++    @Test fun liquidMetalDeformsWithVoiceAndIsStaticWhenOff() {
++        var quietStripSpread = 0f
++        var loudStripSpread = 0f
++        for (i in 0..20) {
++            val u = i / 20f
++            val q = HexDictationFx.liquidStripHalfHeight(u, 0f, 2.1f, animated = true)
++            val l = HexDictationFx.liquidStripHalfHeight(u, 1f, 2.1f, animated = true)
++            assertTrue(q in 0.12f..0.95f)
++            assertTrue(l in 0.12f..0.95f)
++            quietStripSpread = maxOf(quietStripSpread, q)
++            loudStripSpread = maxOf(loudStripSpread, l)
++            assertEquals(
++                HexDictationFx.liquidStripHalfHeight(u, 0f, 0f, animated = false),
++                HexDictationFx.liquidStripHalfHeight(u, 1f, 8f, animated = false),
++                0.0001f,
++            )
++        }
++        assertTrue(loudStripSpread > quietStripSpread)
++
++        var quietMin = 2f
++        var quietMax = 0f
++        var loudMin = 2f
++        var loudMax = 0f
++        for (i in 0 until 24) {
++            val a = i * 2f * PI.toFloat() / 24f
++            val q = HexDictationFx.liquidBlobRadius(a, 0f, 1.7f, animated = true)
++            val l = HexDictationFx.liquidBlobRadius(a, 1f, 1.7f, animated = true)
++            assertTrue(q in 0.55f..1f)
++            assertTrue(l in 0.55f..1f)
++            quietMin = minOf(quietMin, q)
++            quietMax = maxOf(quietMax, q)
++            loudMin = minOf(loudMin, l)
++            loudMax = maxOf(loudMax, l)
++            assertEquals(
++                HexDictationFx.liquidBlobRadius(a, 0f, 0f, animated = false),
++                HexDictationFx.liquidBlobRadius(a, 1f, 7f, animated = false),
++                0.0001f,
++            )
++        }
++        assertTrue((loudMax - loudMin) > (quietMax - quietMin))
++    }
++
++    @Test fun hexPulseRingsExpandOutwardAndComputeExactAxialDistance() {
++        assertEquals(0, HexDictationFx.hexRingDistance(0, 0))
++        val neighbours = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1, 1 to -1, -1 to 1)
++        for ((q, r) in neighbours) assertEquals(1, HexDictationFx.hexRingDistance(q, r))
++        assertEquals(2, HexDictationFx.hexRingDistance(2, -1))
++        assertTrue(HexDictationFx.hexPulseStaticBrightness(0) > HexDictationFx.hexPulseStaticBrightness(1))
++        assertTrue(HexDictationFx.hexPulseStaticBrightness(1) > HexDictationFx.hexPulseStaticBrightness(3))
++
++        val rings = HexWaveRings(capacity = 6)
++        rings.step(0.02f, 0.95f, SpeechPhase.Listening)
++        assertTrue(rings.activeCount() > 0)
++        val innerAtStart = rings.energyAt(0f)
++        val outerAtStart = rings.energyAt(3f)
++        assertTrue(innerAtStart > outerAtStart)
++
++        var outerPeak = 0f
++        repeat(30) {
++            rings.step(0.04f, 0f, SpeechPhase.Listening)
++            outerPeak = maxOf(outerPeak, rings.energyAt(3f))
++        }
++        assertTrue("Wave ring should reach outer ring 3", outerPeak > outerAtStart)
++
++        // Silence lets all rings dissipate cleanly.
++        repeat(60) { rings.step(0.05f, 0f, SpeechPhase.Listening) }
++        assertEquals(0, rings.activeCount())
++        rings.clear()
++        assertEquals(0, rings.activeCount())
++    }
+ }
