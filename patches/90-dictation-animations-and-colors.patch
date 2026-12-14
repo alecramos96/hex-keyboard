@@ -1,0 +1,864 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+index 1747768..19b7db2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+@@ -49,6 +49,11 @@ internal val HexDictationStyle.label get() = when (this) {
+     HexDictationStyle.BraunBars -> R.string.hexplus_dictation_style_braun
+     HexDictationStyle.LiquidMetal -> R.string.hexplus_dictation_style_liquid
+     HexDictationStyle.HexPulse -> R.string.hexplus_dictation_style_hex_pulse
++    HexDictationStyle.DnaHelix -> R.string.hexplus_dictation_style_dna
++    HexDictationStyle.SonarRadar -> R.string.hexplus_dictation_style_sonar
++    HexDictationStyle.Spirograph -> R.string.hexplus_dictation_style_spirograph
++    HexDictationStyle.SoundRain -> R.string.hexplus_dictation_style_rain
++    HexDictationStyle.GravityOrbit -> R.string.hexplus_dictation_style_orbit
+ }
+ 
+ private val HexDictationStyle.detail get() = when (this) {
+@@ -71,6 +76,11 @@ private val HexDictationStyle.detail get() = when (this) {
+     HexDictationStyle.BraunBars -> R.string.hexplus_dictation_style_braun_detail
+     HexDictationStyle.LiquidMetal -> R.string.hexplus_dictation_style_liquid_detail
+     HexDictationStyle.HexPulse -> R.string.hexplus_dictation_style_hex_pulse_detail
++    HexDictationStyle.DnaHelix -> R.string.hexplus_dictation_style_dna_detail
++    HexDictationStyle.SonarRadar -> R.string.hexplus_dictation_style_sonar_detail
++    HexDictationStyle.Spirograph -> R.string.hexplus_dictation_style_spirograph_detail
++    HexDictationStyle.SoundRain -> R.string.hexplus_dictation_style_rain_detail
++    HexDictationStyle.GravityOrbit -> R.string.hexplus_dictation_style_orbit_detail
+ }
+ 
+ /** Hex+ › an animation palette's name. */
+@@ -84,6 +94,16 @@ internal val HexDictationPalette.label get() = when (this) {
+     HexDictationPalette.Ember -> R.string.hexplus_dictation_palette_ember
+     HexDictationPalette.Rainbow -> R.string.hexplus_dictation_palette_rainbow
+     HexDictationPalette.Mono -> R.string.hexplus_dictation_palette_mono
++    HexDictationPalette.NothingRed -> R.string.hexplus_dictation_palette_nothing_red
++    HexDictationPalette.TeOp1 -> R.string.hexplus_dictation_palette_te_op1
++    HexDictationPalette.Braun -> R.string.hexplus_dictation_palette_braun
++    HexDictationPalette.Phosphor -> R.string.hexplus_dictation_palette_phosphor
++    HexDictationPalette.Cyberpunk -> R.string.hexplus_dictation_palette_cyberpunk
++    HexDictationPalette.Sakura -> R.string.hexplus_dictation_palette_sakura
++    HexDictationPalette.Gold -> R.string.hexplus_dictation_palette_gold
++    HexDictationPalette.Glacier -> R.string.hexplus_dictation_palette_glacier
++    HexDictationPalette.Matcha -> R.string.hexplus_dictation_palette_matcha
++    HexDictationPalette.Infrared -> R.string.hexplus_dictation_palette_infrared
+ }
+ 
+ /** Hex+ › Settings › Dictation › Animation style and colors: a live preview that talks to itself, then the styles and
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index a580b70..5860b1d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 14, 2026", listOf(
++            Item("Five more dictation animations (DNA helix, Sonar radar, Spirograph, Sound rain, Gravity orbit) and ten new color palettes", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Eight new dictation animations: Glyph matrix, OP-1 tape, Retro VU, Oscilloscope, Circuit pulse, Braun bars, Liquid metal and Hex pulse", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Return opens the top result in Pixel search (and other search boxes)", "Keyboard › Return key"),
+             Item("Volume slider for the dictation sounds", "Settings › Labs › Dictation sound", "Sounds"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationFx.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationFx.kt
+index 0291d46..2155487 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationFx.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationFx.kt
+@@ -321,6 +321,54 @@ internal object HexDictationFx {
+         distance == 2 -> 0.22f
+         else -> 0.10f
+     }
++
++    /** DNA helix › signed vertical offset (-1..1) for strand [strand] (0 or 1) at normalized position [u] (0..1). */
++    fun dnaStrandOffset(u: Float, strand: Int, level: Float, phaseSec: Float, animated: Boolean): Float {
++        val amp = if (!animated) 0.56f else (0.38f + 0.56f * level.coerceIn(0f, 1f))
++        val phase = if (!animated) 0f else phaseSec * 3.4f
++        val theta = u.coerceIn(0f, 1f) * (2f * PI.toFloat() * 2.2f) - phase + (if (strand == 1) PI.toFloat() else 0f)
++        return (sin(theta) * amp).coerceIn(-1f, 1f)
++    }
++
++    /** DNA helix › 0..1 depth cue (0 = back strand, 1 = front strand) for strand [strand] at [u]. */
++    fun dnaStrandDepth(u: Float, strand: Int, phaseSec: Float, animated: Boolean): Float {
++        val phase = if (!animated) 0f else phaseSec * 3.4f
++        val theta = u.coerceIn(0f, 1f) * (2f * PI.toFloat() * 2.2f) - phase + (if (strand == 1) PI.toFloat() else 0f)
++        return (0.5f + 0.5f * cos(theta)).coerceIn(0f, 1f)
++    }
++
++    /** Spirograph › normalized (x, y) in -1..1 for a layered harmonic rosette at angle [thetaRad]. Writes into [out]. */
++    fun spirographPoint(
++        thetaRad: Float,
++        layer: Int,
++        level: Float,
++        phaseSec: Float,
++        animated: Boolean,
++        out: FloatArray,
++    ) {
++        val clamped = level.coerceIn(0f, 1f)
++        val petals = when (layer) {
++            0 -> 5f
++            1 -> 7f
++            else -> 3f
++        }
++        val spin = if (!animated) layer * 0.45f else phaseSec * (0.45f + 0.25f * layer) * (if (layer % 2 == 0) 1f else -1f)
++        val bloom = if (!animated) 0.24f else (0.16f + 0.34f * clamped)
++        val baseR = (0.64f - 0.12f * layer) + (if (animated) 0.14f * clamped else 0f)
++        val r = (baseR + bloom * cos(petals * thetaRad + spin)).coerceIn(0.08f, 1f)
++        val rot = thetaRad + spin * 0.35f
++        out[0] = (r * cos(rot)).coerceIn(-1f, 1f)
++        out[1] = (r * sin(rot)).coerceIn(-1f, 1f)
++    }
++
++    /** Gravity orbit › orbital angle in radians for satellite [index] at [phaseSec]. */
++    fun gravityOrbitAngle(index: Int, level: Float, phaseSec: Float, animated: Boolean): Float {
++        val seed = HexDictationLook.seed(index * 19 + 7)
++        if (!animated) return seed * 2f * PI.toFloat()
++        val dir = if (index % 2 == 0) 1f else -1f
++        val speed = (0.75f + 0.55f * seed) * (1f + 1.45f * level.coerceIn(0f, 1f))
++        return seed * 2f * PI.toFloat() + dir * phaseSec * speed
++    }
+ }
+ 
+ /** Hex+ › Particles style: a fixed pool of dots that burst out of the centre of the row with loudness. Coordinates are
+@@ -675,3 +723,121 @@ internal class HexWaveRings(val capacity: Int = 6) {
+         const val WAVE_WIDTH = 1.1f
+     }
+ }
++
++/** Hex+ › Sonar radar: rotating sweep angle plus a fixed pool of voice-triggered radar blips that brighten and fade. */
++internal class HexSonarField(val capacity: Int = 12) {
++    /** Current radar sweep angle in degrees (0..360). */
++    var sweepDeg: Float = 0f
++        private set
++    val blipAngleDeg = FloatArray(capacity)
++    /** Normalized radial distance 0.22..0.92 from radar center. */
++    val blipRadius = FloatArray(capacity)
++    /** 0..1 brightness, decaying smoothly after spawning. */
++    val blipLife = FloatArray(capacity)
++    private var cooldownSec = 0f
++    private var serial = 0
++    private var next = 0
++
++    fun clear() {
++        sweepDeg = 0f
++        blipAngleDeg.fill(0f)
++        blipRadius.fill(0f)
++        blipLife.fill(0f)
++        cooldownSec = 0f
++    }
++
++    fun activeCount(): Int {
++        var count = 0
++        for (i in 0 until capacity) if (blipLife[i] > 0.01f) count++
++        return count
++    }
++
++    fun step(dtSec: Float, level: Float, phase: SpeechPhase) {
++        val dt = dtSec.coerceIn(0f, 0.1f)
++        if (dt <= 0f) return
++        val clamped = level.coerceIn(0f, 1f)
++        val speed = when (phase) {
++            SpeechPhase.Listening -> 105f + 145f * clamped
++            SpeechPhase.Transcribing -> 195f
++            SpeechPhase.Opening -> 75f
++            SpeechPhase.Idle -> 0f
++        }
++        sweepDeg = ((sweepDeg + speed * dt) % 360f + 360f) % 360f
++        for (i in 0 until capacity) {
++            if (blipLife[i] > 0f) {
++                blipLife[i] = (blipLife[i] - dt * 0.62f).coerceAtLeast(0f)
++            }
++        }
++        cooldownSec = (cooldownSec - dt).coerceAtLeast(0f)
++        val shouldSpawn = when (phase) {
++            SpeechPhase.Listening -> clamped > HexDictationFx.QUIET && cooldownSec <= 0f
++            SpeechPhase.Transcribing -> cooldownSec <= 0f
++            else -> false
++        }
++        if (shouldSpawn) {
++            spawn(if (phase == SpeechPhase.Listening) clamped else 0.55f)
++            cooldownSec = (0.34f - 0.22f * clamped).coerceAtLeast(0.10f)
++        }
++    }
++
++    private fun spawn(strength: Float) {
++        val slot = next
++        next = (slot + 1) % capacity
++        val jitter = (HexDictationLook.seed(serial * 13 + 5) - 0.5f) * 18f
++        blipAngleDeg[slot] = ((sweepDeg + jitter) % 360f + 360f) % 360f
++        blipRadius[slot] = (0.24f + 0.68f * HexDictationLook.seed(serial * 29 + 11)).coerceIn(0.22f, 0.92f)
++        blipLife[slot] = (0.55f + 0.45f * strength.coerceIn(0f, 1f)).coerceIn(0f, 1f)
++        serial++
++    }
++}
++
++/** Hex+ › Sound rain: fixed pool of falling light streaks whose speed, length and splash rings follow voice level. */
++internal class HexRainField(val capacity: Int = 28) {
++    /** Normalized horizontal slot 0.03..0.97. */
++    val x = FloatArray(capacity)
++    /** Normalized vertical progress 0..1 (wraps to top when reaching 1). */
++    val y = FloatArray(capacity)
++    /** Base per-drop speed multiplier. */
++    val speed = FloatArray(capacity)
++    /** 0..1 splash ring timer after a drop hits the bottom. */
++    val splash = FloatArray(capacity)
++
++    init {
++        resetDrops()
++    }
++
++    fun clear() = resetDrops()
++
++    private fun resetDrops() {
++        for (i in 0 until capacity) {
++            x[i] = 0.03f + 0.94f * ((i + 0.5f) / capacity)
++            y[i] = HexDictationLook.seed(i * 17 + 3)
++            speed[i] = 0.55f + 0.90f * HexDictationLook.seed(i * 31 + 19)
++            splash[i] = 0f
++        }
++    }
++
++    fun step(dtSec: Float, level: Float, phase: SpeechPhase) {
++        val dt = dtSec.coerceIn(0f, 0.1f)
++        if (dt <= 0f || phase == SpeechPhase.Idle) return
++        val clamped = level.coerceIn(0f, 1f)
++        val boost = when (phase) {
++            SpeechPhase.Listening -> 0.55f + 2.15f * clamped
++            SpeechPhase.Transcribing -> 1.35f
++            SpeechPhase.Opening -> 0.45f
++            SpeechPhase.Idle -> 0f
++        }
++        for (i in 0 until capacity) {
++            if (splash[i] > 0f) splash[i] = (splash[i] - dt * 2.4f).coerceAtLeast(0f)
++            val nextY = y[i] + speed[i] * boost * dt
++            if (nextY >= 1f) {
++                y[i] = nextY - 1f
++                if (clamped > HexDictationFx.QUIET || phase == SpeechPhase.Transcribing) {
++                    splash[i] = (0.45f + 0.55f * clamped).coerceIn(0f, 1f)
++                }
++            } else {
++                y[i] = nextY
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+index bee1495..41337c8 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+@@ -44,7 +44,17 @@ internal enum class HexDictationStyle {
+     /** Shifting mercury silhouette with glossy chrome reflections. */
+     LiquidMetal,
+     /** Concentric honeycomb rings sending voice shockwaves outward from the center. */
+-    HexPulse;
++    HexPulse,
++    /** Twin twisting DNA helix strands connected by glowing voice-reactive rungs. */
++    DnaHelix,
++    /** Rotating radar sweep beam over range rings lighting up voice-triggered blips. */
++    SonarRadar,
++    /** Harmonic geometric rosette petals that bloom and turn with your voice. */
++    Spirograph,
++    /** Falling neon rain streaks that accelerate and splash louder as you speak. */
++    SoundRain,
++    /** Glowing planetary core ringed by tilted elliptical trails and orbiting satellites. */
++    GravityOrbit;
+ 
+     companion object {
+         fun matching(name: String?) = entries.firstOrNull { it.name == name } ?: Honeycomb
+@@ -62,7 +72,17 @@ internal enum class HexDictationPalette(vararg val stops: Int) {
+     Candy(0xFFFF8FB1.toInt(), 0xFFB28DFF.toInt(), 0xFF8FD3FF.toInt()),
+     Ember(0xFFFF3D00.toInt(), 0xFFFF8A00.toInt(), 0xFFFFD600.toInt()),
+     Rainbow,
+-    Mono;
++    Mono,
++    NothingRed(0xFFFFFFFF.toInt(), 0xFFC8CCD2.toInt(), 0xFFD71921.toInt()),
++    TeOp1(0xFF0088FF.toInt(), 0xFFF2F2EE.toInt(), 0xFFFF5500.toInt()),
++    Braun(0xFFEAE7DF.toInt(), 0xFFF49B2A.toInt(), 0xFFFF6A00.toInt()),
++    Phosphor(0xFF00B85C.toInt(), 0xFF39FF88.toInt(), 0xFFC8FFE0.toInt()),
++    Cyberpunk(0xFFFFE600.toInt(), 0xFFFF2A85.toInt(), 0xFF00F0FF.toInt()),
++    Sakura(0xFFFFB7D5.toInt(), 0xFFFF6E9C.toInt(), 0xFF7C5CFF.toInt()),
++    Gold(0xFFFFF0B8.toInt(), 0xFFF2B93B.toInt(), 0xFFB86B1A.toInt()),
++    Glacier(0xFFE6FAFF.toInt(), 0xFF56CCF2.toInt(), 0xFF1F6FEB.toInt()),
++    Matcha(0xFFE8F5C8.toInt(), 0xFF7BC96F.toInt(), 0xFF1E7F5C.toInt()),
++    Infrared(0xFF6B18FF.toInt(), 0xFFE6194B.toInt(), 0xFFFF8800.toInt(), 0xFFFFF2B2.toInt());
+ 
+     companion object {
+         fun matching(name: String?) = entries.firstOrNull { it.name == name } ?: Theme
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+index 1c1b1ee..38f6915 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+@@ -184,6 +184,10 @@ private const val CHROME_DARK = 0xFF2B3038.toInt()
+ private const val CHROME_MID = 0xFF9EA7B4.toInt()
+ private const val CHROME_LIGHT = 0xFFDCE2EC.toInt()
+ 
++private const val SONAR_BG = 0xFF071510.toInt()
++private const val SONAR_PHOSPHOR = 0xFF39FF88.toInt()
++private const val SONAR_CORE = 0xFFD8FFE8.toInt()
++
+ /** Hex+ › Lightweight Canvas-drawn dictation visualizer: pulsing nested Hex brand emblem plus a mic-reactive waveform in
+  * the chosen [HexDictationStyle] and [HexDictationPalette] (falling back to the classic dot scope when turned off).
+  * Respects system remove-animations / animator duration scale 0 by rendering a clean static emblem. */
+@@ -242,6 +246,10 @@ internal class HexScopeView(
+     private var braunColumns = 16
+     /** Hex pulse: fixed pool of outward-expanding hexagonal wavefront rings. */
+     private val hexRings = HexWaveRings()
++    /** Sonar radar: rotating sweep angle and fading voice-triggered blips. */
++    private val sonarField = HexSonarField()
++    /** Sound rain: falling light streaks with bottom splashes. */
++    private val rainField = HexRainField()
+ 
+     private fun resetStyleState() {
+         particles.clear()
+@@ -251,6 +259,8 @@ internal class HexScopeView(
+         circuitPulses.clear()
+         peakCaps.clear()
+         hexRings.clear()
++        sonarField.clear()
++        rainField.clear()
+     }
+ 
+     /** Hex+ › Settings preview: listens to nothing and animates as if someone were talking. */
+@@ -378,6 +388,8 @@ internal class HexScopeView(
+                     HexDictationStyle.CircuitPulse -> circuitPulses.step(dt, liveLevel, phase)
+                     HexDictationStyle.BraunBars -> peakCaps.step(dt, smoothLevels, braunColumns, phase == SpeechPhase.Listening)
+                     HexDictationStyle.HexPulse -> hexRings.step(dt, liveLevel, phase)
++                    HexDictationStyle.SonarRadar -> sonarField.step(dt, liveLevel, phase)
++                    HexDictationStyle.SoundRain -> rainField.step(dt, liveLevel, phase)
+                     else -> Unit
+                 }
+                 invalidate()
+@@ -439,6 +451,11 @@ internal class HexScopeView(
+             HexDictationStyle.BraunBars -> drawBraunBars(canvas, waveStartX, endX, cy, density, animated)
+             HexDictationStyle.LiquidMetal -> drawLiquidMetal(canvas, waveStartX, endX, cy, density, animated)
+             HexDictationStyle.HexPulse -> drawHexPulse(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.DnaHelix -> drawDnaHelix(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.SonarRadar -> drawSonarRadar(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.Spirograph -> drawSpirograph(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.SoundRain -> drawSoundRain(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.GravityOrbit -> drawGravityOrbit(canvas, waveStartX, endX, cy, density, animated)
+         }
+     }
+ 
+@@ -1761,6 +1778,367 @@ internal class HexScopeView(
+         }
+     }
+ 
++    /** DNA helix: twin twisting strands linked by base-pair rungs; horizontal in strip, vertical in split stage. */
++    private fun drawDnaHelix(
++        canvas: Canvas,
++        startX: Float,
++        endX: Float,
++        cy: Float,
++        density: Float,
++        animated: Boolean,
++    ) {
++        val availW = endX - startX
++        val vertical = stageMode && height > availW * 0.9f
++        val nodes = if (vertical) 15 else (availW / (density * 14f)).toInt().coerceIn(10, 22)
++        val cx = (startX + endX) * 0.5f
++        val pad = density * 6f
++        val halfSpan = if (vertical) (availW * 0.34f).coerceAtLeast(density * 14f)
++            else (height * 0.38f).coerceAtLeast(density * 8f)
++        val axisStart = if (vertical) pad else startX + density * 4f
++        val axisLen = if (vertical) (height - pad * 2f).coerceAtLeast(density * 24f)
++            else (availW - density * 8f).coerceAtLeast(density * 24f)
++
++        // Draw connecting base-pair rungs first so strand nodes sit cleanly on top.
++        strokePaint.strokeWidth = density * 1.4f
++        for (i in 0 until nodes) {
++            val u = if (nodes <= 1) 0.5f else i.toFloat() / (nodes - 1)
++            val colLvl = if (animated) columnLevel(i, nodes, true) else 0.45f
++            val lvl = maxOf(colLvl, if (animated) liveLevel * 0.65f else 0.45f)
++            val off0 = HexDictationFx.dnaStrandOffset(u, 0, lvl, phaseSec, animated) * halfSpan
++            val off1 = HexDictationFx.dnaStrandOffset(u, 1, lvl, phaseSec, animated) * halfSpan
++            val axisPos = axisStart + u * axisLen
++            val x0 = if (vertical) cx + off0 else axisPos
++            val y0 = if (vertical) axisPos else cy + off0
++            val x1 = if (vertical) cx + off1 else axisPos
++            val y1 = if (vertical) axisPos else cy + off1
++            val c = tint(u)
++            strokePaint.color = c
++            strokePaint.alpha = (55 + 115 * lvl).roundToInt().coerceIn(0, 255)
++            canvas.drawLine(x0, y0, x1, y1, strokePaint)
++        }
++
++        // Draw smooth strand ribbons (back then front).
++        val steps = 40
++        for (strand in 0..1) {
++            wavePath.rewind()
++            for (s in 0..steps) {
++                val u = s.toFloat() / steps
++                val lvl = if (animated) maxOf(liveLevel, smoothLevels[HexDictationLook.historyIndex(s, steps + 1, smoothLevels.size, style)]) else 0.45f
++                val off = HexDictationFx.dnaStrandOffset(u, strand, lvl, phaseSec, animated) * halfSpan
++                val axisPos = axisStart + u * axisLen
++                val px = if (vertical) cx + off else axisPos
++                val py = if (vertical) axisPos else cy + off
++                if (s == 0) wavePath.moveTo(px, py) else wavePath.lineTo(px, py)
++            }
++            strokePaint.color = tint(if (strand == 0) 0.2f else 0.8f)
++            strokePaint.strokeWidth = density * 1.8f
++            strokePaint.alpha = if (strand == 0) 165 else 210
++            canvas.drawPath(wavePath, strokePaint)
++        }
++
++        // Draw depth-scaled base nodes on both strands.
++        val baseDot = density * (if (stageMode) 3.4f else 2.5f)
++        for (i in 0 until nodes) {
++            val u = if (nodes <= 1) 0.5f else i.toFloat() / (nodes - 1)
++            val colLvl = if (animated) columnLevel(i, nodes, true) else 0.45f
++            val lvl = maxOf(colLvl, if (animated) liveLevel * 0.65f else 0.45f)
++            val axisPos = axisStart + u * axisLen
++            val d0 = HexDictationFx.dnaStrandDepth(u, 0, phaseSec, animated)
++            val d1 = HexDictationFx.dnaStrandDepth(u, 1, phaseSec, animated)
++            val first = if (d0 <= d1) 0 else 1
++            for (k in 0..1) {
++                val strand = if (k == 0) first else 1 - first
++                val depth = if (strand == 0) d0 else d1
++                val off = HexDictationFx.dnaStrandOffset(u, strand, lvl, phaseSec, animated) * halfSpan
++                val px = if (vertical) cx + off else axisPos
++                val py = if (vertical) axisPos else cy + off
++                val r = baseDot * (0.65f + 0.55f * depth) * (0.85f + 0.25f * lvl)
++                val baseColor = tint(if (strand == 0) u else 1f - u)
++                fillPaint.color = HexDictationMotion.blendColor(baseColor, FX_WHITE, depth * 0.35f)
++                fillPaint.alpha = (95 + 155 * depth).roundToInt().coerceIn(0, 255)
++                canvas.drawCircle(px, py, r, fillPaint)
++            }
++        }
++    }
++
++    /** Sonar radar: concentric range rings, rotating radar sweep wedge and fading voice-triggered blips. */
++    private fun drawSonarRadar(
++        canvas: Canvas,
++        startX: Float,
++        endX: Float,
++        cy: Float,
++        density: Float,
++        animated: Boolean,
++    ) {
++        val availW = endX - startX
++        val cx = (startX + endX) * 0.5f
++        val maxR = minOf(availW * 0.46f, height * 0.44f).coerceAtLeast(density * 14f)
++        val primary = hardwareColor(SONAR_PHOSPHOR, 0.35f)
++        val hot = hardwareColor(SONAR_CORE, 0.85f)
++
++        // Subtle dark radar dish backing in stage mode.
++        if (stageMode) {
++            fillPaint.color = SONAR_BG
++            fillPaint.alpha = 215
++            canvas.drawCircle(cx, cy, maxR + density * 2f, fillPaint)
++        }
++
++        // Range rings and crosshairs.
++        strokePaint.color = primary
++        strokePaint.strokeWidth = density * 0.9f
++        for (ring in 1..3) {
++            strokePaint.alpha = if (ring == 3) 95 else 55
++            canvas.drawCircle(cx, cy, maxR * (ring / 3f), strokePaint)
++        }
++        strokePaint.alpha = 42
++        canvas.drawLine(cx - maxR, cy, cx + maxR, cy, strokePaint)
++        canvas.drawLine(cx, cy - maxR, cx, cy + maxR, strokePaint)
++
++        // Sweeping fade tail drawn as thin layered arcs (zero allocation).
++        val sweep = if (animated) sonarField.sweepDeg else 320f
++        barRect.set(cx - maxR, cy - maxR, cx + maxR, cy + maxR)
++        val slices = 7
++        val tailSpan = 56f
++        for (s in 0 until slices) {
++            val frac = (s + 1).toFloat() / slices
++            val segStart = sweep - tailSpan * (1f - s.toFloat() / slices)
++            val segSweep = tailSpan / slices
++            fillPaint.color = tint(frac * 0.7f)
++            if (palette == HexDictationPalette.Theme) fillPaint.color = primary
++            fillPaint.alpha = (10 + 78 * frac * frac).roundToInt().coerceIn(0, 255)
++            canvas.drawArc(barRect, segStart, segSweep, true, fillPaint)
++        }
++
++        // Leading sweep beam line.
++        val sweepRad = Math.toRadians(sweep.toDouble()).toFloat()
++        strokePaint.color = hot
++        strokePaint.strokeWidth = density * 1.7f
++        strokePaint.alpha = 235
++        canvas.drawLine(cx, cy, cx + cos(sweepRad) * maxR, cy + sin(sweepRad) * maxR, strokePaint)
++
++        // Voice-triggered sonar blips (or 3 calm static blips when animations are off).
++        if (!animated) {
++            for (k in 0..2) {
++                val a = Math.toRadians((300.0 - k * 18.0)).toFloat()
++                val br = maxR * (0.38f + 0.22f * k)
++                val bx = cx + cos(a) * br
++                val by = cy + sin(a) * br
++                fillPaint.color = hot
++                fillPaint.alpha = 180 - k * 35
++                canvas.drawCircle(bx, by, density * 2.4f, fillPaint)
++            }
++        } else {
++            for (i in 0 until sonarField.capacity) {
++                val life = sonarField.blipLife[i]
++                if (life <= 0.01f) continue
++                val rad = Math.toRadians(sonarField.blipAngleDeg[i].toDouble()).toFloat()
++                val br = maxR * sonarField.blipRadius[i]
++                val bx = cx + cos(rad) * br
++                val by = cy + sin(rad) * br
++                val blipColor = hardwareColor(SONAR_PHOSPHOR, sonarField.blipRadius[i])
++                // Soft outer ping ring.
++                strokePaint.color = blipColor
++                strokePaint.strokeWidth = density * 1.1f
++                strokePaint.alpha = (160 * life).roundToInt().coerceIn(0, 255)
++                canvas.drawCircle(bx, by, density * (2.2f + 4.5f * (1f - life)), strokePaint)
++                // Bright blip core.
++                fillPaint.color = HexDictationMotion.blendColor(blipColor, FX_WHITE, life * 0.55f)
++                fillPaint.alpha = (240 * life).roundToInt().coerceIn(0, 255)
++                canvas.drawCircle(bx, by, density * (1.8f + 1.5f * life), fillPaint)
++            }
++        }
++
++        // Center hub dot.
++        fillPaint.color = hot
++        fillPaint.alpha = 235
++        canvas.drawCircle(cx, cy, density * 2.3f, fillPaint)
++
++        // Flanking live bars in wide strip mode so the full strip width feels alive.
++        if (!stageMode && availW > maxR * 3.1f) {
++            val sideGap = density * 8f
++            val leftW = (cx - maxR - sideGap) - startX
++            val cols = (leftW / (density * 7f)).toInt().coerceIn(3, 10)
++            val step = leftW / cols
++            strokePaint.strokeWidth = density * 2.1f
++            for (c in 0 until cols) {
++                val lvl = if (animated) columnLevel(c, cols, true) else 0.25f
++                val halfH = height * (0.08f + 0.28f * lvl)
++                val barC = hardwareColor(SONAR_PHOSPHOR, c.toFloat() / cols)
++                strokePaint.color = barC
++                strokePaint.alpha = (70 + 165 * lvl).roundToInt().coerceIn(0, 255)
++                val lx = startX + (c + 0.5f) * step
++                val rx = endX - (c + 0.5f) * step
++                canvas.drawLine(lx, cy - halfH, lx, cy + halfH, strokePaint)
++                canvas.drawLine(rx, cy - halfH, rx, cy + halfH, strokePaint)
++            }
++        }
++    }
++
++    /** Spirograph: three layered harmonic rosette curves that bloom and counter-rotate with live voice level. */
++    private fun drawSpirograph(
++        canvas: Canvas,
++        startX: Float,
++        endX: Float,
++        cy: Float,
++        density: Float,
++        animated: Boolean,
++    ) {
++        val availW = endX - startX
++        val cx = (startX + endX) * 0.5f
++        val lvl = if (animated) liveLevel else 0.4f
++        val rx = if (stageMode) minOf(availW, height.toFloat()) * 0.44f else minOf(availW * 0.42f, height * 0.85f)
++        val ry = if (stageMode) rx else height * 0.42f
++        val samples = 96
++
++        for (layer in 2 downTo 0) {
++            wavePath.rewind()
++            for (s in 0..samples) {
++                val theta = (s.toFloat() / samples) * (2f * PI.toFloat())
++                HexDictationFx.spirographPoint(theta, layer, lvl, phaseSec, animated, trackPt)
++                val px = cx + trackPt[0] * rx
++                val py = cy + trackPt[1] * ry
++                if (s == 0) wavePath.moveTo(px, py) else wavePath.lineTo(px, py)
++            }
++            wavePath.close()
++            val c = tint(layer / 2f)
++            // Soft outer glow stroke.
++            strokePaint.color = c
++            strokePaint.strokeWidth = density * (if (layer == 0) 3.4f else 2.2f)
++            strokePaint.alpha = (42 + 48 * lvl).roundToInt().coerceIn(0, 255)
++            canvas.drawPath(wavePath, strokePaint)
++            // Crisp silk core stroke.
++            strokePaint.color = HexDictationMotion.blendColor(c, FX_WHITE, if (layer == 0) 0.35f else 0.15f)
++            strokePaint.strokeWidth = density * (if (layer == 0) 1.55f else 1.15f)
++            strokePaint.alpha = (155 + 95 * lvl).roundToInt().coerceIn(0, 255)
++            canvas.drawPath(wavePath, strokePaint)
++        }
++    }
++
++    /** Sound rain: falling luminous streaks whose velocity, tail length and bottom splash rings react to voice. */
++    private fun drawSoundRain(
++        canvas: Canvas,
++        startX: Float,
++        endX: Float,
++        cy: Float,
++        density: Float,
++        animated: Boolean,
++    ) {
++        val availW = endX - startX
++        val padY = density * 3f
++        val topY = padY
++        val botY = (height - padY).coerceAtLeast(topY + density * 10f)
++        val spanY = botY - topY
++        val lvl = if (animated) liveLevel else 0.35f
++
++        for (i in 0 until rainField.capacity) {
++            val u = rainField.x[i]
++            val px = startX + u * availW
++            val progress = if (animated) rainField.y[i] else HexDictationLook.seed(i * 23 + 7)
++            val headY = topY + progress * spanY
++            val dropLen = spanY * (0.14f + 0.24f * lvl) * (0.7f + 0.5f * rainField.speed[i])
++            val tailY = (headY - dropLen).coerceAtLeast(topY)
++            val c = tint(u)
++
++            // Streak body.
++            strokePaint.color = c
++            strokePaint.strokeWidth = density * (1.25f + 0.75f * lvl)
++            strokePaint.alpha = (85 + 150 * lvl).roundToInt().coerceIn(0, 255)
++            canvas.drawLine(px, tailY, px, headY, strokePaint)
++
++            // Luminous head droplet.
++            fillPaint.color = HexDictationMotion.blendColor(c, FX_WHITE, 0.55f)
++            fillPaint.alpha = (150 + 100 * lvl).roundToInt().coerceIn(0, 255)
++            canvas.drawCircle(px, headY, density * (1.1f + 0.75f * lvl), fillPaint)
++
++            // Bottom splash ripple when a drop lands during speech.
++            val sp = if (animated) rainField.splash[i] else 0f
++            if (sp > 0.02f) {
++                val expand = 1f - sp
++                val rx = density * (2.5f + 7.5f * expand)
++                val ry = density * (1.0f + 2.2f * expand)
++                barRect.set(px - rx, botY - ry, px + rx, botY + ry)
++                strokePaint.color = c
++                strokePaint.strokeWidth = density * 1.1f
++                strokePaint.alpha = (180 * sp).roundToInt().coerceIn(0, 255)
++                canvas.drawOval(barRect, strokePaint)
++            }
++        }
++    }
++
++    /** Gravity orbit: glowing core surrounded by tilted elliptical orbital paths and speeding satellites. */
++    private fun drawGravityOrbit(
++        canvas: Canvas,
++        startX: Float,
++        endX: Float,
++        cy: Float,
++        density: Float,
++        animated: Boolean,
++    ) {
++        val availW = endX - startX
++        val cx = (startX + endX) * 0.5f
++        val lvl = if (animated) liveLevel else 0.35f
++        val maxRx = (availW * 0.44f).coerceAtLeast(density * 18f)
++        val maxRy = (height * 0.40f).coerceAtLeast(density * 10f)
++        val coreR = minOf(maxRx, maxRy) * (0.24f + 0.14f * lvl)
++
++        // Glowing central star/core (layered circles, no shaders).
++        val coreColor = tint(0.5f)
++        fillPaint.color = coreColor
++        fillPaint.alpha = (38 + 52 * lvl).roundToInt().coerceIn(0, 255)
++        canvas.drawCircle(cx, cy, coreR * 2.15f, fillPaint)
++        fillPaint.alpha = (95 + 75 * lvl).roundToInt().coerceIn(0, 255)
++        canvas.drawCircle(cx, cy, coreR * 1.38f, fillPaint)
++        fillPaint.color = HexDictationMotion.blendColor(coreColor, FX_WHITE, 0.55f)
++        fillPaint.alpha = 240
++        canvas.drawCircle(cx, cy, coreR, fillPaint)
++
++        // Three tilted elliptical orbits with 2 satellites each.
++        val orbitCount = 3
++        for (o in 0 until orbitCount) {
++            val frac = (o + 1).toFloat() / orbitCount
++            val rx = maxRx * (0.48f + 0.50f * frac)
++            val ry = maxRy * (0.34f + 0.58f * frac) * (if (stageMode) 0.72f else 0.56f)
++            val tiltDeg = when (o) {
++                0 -> -22f
++                1 -> 18f
++                else -> -4f
++            }
++            val orbitColor = tint(o / 2f)
++
++            canvas.save()
++            canvas.rotate(tiltDeg, cx, cy)
++            barRect.set(cx - rx, cy - ry, cx + rx, cy + ry)
++            strokePaint.color = orbitColor
++            strokePaint.strokeWidth = density * 1.05f
++            strokePaint.alpha = (55 + 65 * lvl).roundToInt().coerceIn(0, 255)
++            canvas.drawOval(barRect, strokePaint)
++
++            // Two orbiting satellites per ring with short luminous wake trails.
++            for (sat in 0..1) {
++                val idx = o * 2 + sat
++                val angle = HexDictationFx.gravityOrbitAngle(idx, lvl, phaseSec, animated) + sat * PI.toFloat()
++                val sx = cx + cos(angle) * rx
++                val sy = cy + sin(angle) * ry
++                val dir = if (idx % 2 == 0) -1f else 1f
++                // Wake trail dots behind the satellite.
++                for (t in 1..4) {
++                    val ta = angle + dir * t * 0.14f
++                    val tx = cx + cos(ta) * rx
++                    val ty = cy + sin(ta) * ry
++                    val fade = 1f - t / 5f
++                    fillPaint.color = orbitColor
++                    fillPaint.alpha = (130 * fade * (0.5f + 0.5f * lvl)).roundToInt().coerceIn(0, 255)
++                    canvas.drawCircle(tx, ty, density * (1.9f * fade), fillPaint)
++                }
++                // Satellite body.
++                fillPaint.color = HexDictationMotion.blendColor(orbitColor, FX_WHITE, 0.5f)
++                fillPaint.alpha = 245
++                canvas.drawCircle(sx, sy, density * (2.2f + 1.1f * lvl), fillPaint)
++            }
++            canvas.restore()
++        }
++    }
++
+     private fun colFraction(col: Int, columns: Int) = if (columns <= 1) 0.5f else col.toFloat() / (columns - 1)
+ 
+     private fun buildHexPath(cx: Float, cy: Float, radius: Float, rotationDeg: Float) {
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index e22f3b3..d6b22c3 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -214,6 +214,16 @@
+     <string name="hexplus_dictation_style_liquid_detail" translatable="false">Shifting mercury silhouette with bright chrome reflections</string>
+     <string name="hexplus_dictation_style_hex_pulse" translatable="false">Hex pulse</string>
+     <string name="hexplus_dictation_style_hex_pulse_detail" translatable="false">Honeycomb rings that ripple outward from the center as you speak</string>
++    <string name="hexplus_dictation_style_dna" translatable="false">DNA helix</string>
++    <string name="hexplus_dictation_style_dna_detail" translatable="false">Twin twisting helix strands linked by glowing rungs</string>
++    <string name="hexplus_dictation_style_sonar" translatable="false">Sonar radar</string>
++    <string name="hexplus_dictation_style_sonar_detail" translatable="false">Rotating radar sweep lighting up voice blips across range rings</string>
++    <string name="hexplus_dictation_style_spirograph" translatable="false">Spirograph</string>
++    <string name="hexplus_dictation_style_spirograph_detail" translatable="false">Layered geometric rosette petals that bloom with your voice</string>
++    <string name="hexplus_dictation_style_rain" translatable="false">Sound rain</string>
++    <string name="hexplus_dictation_style_rain_detail" translatable="false">Falling light streaks that speed up and splash as you speak</string>
++    <string name="hexplus_dictation_style_orbit" translatable="false">Gravity orbit</string>
++    <string name="hexplus_dictation_style_orbit_detail" translatable="false">Glowing core ringed by tilted elliptical paths and orbiting satellites</string>
+     <string name="hexplus_dictation_palette_theme" translatable="false">Keyboard accent</string>
+     <string name="hexplus_dictation_palette_sunset" translatable="false">Sunset</string>
+     <string name="hexplus_dictation_palette_ocean" translatable="false">Ocean</string>
+@@ -223,6 +233,16 @@
+     <string name="hexplus_dictation_palette_ember" translatable="false">Ember</string>
+     <string name="hexplus_dictation_palette_rainbow" translatable="false">Rainbow</string>
+     <string name="hexplus_dictation_palette_mono" translatable="false">Mono</string>
++    <string name="hexplus_dictation_palette_nothing_red" translatable="false">Nothing Red</string>
++    <string name="hexplus_dictation_palette_te_op1" translatable="false">TE OP-1</string>
++    <string name="hexplus_dictation_palette_braun" translatable="false">Braun</string>
++    <string name="hexplus_dictation_palette_phosphor" translatable="false">Phosphor</string>
++    <string name="hexplus_dictation_palette_cyberpunk" translatable="false">Cyberpunk</string>
++    <string name="hexplus_dictation_palette_sakura" translatable="false">Sakura</string>
++    <string name="hexplus_dictation_palette_gold" translatable="false">Gold</string>
++    <string name="hexplus_dictation_palette_glacier" translatable="false">Glacier</string>
++    <string name="hexplus_dictation_palette_matcha" translatable="false">Matcha</string>
++    <string name="hexplus_dictation_palette_infrared" translatable="false">Infrared</string>
+     <string name="hexplus_sound_set_chime" translatable="false">Chime</string>
+     <string name="hexplus_sound_set_chime_detail" translatable="false">Warm bells, up to start and down to stop</string>
+     <string name="hexplus_sound_set_bubble" translatable="false">Bubble</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
+index 592e28f..a7aa0c2 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
+@@ -14,11 +14,12 @@ class HexDictationFxTest {
+             "Orb", "Aurora", "SpectrumRing", "Particles", "Flame", "Constellation",
+             "GlyphMatrix", "TapeReels", "VuMeter", "Oscilloscope",
+             "CircuitPulse", "BraunBars", "LiquidMetal", "HexPulse",
++            "DnaHelix", "SonarRadar", "Spirograph", "SoundRain", "GravityOrbit",
+         )
+         for (name in names) {
+             assertEquals(name, HexDictationStyle.matching(name).name)
+         }
+-        assertEquals(19, HexDictationStyle.entries.size)
++        assertEquals(24, HexDictationStyle.entries.size)
+     }
+ 
+     @Test fun orbBreathesAndSwellsButHoldsStillWithAnimationsOff() {
+@@ -359,4 +360,84 @@ class HexDictationFxTest {
+         rings.clear()
+         assertEquals(0, rings.activeCount())
+     }
++
++    @Test fun dnaHelixStrandsMirrorAndStayBounded() {
++        for (i in 0..20) {
++            val u = i / 20f
++            val y0 = HexDictationFx.dnaStrandOffset(u, 0, 0.8f, 1.2f, animated = true)
++            val y1 = HexDictationFx.dnaStrandOffset(u, 1, 0.8f, 1.2f, animated = true)
++            assertTrue(y0 in -1f..1f)
++            assertTrue(y1 in -1f..1f)
++            assertEquals(-y0, y1, 0.001f)
++            val d0 = HexDictationFx.dnaStrandDepth(u, 0, 1.2f, animated = true)
++            val d1 = HexDictationFx.dnaStrandDepth(u, 1, 1.2f, animated = true)
++            assertTrue(d0 in 0f..1f && d1 in 0f..1f)
++            assertEquals(1f, d0 + d1, 0.001f)
++            // Static when animations off.
++            assertEquals(
++                HexDictationFx.dnaStrandOffset(u, 0, 0f, 0f, animated = false),
++                HexDictationFx.dnaStrandOffset(u, 0, 1f, 9f, animated = false),
++                0.0001f,
++            )
++        }
++    }
++
++    @Test fun sonarRadarSweepsAndSpawnsDecayingBlips() {
++        val sonar = HexSonarField(capacity = 12)
++        sonar.step(0.05f, 0.9f, SpeechPhase.Listening)
++        assertTrue(sonar.sweepDeg > 0f && sonar.sweepDeg < 360f)
++        assertTrue(sonar.activeCount() > 0)
++        // Silence lets blips fade out completely.
++        repeat(50) { sonar.step(0.05f, 0f, SpeechPhase.Listening) }
++        assertEquals(0, sonar.activeCount())
++        sonar.clear()
++        assertEquals(0f, sonar.sweepDeg, 0.0001f)
++    }
++
++    @Test fun spirographAndGravityOrbitStayBoundedAndStaticWhenOff() {
++        val pt = FloatArray(2)
++        val ptLater = FloatArray(2)
++        for (layer in 0..2) {
++            for (s in 0..24) {
++                val theta = (s / 24f) * (2f * PI.toFloat())
++                HexDictationFx.spirographPoint(theta, layer, 0.9f, 2.5f, animated = true, out = pt)
++                assertTrue(pt[0] in -1f..1f && pt[1] in -1f..1f)
++                HexDictationFx.spirographPoint(theta, layer, 0f, 0f, animated = false, out = pt)
++                HexDictationFx.spirographPoint(theta, layer, 1f, 9f, animated = false, out = ptLater)
++                assertEquals(pt[0], ptLater[0], 0.0001f)
++                assertEquals(pt[1], ptLater[1], 0.0001f)
++            }
++        }
++        for (sat in 0..5) {
++            assertEquals(
++                HexDictationFx.gravityOrbitAngle(sat, 0f, 0f, animated = false),
++                HexDictationFx.gravityOrbitAngle(sat, 1f, 7f, animated = false),
++                0.0001f,
++            )
++            assertTrue(
++                HexDictationFx.gravityOrbitAngle(sat, 0.8f, 1.5f, animated = true) !=
++                    HexDictationFx.gravityOrbitAngle(sat, 0.8f, 0f, animated = true)
++            )
++        }
++    }
++
++    @Test fun soundRainAcceleratesAndSplashesWithVoice() {
++        val rain = HexRainField(capacity = 28)
++        val y0 = rain.y.copyOf()
++        rain.step(0.05f, 0.9f, SpeechPhase.Listening)
++        var moved = 0
++        for (i in 0 until rain.capacity) {
++            assertTrue(rain.x[i] in 0f..1f)
++            assertTrue(rain.y[i] in 0f..1f)
++            if (rain.y[i] != y0[i]) moved++
++        }
++        assertEquals(rain.capacity, moved)
++        // Several loud steps wrap drops and trigger bottom splashes.
++        var anySplash = false
++        repeat(20) {
++            rain.step(0.05f, 0.95f, SpeechPhase.Listening)
++            if (rain.splash.any { it > 0f }) anySplash = true
++        }
++        assertTrue("Loud speech should trigger bottom rain splashes", anySplash)
++    }
+ }
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationLookTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationLookTest.kt
+index 4ef9e4f..78c850f 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationLookTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationLookTest.kt
+@@ -15,6 +15,14 @@ class HexDictationLookTest {
+         assertEquals(HexDictationStyle.Wave, HexDictationStyle.matching("Wave"))
+         assertEquals(HexDictationPalette.Theme, HexDictationPalette.matching(null))
+         assertEquals(HexDictationPalette.Neon, HexDictationPalette.matching("Neon"))
++        val newPalettes = listOf(
++            "NothingRed", "TeOp1", "Braun", "Phosphor", "Cyberpunk",
++            "Sakura", "Gold", "Glacier", "Matcha", "Infrared",
++        )
++        for (name in newPalettes) {
++            assertEquals(name, HexDictationPalette.matching(name).name)
++        }
++        assertEquals(19, HexDictationPalette.entries.size)
+     }
+ 
+     @Test fun themeAndMonoFollowTheKeyboard() {
