@@ -1,0 +1,1400 @@
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 6d03d74..9f492d1 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -71,6 +71,8 @@
+                 <action android:name="android.service.quicksettings.action.QS_TILE" />
+             </intent-filter>
+         </service>
++        <activity android:name=".PhotoPickActivity" android:exported="false" android:theme="@style/HexSheet"
++            android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="false" />
+         <activity android:name=".QuickDictationActivity" android:exported="false" android:theme="@style/HexSheet"
+             android:taskAffinity="" android:launchMode="singleTask" android:excludeFromRecents="true"
+             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|fontScale" />
+diff --git a/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt b/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt
+index 1c4c00b..5efbde7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt
+@@ -86,6 +86,17 @@ internal val ActionRowItem.label: Int get() = when (this) {
+     ActionRowItem.Redo -> R.string.hexplus_action_redo
+     ActionRowItem.Private -> R.string.hexplus_action_private
+     ActionRowItem.Settings -> R.string.hexplus_action_settings
++    ActionRowItem.Photos -> R.string.hexplus_action_photos
++    ActionRowItem.Tab -> R.string.hexplus_action_tab
++    ActionRowItem.ShiftTab -> R.string.hexplus_action_shift_tab
++    ActionRowItem.Left -> R.string.hexplus_action_left
++    ActionRowItem.Right -> R.string.hexplus_action_right
++    ActionRowItem.Up -> R.string.hexplus_action_up
++    ActionRowItem.Down -> R.string.hexplus_action_down
++    ActionRowItem.Www -> R.string.hexplus_action_www
++    ActionRowItem.DotCom -> R.string.hexplus_action_dot_com
++    ActionRowItem.Slash -> R.string.hexplus_action_slash
++    ActionRowItem.AtSign -> R.string.hexplus_action_at_sign
+ }
+ 
+ private val ActionRowItem.detail: Int get() = when (this) {
+@@ -100,4 +111,6 @@ private val ActionRowItem.detail: Int get() = when (this) {
+     ActionRowItem.Redo -> R.string.hexplus_action_redo_detail
+     ActionRowItem.Private -> R.string.hexplus_action_private_detail
+     ActionRowItem.Settings -> R.string.hexplus_action_settings_detail
++    ActionRowItem.Photos -> R.string.hexplus_action_photos_detail
++    else -> R.string.hexplus_action_profile_tool_detail
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 92f25dc..9d8a617 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -83,11 +83,12 @@ private enum class Page(val title: Int) {
+     Feedback(R.string.feedback_send_feedback), Diagnostics(R.string.diagnostics),
+     Replacements(R.string.words_replacements), WordsFile(R.string.words_file), KeyColors(R.string.key_color),
+     HoldDelays(R.string.hold_delay), Holds(R.string.hold_space), Sounds(R.string.dictation_sound),
+-    DictationLook(R.string.hexplus_dictation_look);
++    DictationLook(R.string.hexplus_dictation_look), DictationIcons(R.string.hexplus_dictation_icon),
++    TypingSounds(R.string.hexplus_typing_sound);
+     val parent get() = when (this) {
+         Diagnostics, KeyColors, HoldDelays, Holds, Sounds -> Labs
+-        Language, Styles, Replacements, WordsFile, DictationLook -> Dictation
+-        Layout, Height, UnfoldedHeight, SplitWidth, SwipeSensitivity, SwipeTrail, ActionRow, Snippets, LetterHotkeys, AppProfiles -> Keyboard
++        Language, Styles, Replacements, WordsFile, DictationLook, DictationIcons -> Dictation
++        TypingSounds, Layout, Height, UnfoldedHeight, SplitWidth, SwipeSensitivity, SwipeTrail, ActionRow, Snippets, LetterHotkeys, AppProfiles -> Keyboard
+         LetterHotkeyPick -> LetterHotkeys
+         Policy, Licences -> Privacy
+         Licence -> Licences
+@@ -302,6 +303,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val hardwareKeyboard = remember(revision) { typing.hardwareKeyboard }
+     val holdDelay = remember(revision) { typing.holdDelay }
+     val testOnHome = remember(revision) { typing.testKeyboardOnHome }
++    val dictationIcon = remember(revision) { typing.dictationIcon }
++    var autoProfiles by remember(revision) { mutableStateOf(typing.autoProfiles) }
++    var voiceModeButton by remember(revision) { mutableStateOf(typing.voiceModeButton) }
++    val typingSound = remember(revision) { typing.typingSound }
+     // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
+     LaunchedEffect(page, signature) { if (page != Page.Labs || !signature) signatureDraft = speech.signatureText }
+     LaunchedEffect(page, learnFixes) { if (page != Page.Labs || !learnFixes) forgetting = false }
+@@ -412,7 +417,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     }
+     val section = sectionOf(page)
+     val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+-    val belowRows = if (imeOpen) 24.dp else 112.dp
++    val belowRows = if (imeOpen || twoPane) 24.dp else 112.dp
+     // One pane: a page's title and rows. Its parameter is the page it shows (the open page, or on the left its section).
+     @Suppress("NAME_SHADOWING")
+     val pane: @Composable (Page, Modifier) -> Unit = { page, paneMod ->
+@@ -456,7 +461,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                     }
+                 }
+                 // Hex+ › Settings search: the field on Home; with a query, its results stand in for Home's own rows.
+-                if (page == Page.Home) SettingsSearchField(search) { search = it }
++                if (page == Page.Home && !twoPane) SettingsSearchField(search) { search = it }
+                 // Each page's rows, as a function of the page, so search can read the pages it is not showing.
+                 @Suppress("NAME_SHADOWING")
+                 val body: @Composable ColumnScope.(Page) -> Unit = { page -> when (page) {
+@@ -530,6 +535,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     value = stringResource(hexDictationStyle.label) + " · " + stringResource(hexDictationPalette.label),
+                                     action = { open(Page.DictationLook) })
+                             }
++                            // Hex+ › Dictation button icon: the mark on the strip's Hex button.
++                            Rule(); Entry(stringResource(R.string.hexplus_dictation_icon), value = stringResource(dictationIcon.label),
++                                action = { open(Page.DictationIcons) })
+                             Rule(); Entry(stringResource(R.string.settings_dictation_language),
+                                 if (selectedLanguage == null) languageList else null,
+                                 selectedLanguage?.label ?: stringResource(R.string.settings_automatic), { open(Page.Language) })
+@@ -668,6 +676,14 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     else stringResource(R.string.hexplus_app_profiles_count, appProfilesCount),
+                                     action = { open(Page.AppProfiles) },
+                                 )
++                                // Hex+ › App profiles: Messaging, Email, Work, Coding and Browser tools picked by app.
++                                Rule(); Toggle(stringResource(R.string.hexplus_auto_profiles), stringResource(R.string.hexplus_auto_profiles_detail),
++                                    autoProfiles) { typing.autoProfiles = it; autoProfiles = it }
++                                // Hex+ › Voice mode button and Typing sounds.
++                                Rule(); Toggle(stringResource(R.string.hexplus_voice_mode_button), stringResource(R.string.hexplus_voice_mode_button_detail),
++                                    voiceModeButton) { typing.voiceModeButton = it; voiceModeButton = it }
++                                Rule(); Entry(stringResource(R.string.hexplus_typing_sound), value = stringResource(typingSound.label),
++                                    action = { open(Page.TypingSounds) })
+                             }
+                         }
+                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+@@ -1236,6 +1252,29 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                         }
+                     }
+                     Page.Sounds -> SoundSetPage(soundSet) { speech.soundSet = it }
++                    Page.TypingSounds -> Card {
++                        ly.anoma.hex.keyboard.TypingSound.entries.forEachIndexed { i, it ->
++                            if (i != 0) Rule()
++                            Entry(stringResource(it.label), value = if (it == typingSound) "✓" else "",
++                                action = { typing.typingSound = it; ly.anoma.hex.keyboard.TypingSounds.preview(context, it) })
++                        }
++                    }
++                    Page.DictationIcons -> Card {
++                        ly.anoma.hex.keyboard.DictationIcon.entries.forEachIndexed { i, it ->
++                            if (i != 0) Rule()
++                            Row(Modifier.fillMaxWidth().clickable { typing.dictationIcon = it; open(Page.Dictation) }
++                                .heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
++                                Box(Modifier.size(36.dp).clip(RoundedCornerShape(18.dp)).background(colorResource(R.color.ink)),
++                                    contentAlignment = Alignment.Center) {
++                                    Image(painterResource(it.drawable), null, Modifier.size(20.dp),
++                                        colorFilter = ColorFilter.tint(colorResource(R.color.page)))
++                                }
++                                Spacer(Modifier.width(14.dp))
++                                Label(stringResource(it.label), mod = Modifier.weight(1f))
++                                if (it == dictationIcon) Label("✓")
++                            }
++                        }
++                    }
+                     Page.DictationLook -> DictationLookPage(speech, hexDictationStyle, hexDictationPalette)
+                     Page.Styles -> Card {
+                         Style.entries.forEachIndexed { i, it ->
+@@ -1294,34 +1333,60 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     Box(Modifier.fillMaxSize().background(colorResource(R.color.page)).safeDrawingPadding(),
+         contentAlignment = Alignment.TopCenter) {
+         if (twoPane) Row(Modifier.fillMaxSize()) {
+-            Box(Modifier.width(LIST_PANE_DP.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+-                pane(section, Modifier.fillMaxWidth())
+-            }
+-            Box(Modifier.padding(top = 20.dp, bottom = 20.dp).width(1.dp).fillMaxHeight()
++            // The sidebar: search and the five sections, as the Claude app's; the page itself always fills the right.
++            SettingsSidebar(section, search, { search = it; if (it.isNotBlank() && page != Page.Home) open(Page.Home) },
++                Modifier.width(LIST_PANE_DP.dp).fillMaxHeight()) { if (it != page) { search = ""; open(it) } }
++            Box(Modifier.padding(vertical = 20.dp).width(1.dp).fillMaxHeight()
+                 .background(colorResource(R.color.ink).copy(alpha = 0.08f)))
+             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+-                if (page != section) pane(page, Modifier.widthIn(max = 640.dp).fillMaxWidth())
+-                else PanePlaceholder(Modifier.fillMaxSize().padding(bottom = belowRows))
++                pane(page, Modifier.widthIn(max = 680.dp).fillMaxWidth())
+             }
+         } else pane(page, Modifier.widthIn(max = 520.dp).fillMaxWidth())
+-        if (!imeOpen) SettingsNavBar(section, Modifier.align(Alignment.BottomCenter)) { if (it != page) open(it) }
++        if (!imeOpen && !twoPane) SettingsNavBar(section, Modifier.align(Alignment.BottomCenter)) { if (it != page) open(it) }
+     }
+ }
+ 
+ private const val TWO_PANE_DP = 700
+-private const val LIST_PANE_DP = 400
++private const val LIST_PANE_DP = 300
+ private val NAV_SECTIONS = listOf(Page.Home, Page.Dictation, Page.Keyboard, Page.Labs, Page.Privacy)
+ 
+-/** Hex+ › The right pane before a row is chosen. */
+-@Composable private fun PanePlaceholder(mod: Modifier) {
+-    Column(mod, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+-        Image(painterResource(R.drawable.hex_mark), null, Modifier.size(44.dp),
+-            colorFilter = ColorFilter.tint(colorResource(R.color.quiet).copy(alpha = 0.5f)))
+-        Spacer(Modifier.height(12.dp))
+-        Label(stringResource(R.string.hexplus_settings_pick), muted = true, size = 15)
++/** Hex+ › The wide screen's sidebar: the Hex+ name, search, and the five sections with the open one on an ink capsule. */
++@Composable private fun SettingsSidebar(current: Page, search: String, searchChange: (String) -> Unit, mod: Modifier,
++                                        go: (Page) -> Unit) {
++    val ink = colorResource(R.color.ink)
++    Column(mod.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 12.dp, top = 18.dp, bottom = 24.dp),
++        verticalArrangement = Arrangement.spacedBy(6.dp)) {
++        Row(Modifier.heightIn(min = 48.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
++            Image(painterResource(R.drawable.hex_mark), null, Modifier.size(26.dp), colorFilter = ColorFilter.tint(ink))
++            Spacer(Modifier.width(10.dp))
++            Label(stringResource(R.string.app_name), size = 24, weight = FontWeight.SemiBold, mod = Modifier.semantics { heading() })
++        }
++        SettingsSearchField(search, searchChange)
++        Spacer(Modifier.height(6.dp))
++        NAV_SECTIONS.forEach { p ->
++            val on = p == current && search.isBlank()
++            val fill by androidx.compose.animation.animateColorAsState(if (on) ink else ink.copy(alpha = 0f), label = "side")
++            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(fill)
++                .clickable(role = Role.Tab) { go(p) }.semantics { selected = on }
++                .heightIn(min = 52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
++                Image(painterResource(navIcon(p)), null, Modifier.size(22.dp),
++                    colorFilter = ColorFilter.tint(if (on) colorResource(R.color.page) else ink))
++                Spacer(Modifier.width(14.dp))
++                Label(stringResource(if (p == Page.Home) R.string.hexplus_settings_home else p.title), size = 17,
++                    weight = if (on) FontWeight.SemiBold else FontWeight.Normal, inverted = on)
++            }
++        }
+     }
+ }
+ 
++private fun navIcon(p: Page) = when (p) {
++    Page.Dictation -> R.drawable.ic_mic
++    Page.Keyboard -> R.drawable.ic_keyboard
++    Page.Labs -> R.drawable.ic_ai
++    Page.Privacy -> R.drawable.ic_lock
++    else -> R.drawable.hex_mark
++}
++
+ /** Hex+ › The floating section bar: a translucent pill with the chosen section on an ink capsule. */
+ @Composable private fun SettingsNavBar(current: Page, mod: Modifier, go: (Page) -> Unit) {
+     val ink = colorResource(R.color.ink)
+@@ -1333,13 +1398,7 @@ private val NAV_SECTIONS = listOf(Page.Home, Page.Dictation, Page.Keyboard, Page
+         NAV_SECTIONS.forEach { p ->
+             val on = p == current
+             val fill by androidx.compose.animation.animateColorAsState(if (on) ink else ink.copy(alpha = 0f), label = "nav")
+-            val icon = when (p) {
+-                Page.Dictation -> R.drawable.ic_mic
+-                Page.Keyboard -> R.drawable.ic_keyboard
+-                Page.Labs -> R.drawable.ic_ai
+-                Page.Privacy -> R.drawable.ic_lock
+-                else -> R.drawable.hex_mark
+-            }
++            val icon = navIcon(p)
+             Column(Modifier.clip(RoundedCornerShape(26.dp)).background(fill)
+                 .clickable(role = Role.Tab) { go(p) }.semantics { selected = on }
+                 .widthIn(min = 62.dp).padding(horizontal = 10.dp, vertical = 7.dp),
+diff --git a/android/app/src/main/java/ly/anoma/hex/PhotoPickActivity.kt b/android/app/src/main/java/ly/anoma/hex/PhotoPickActivity.kt
+new file mode 100644
+index 0000000..b3dfc25
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/PhotoPickActivity.kt
+@@ -0,0 +1,31 @@
++package ly.anoma.hex
++
++import android.net.Uri
++import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
++import androidx.activity.ComponentActivity
++import androidx.activity.result.PickVisualMediaRequest
++import androidx.activity.result.contract.ActivityResultContracts
++import ly.anoma.hex.keyboard.PhotoPick
++import ly.anoma.hex.keyboard.RecentScreenshots
++
++/** Hex+ › Photo picker: shows Android's photo picker over the app being typed in. A picked photo is copied into
++ * Hex's cache at once (the picker's grant ends with this activity), then goes into the field once it has focus again. */
++class PhotoPickActivity : ComponentActivity() {
++    private val pick = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
++        if (uri != null) {
++            val mime = runCatching { contentResolver.getType(uri) }.getOrNull() ?: "image/png"
++            val shared = RecentScreenshots.share(applicationContext, uri, mime)
++            if (shared != null) Handler(Looper.getMainLooper()).postDelayed({ PhotoPick.deliver(shared, mime) }, 450)
++        }
++        finish()
++        overridePendingTransition(0, 0)
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        if (savedInstanceState == null)
++            pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
+index 5fd0a7b..379e1ad 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
+@@ -12,7 +12,19 @@ internal enum class ActionRowItem(val key: String) {
+     Undo("undo"),
+     Redo("redo"),
+     Private("private"),
+-    Settings("settings");
++    Settings("settings"),
++    // Hex+ › App profiles: tools the profiles add (Coding, Browser, Email), and the photo picker.
++    Photos("photos"),
++    Tab("tab"),
++    ShiftTab("shift_tab"),
++    Left("left"),
++    Right("right"),
++    Up("up"),
++    Down("down"),
++    Www("www"),
++    DotCom("dot_com"),
++    Slash("slash"),
++    AtSign("at_sign");
+ 
+     companion object {
+         fun of(key: String): ActionRowItem? = entries.firstOrNull { it.key == key }
+@@ -107,6 +119,10 @@ internal object ActionRow {
+                 ActionRowItem.Redo -> !secure && canRedo
+                 ActionRowItem.Private -> true
+                 ActionRowItem.Settings -> true
++                ActionRowItem.Photos -> !secure
++                ActionRowItem.Tab, ActionRowItem.ShiftTab, ActionRowItem.Left, ActionRowItem.Right,
++                ActionRowItem.Up, ActionRowItem.Down -> true
++                ActionRowItem.Www, ActionRowItem.DotCom, ActionRowItem.Slash, ActionRowItem.AtSign -> !secure
+             }
+         }
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
+index e4d3e84..26a856f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
+@@ -16,6 +16,7 @@ import android.widget.LinearLayout
+ import kotlin.math.roundToInt
+ import ly.anoma.hex.R
+ import ly.anoma.hex.typing.UnfoldedWidth
++import ly.anoma.hex.label
+ 
+ /** Hex+ › Action row: customizable tonal row of shortcut buttons placed above the keys. */
+ internal class ActionRowView(
+@@ -105,7 +106,7 @@ internal class ActionRowView(
+         val items = ActionRow.visibleItems(
+             enabled = ime.shownActionRow,
+             compact = host.compact,
+-            items = ime.feedback.actionRowItems,
++            items = ime.actionRowItemsNow,
+             secure = ime.engine.secure,
+             wideScreen = ime.wideScreen,
+             aiEligible = ime.aiEligible() && !ime.aiBusy,
+@@ -206,6 +207,17 @@ internal class ActionRowView(
+             ActionRowItem.Redo -> ime.redoEdit()
+             ActionRowItem.Private -> ime.setPrivateSession(!ime.privateSession)
+             ActionRowItem.Settings -> ime.openKeyboardSettings()
++            ActionRowItem.Photos -> ime.pickPhoto()
++            ActionRowItem.Tab -> ime.profileKey(android.view.KeyEvent.KEYCODE_TAB)
++            ActionRowItem.ShiftTab -> ime.profileKey(android.view.KeyEvent.KEYCODE_TAB, android.view.KeyEvent.META_SHIFT_ON)
++            ActionRowItem.Left -> ime.profileKey(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
++            ActionRowItem.Right -> ime.profileKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
++            ActionRowItem.Up -> ime.profileKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
++            ActionRowItem.Down -> ime.profileKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
++            ActionRowItem.Www -> ime.profileText("www.")
++            ActionRowItem.DotCom -> ime.profileText(".com")
++            ActionRowItem.Slash -> ime.profileText("/")
++            ActionRowItem.AtSign -> ime.profileText("@")
+         }
+     }
+ 
+@@ -221,21 +233,20 @@ internal class ActionRowView(
+         ActionRowItem.Redo -> R.drawable.ic_redo
+         ActionRowItem.Private -> R.drawable.ic_lock
+         ActionRowItem.Settings -> R.drawable.ic_settings
++        ActionRowItem.Photos -> R.drawable.ic_photos
++        ActionRowItem.Tab -> R.drawable.ic_tab
++        ActionRowItem.ShiftTab -> R.drawable.ic_shift_tab
++        ActionRowItem.Left -> R.drawable.ic_arrow_left
++        ActionRowItem.Right -> R.drawable.ic_arrow_right
++        ActionRowItem.Up -> R.drawable.ic_arrow_up
++        ActionRowItem.Down -> R.drawable.ic_arrow_down
++        ActionRowItem.Www -> R.drawable.ic_www
++        ActionRowItem.DotCom -> R.drawable.ic_dotcom
++        ActionRowItem.Slash -> R.drawable.ic_slash
++        ActionRowItem.AtSign -> R.drawable.ic_at
+     }
+ 
+-    private fun labelFor(item: ActionRowItem): Int = when (item) {
+-        ActionRowItem.AiQuickFix -> R.string.hexplus_action_ai_quick_fix
+-        ActionRowItem.Clipboard -> R.string.hexplus_action_clipboard
+-        ActionRowItem.Snippets -> R.string.hexplus_action_snippets
+-        ActionRowItem.Layout -> R.string.hexplus_action_layout
+-        ActionRowItem.Paste -> R.string.hexplus_action_paste
+-        ActionRowItem.Literal -> R.string.hexplus_action_literal
+-        ActionRowItem.Emoji -> R.string.hexplus_action_emoji
+-        ActionRowItem.Undo -> R.string.hexplus_action_undo
+-        ActionRowItem.Redo -> R.string.hexplus_action_redo
+-        ActionRowItem.Private -> R.string.hexplus_action_private
+-        ActionRowItem.Settings -> R.string.hexplus_action_settings
+-    }
++    private fun labelFor(item: ActionRowItem): Int = item.label
+ 
+     private fun rounded(fill: Int, radius: Float, stroke: Int? = null) = GradientDrawable().apply {
+         setColor(fill)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AppKinds.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AppKinds.kt
+new file mode 100644
+index 0000000..baa8340
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AppKinds.kt
+@@ -0,0 +1,88 @@
++package ly.anoma.hex.keyboard
++
++import android.text.InputType
++import ly.anoma.hex.R
++
++/** Hex+ › App profiles (Raycast-style): a kind of app, and the Action row tools the keyboard shows in it. */
++internal enum class ProfileKind(val key: String, val label: Int, val items: List<ActionRowItem>) {
++    None("none", R.string.hexplus_profile_none, emptyList()),
++    Messaging("messaging", R.string.hexplus_profile_messaging, listOf(ActionRowItem.Emoji, ActionRowItem.Clipboard,
++        ActionRowItem.Paste, ActionRowItem.AiQuickFix, ActionRowItem.Undo)),
++    Email("email", R.string.hexplus_profile_email, listOf(ActionRowItem.AiQuickFix, ActionRowItem.Snippets,
++        ActionRowItem.Clipboard, ActionRowItem.AtSign, ActionRowItem.Undo, ActionRowItem.Redo)),
++    Work("work", R.string.hexplus_profile_work, listOf(ActionRowItem.Snippets, ActionRowItem.AiQuickFix,
++        ActionRowItem.Clipboard, ActionRowItem.Paste, ActionRowItem.Undo, ActionRowItem.Redo)),
++    Coding("coding", R.string.hexplus_profile_coding, listOf(ActionRowItem.Undo, ActionRowItem.Tab, ActionRowItem.ShiftTab,
++        ActionRowItem.Left, ActionRowItem.Right, ActionRowItem.Up, ActionRowItem.Down)),
++    Browser("browser", R.string.hexplus_profile_browser, listOf(ActionRowItem.Www, ActionRowItem.DotCom,
++        ActionRowItem.Slash, ActionRowItem.Paste, ActionRowItem.Clipboard));
++
++    companion object {
++        fun of(key: String?): ProfileKind? = entries.firstOrNull { it.key == key }
++    }
++}
++
++/** Pure logic: which kind an app is, from its package and the field it opened. */
++internal object AppKinds {
++    private val messaging = listOf("com.whatsapp", "org.telegram", "org.thoughtcrime.securesms", "com.google.android.apps.messaging",
++        "com.samsung.android.messaging", "com.facebook.orca", "com.discord", "com.instagram.android", "com.snapchat.android",
++        "com.beeper", "com.texts", "com.Slack", "com.slack", "com.twitter.android", "com.x.android", "com.reddit.frontpage",
++        "com.zhiliaoapp.musically", "jp.naver.line", "com.viber", "com.kakao.talk", "com.google.android.apps.dynamite")
++    private val email = listOf("com.google.android.gm", "com.microsoft.office.outlook", "com.samsung.android.email",
++        "me.proton.android.mail", "ch.protonmail", "com.yahoo.mobile.client.android.mail", "com.readdle.spark",
++        "com.superhuman", "com.fastmail", "com.hey")
++    private val work = listOf("com.google.android.apps.docs", "com.microsoft.office", "com.microsoft.teams", "com.notion",
++        "notion.id", "com.todoist", "com.atlassian", "com.asana", "com.linear", "com.google.android.keep", "com.evernote",
++        "md.obsidian", "com.anthropic.claude", "com.openai.chatgpt", "com.google.android.apps.bard", "ai.x.grok")
++    private val coding = listOf("com.termux", "com.github.android", "com.gitlab", "com.foxdebug.acode", "com.rhmsoft.code",
++        "com.aide", "jp.ne.ibis.ibispaintx", "dev.spck", "com.server.auditor", "org.connectbot", "com.sonelli.juicessh")
++    private val browser = listOf("com.android.chrome", "com.chrome", "org.mozilla", "com.brave.browser", "com.microsoft.emmx",
++        "com.opera", "com.duckduckgo.mobile.android", "com.vivaldi", "com.sec.android.app.sbrowser", "com.kiwibrowser",
++        "app.vanadium.browser", "com.google.android.googlequicksearchbox", "company.thebrowser", "org.chromium")
++
++    private fun matches(pkg: String, list: List<String>) = list.any { pkg == it || pkg.startsWith("$it.") }
++
++    /** The kind Hex+ picks by itself, or null when it can't tell. A web address or email field decides first. */
++    fun detect(pkg: String?, inputType: Int): ProfileKind? {
++        if (inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT) {
++            when (inputType and InputType.TYPE_MASK_VARIATION) {
++                InputType.TYPE_TEXT_VARIATION_URI -> return ProfileKind.Browser
++                InputType.TYPE_TEXT_VARIATION_EMAIL_SUBJECT -> return ProfileKind.Email
++            }
++        }
++        val p = pkg ?: return null
++        return when {
++            matches(p, coding) -> ProfileKind.Coding
++            matches(p, email) -> ProfileKind.Email
++            matches(p, messaging) -> ProfileKind.Messaging
++            matches(p, browser) -> ProfileKind.Browser
++            matches(p, work) -> ProfileKind.Work
++            else -> null
++        }
++    }
++
++    /** The kind in effect: the one chosen for the app, else the detected one when automatic profiles are on. */
++    fun resolve(chosen: ProfileKind?, detected: ProfileKind?, automatic: Boolean): ProfileKind =
++        chosen ?: (if (automatic) detected else null) ?: ProfileKind.None
++
++    /** The menu's order when tapping Profile: Automatic (null), then each kind. */
++    fun next(chosen: ProfileKind?): ProfileKind? = when (chosen) {
++        null -> ProfileKind.None
++        ProfileKind.entries.last() -> null
++        else -> ProfileKind.entries[chosen.ordinal + 1]
++    }
++}
++
++/** Hex+ › Dictation button icon: the mark on the strip's Hex button. */
++internal enum class DictationIcon(val key: String, val label: Int, val drawable: Int) {
++    Hex("hex", R.string.hexplus_dictation_icon_hex, R.drawable.hex_mark),
++    Waveform("waveform", R.string.hexplus_dictation_icon_waveform, R.drawable.ic_waveform),
++    Mic("mic", R.string.hexplus_dictation_icon_mic, R.drawable.ic_mic),
++    Sparkle("sparkle", R.string.hexplus_dictation_icon_sparkle, R.drawable.ic_ai),
++    Orb("orb", R.string.hexplus_dictation_icon_orb, R.drawable.ic_orb),
++    Bolt("bolt", R.string.hexplus_dictation_icon_bolt, R.drawable.ic_bolt);
++
++    companion object {
++        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Hex
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AppProfiles.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AppProfiles.kt
+index 201fd63..849f104 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/AppProfiles.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AppProfiles.kt
+@@ -8,8 +8,10 @@ internal data class AppProfile(
+     val unfoldedWidth: UnfoldedWidth? = null,
+     val height: KeyboardHeight? = null,
+     val actionRow: Boolean? = null,
++    /** Hex+ › App profiles: the kind chosen for this app, or null to let Hex+ pick it. */
++    val kind: ProfileKind? = null,
+ ) {
+-    val isEmpty: Boolean get() = unfoldedWidth == null && height == null && actionRow == null
++    val isEmpty: Boolean get() = unfoldedWidth == null && height == null && actionRow == null && kind == null
+ }
+ 
+ /** Pure logic for per-app profile serialization, resolution and updates. */
+@@ -78,6 +80,7 @@ internal object AppProfiles {
+                     false -> "0"
+                     null -> ""
+                 })
++                append('\t').append(p.kind?.key.orEmpty())
+             }
+         }
+     }
+@@ -91,7 +94,7 @@ internal object AppProfiles {
+             val line = lines[i]
+             if (line.isEmpty()) continue
+             val parts = line.split('\t')
+-            if (parts.size != 4) continue
++            if (parts.size != 4 && parts.size != 5) continue
+             val pkg = normalizePackage(parts[0]) ?: continue
+             val unfolded = parts[1].takeIf { it.isNotEmpty() }?.let { key ->
+                 UnfoldedWidth.entries.firstOrNull { it.key == key }
+@@ -104,7 +107,8 @@ internal object AppProfiles {
+                 "0" -> false
+                 else -> null
+             }
+-            val profile = AppProfile(pkg, unfolded, height, actionRow)
++            val kind = parts.getOrNull(4)?.let(ProfileKind::of)
++            val profile = AppProfile(pkg, unfolded, height, actionRow, kind)
+             if (!profile.isEmpty) {
+                 out[pkg] = profile
+                 if (out.size >= MAX_PROFILES) break
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index bdb5437..7343ad9 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -108,7 +108,7 @@ class HexKeyboard : InputMethodService() {
+      * The voice subtype's bar wins, and a password field always gets its keys. */
+     private fun barKind(subtype: InputMethodSubtype? = null): Boolean? = when {
+         voiceOnly(subtype) -> false
+-        VoiceOnly.collapses(feedback.voiceBarFromMenu, collapsed, engine.secure) -> true
++        VoiceOnly.collapses(feedback.voiceBarFromMenu || feedback.voiceModeButton, collapsed, engine.secure) -> true
+         else -> null
+     }
+     /** Whether a new showing starts as the collapsed bar (Labs › Keyboard › Open as the voice bar). */
+@@ -192,7 +192,37 @@ class HexKeyboard : InputMethodService() {
+     /** Hex+ › One toolbar: whether the Action row is drawn. With Keyboard tools on, the strip already has the tools and
+      * takes the AI key too, so the Action row isn't drawn as a second, repeating row. */
+     internal val shownActionRow: Boolean
+-        get() = activeActionRow && !feedback.keyboardTools
++        get() = (activeActionRow && !feedback.keyboardTools) || activeProfileKind != ProfileKind.None
++    /** Hex+ › App profiles: the kind of app this field is in (chosen for the app, else detected). */
++    internal val activeProfileKind: ProfileKind
++        get() = AppKinds.resolve(currentAppProfile()?.kind,
++            AppKinds.detect(activePackage, currentInputEditorInfo?.inputType ?: 0), feedback.autoProfiles)
++    /** The Action row's tools for this field: the profile's, or the Action row setting's own. */
++    internal val actionRowItemsNow: List<ActionRowItem>
++        get() = activeProfileKind.takeIf { it != ProfileKind.None }?.items ?: feedback.actionRowItems
++    /** Hex+ › App profiles: a key the Coding tools send (Tab, Shift+Tab, arrows). */
++    internal fun profileKey(code: Int, meta: Int = 0) {
++        val ic = currentInputConnection ?: return
++        runCatching { ic.finishComposingText() }
++        val now = android.os.SystemClock.uptimeMillis()
++        ic.sendKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, code, 0, meta))
++        ic.sendKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_UP, code, 0, meta))
++        engine.pasted()
++    }
++    /** Hex+ › App profiles: text a Browser or Email tool types (www., .com, /, @). */
++    internal fun profileText(text: String) {
++        if (engine.secure) return
++        val ic = currentInputConnection ?: return
++        runCatching { ic.finishComposingText() }
++        if (ic.commitText(text, 1)) engine.pasted()
++    }
++    /** Hex+ › Photo picker: Android's photo picker, then the picked photo goes into the field like a screenshot. */
++    internal fun pickPhoto() {
++        if (engine.secure) return
++        PhotoPick.keyboard = java.lang.ref.WeakReference(this)
++        startActivity(android.content.Intent(this, ly.anoma.hex.PhotoPickActivity::class.java)
++            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION))
++    }
+     internal fun rememberCurrentAppProfile() {
+         val pkg = activePackage ?: return
+         val existing = feedback.appProfiles[pkg]
+@@ -310,7 +340,7 @@ class HexKeyboard : InputMethodService() {
+     /** The keys Hex took in [onKeyDown], so their lift goes with them. */
+     private val taken = HashSet<Int>()
+     private fun watchClipboard() {
+-        val actionNeedsClip = shownActionRow && feedback.actionRowItems.any {
++        val actionNeedsClip = shownActionRow && actionRowItemsNow.any {
+             it == ActionRowItem.Paste || it == ActionRowItem.Clipboard
+         }
+         val watch = viewing && (feedback.keyboardTools || actionNeedsClip) && bar == null
+@@ -740,7 +770,7 @@ class HexKeyboard : InputMethodService() {
+         val kind = barKind()
+         if (kind != null) {
+             view = null; engine.surface = null
+-            return VoiceBarView(this, ::tapVoice, ::cancelVoiceOnly, collapsed = kind).also { bar = it; left = false }
++            return VoiceBarView(this, ::tapVoice, ::cancelVoiceOnly, collapsed = kind, paints = KeyPaints(this, drawnKeyColor)).also { bar = it; left = false }
+         }
+         bar = null
+         val compact = hardwareStrip()
+@@ -1091,7 +1121,7 @@ class HexKeyboard : InputMethodService() {
+     /** Labs › Keyboard › Voice bar from the Hex menu: the menu's Voice only collapses the keys into the bar in this
+      * field; the text, the cursor and the field stay, as does a dictation still transcribing. */
+     internal fun collapseKeys() {
+-        if (!feedback.voiceBarFromMenu || engine.secure) return
++        if (!(feedback.voiceBarFromMenu || feedback.voiceModeButton) || engine.secure) return
+         collapsed = true
+         modeChanged(keepDictation = true)
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index ab54bbe..ef1ce79 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -132,7 +132,10 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+         if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+             downAt = event.eventTime
+             tap(context, haptics(), Tap.Press, vibrationPercent(), subtleHaptics(), hapticRole)
+-            KeyClick.play(context, sound, clickPercent())
++            // Hex+ › Typing sounds: the chosen modern sound, else Android's own click.
++            val percent = clickPercent()
++            if (!TypingSounds.play(context, sound, if (percent == null) 0.7f else KeyClick.scalar(percent)))
++                KeyClick.play(context, sound, percent)
+         }
+         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_POINTER_UP) liftAt = event.eventTime
+         return super.dispatchTouchEvent(event)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+index ead9f48..d294778 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+@@ -4,7 +4,7 @@ import ly.anoma.hex.typing.TypingWord
+ import ly.anoma.hex.typing.UnfoldedWidth
+ 
+ /** A button the strip shows in its empty line (Labs › Keyboard › Keyboard tools), left to right. */
+-internal enum class StripTool { Emoji, Paste, Clipboard, Snippets, Literal, Settings, Undo, Redo }
++internal enum class StripTool { Emoji, Paste, Clipboard, Snippets, Literal, Settings, Undo, Redo, Voice }
+ 
+ /** Which tools the strip shows: none in a password field, while it has suggestions, Undo dictation, a
+  * notice, the menu or a dictation to show instead, or with the lab off. Emoji needs the letters page,
+@@ -15,7 +15,7 @@ internal object KeyboardTools {
+     fun tools(enabled: Boolean, busy: Boolean, secure: () -> Boolean, emoji: () -> Boolean,
+               canUndo: () -> Boolean, clipboard: () -> Boolean, history: () -> Boolean,
+               literal: (() -> Boolean)? = null, snippets: (() -> Boolean)? = null,
+-              canRedo: () -> Boolean = { false }): List<StripTool> {
++              canRedo: () -> Boolean = { false }, voice: () -> Boolean = { false }): List<StripTool> {
+         if (!enabled || busy || secure()) return emptyList()
+         val letters = emoji()
+         val clip = clipboard()
+@@ -28,7 +28,7 @@ internal object KeyboardTools {
+         return StripTool.entries.filter {
+             (it != StripTool.Emoji || letters) && (it != StripTool.Paste || clip) && (it != StripTool.Clipboard || kept) &&
+                 (it != StripTool.Snippets || hasSnippets) && (it != StripTool.Literal || lit) && (it != StripTool.Undo || undo) &&
+-                (it != StripTool.Redo || redo)
++                (it != StripTool.Redo || redo) && (it != StripTool.Voice || voice())
+         }
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/PhotoPick.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/PhotoPick.kt
+new file mode 100644
+index 0000000..df61a4e
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/PhotoPick.kt
+@@ -0,0 +1,14 @@
++package ly.anoma.hex.keyboard
++
++import android.net.Uri
++import java.lang.ref.WeakReference
++
++/** Hex+ › Photo picker: the keyboard that asked for a photo, and the hand-back once one is picked. */
++internal object PhotoPick {
++    @Volatile var keyboard: WeakReference<HexKeyboard>? = null
++
++    fun deliver(shared: Uri, mime: String) {
++        keyboard?.get()?.pastePreparedScreenshot(shared, mime)
++        keyboard = null
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt
+index eb2b235..24eca43 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt
+@@ -116,9 +116,15 @@ internal object RecentScreenshots {
+     }
+ 
+     /** A copy in Hex's cache, shared through its own provider: the editor reads it with a one-time grant. */
+-    private fun share(context: Context, shot: Uri, mime: String): Uri? = runCatching {
++    internal fun share(context: Context, shot: Uri, mime: String): Uri? = runCatching {
+         val dir = File(context.cacheDir, SHARED).apply { mkdirs(); listFiles()?.forEach(File::delete) }
+-        val ext = if (mime.endsWith("jpeg") || mime.endsWith("jpg")) "jpg" else "png"
++        val ext = when {
++            mime.endsWith("jpeg") || mime.endsWith("jpg") -> "jpg"
++            mime.endsWith("gif") -> "gif"
++            mime.endsWith("webp") -> "webp"
++            mime.startsWith("video/") -> "mp4"
++            else -> "png"
++        }
+         val out = File(dir, "screenshot-${System.currentTimeMillis()}.$ext")
+         context.contentResolver.openInputStream(shot)!!.use { input -> out.outputStream().use { input.copyTo(it) } }
+         FileProvider.getUriForFile(context, context.packageName + ".words", out)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index d9f1384..dae5ef7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -251,6 +251,13 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                         close()
+                         ime.updateCurrentAppProfile { it.copy(height = nextHeight) }
+                     }
++                    val chosenKind = profile?.kind
++                    val kindValue = if (chosenKind != null) s(chosenKind.label)
++                        else context.getString(R.string.hexplus_profile_auto, s(ime.activeProfileKind.label))
++                    row(s(R.string.hexplus_profile), kindValue) {
++                        ime.updateCurrentAppProfile { it.copy(kind = AppKinds.next(it.kind)) }
++                        show(Page.AppProfile)
++                    }
+                     val currentActionRow = ime.activeActionRow
+                     row(s(R.string.hexplus_action_row), onOff(currentActionRow)) {
+                         ime.updateCurrentAppProfile { it.copy(actionRow = !currentActionRow) }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index b66ad8e..1047f12 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -128,6 +128,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         if (ime.engine.canUndoAutocorrection) ime.engine.undoAutocorrection() else ime.undoEdit()
+     }.apply { setOnLongClickListener { host.flushRollover(); ime.redoEdit(); true } }
+     private val toolRedo = toolButton(R.drawable.ic_redo, R.string.hexplus_tool_redo) { ime.redoEdit() }
++    // Hex+ › Voice mode: switches the keys to the voice panel; its keyboard button switches back.
++    private val toolVoice = toolButton(R.drawable.ic_waveform, R.string.hexplus_tool_voice) { ime.collapseKeys() }
+     private val clipboard = context.getSystemService(ClipboardManager::class.java)
+     // Labs › Keyboard › Keyboard tools between words: a key at the line's start that swaps the suggestions for the
+     // tools and back. The tools stay until the suggestions change (typing, a pick, another field).
+@@ -284,7 +286,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
+             background = InsetDrawable(shape(stripTonal, pill / 2f, host.paints.keyStroke), 0, groupInsetY, 0, groupInsetY)
+         }
+-        listOf(toolEmoji, toolPaste, toolClipboard, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo).forEach {
++        listOf(toolEmoji, toolPaste, toolClipboard, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo, toolVoice).forEach {
+             toolsGroup.addView(it, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MAX_DP), -1))
+         }
+         toolsRow.addView(toolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+@@ -435,7 +437,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             isFocusable = true
+             hexFace.isDuplicateParentStateEnabled = true
+             addView(hexFace, LayoutParams(pill, pill, Gravity.CENTER))
+-            mark.setImageResource(R.drawable.hex_mark); mark.imageTintList = ColorStateList.valueOf(hexAccent.ink)
++            mark.setImageResource(ime.feedback.dictationIcon.drawable); mark.imageTintList = ColorStateList.valueOf(hexAccent.ink)
+             addView(mark, LayoutParams(dp(ToolbarMetrics.ICON_DP), dp(ToolbarMetrics.ICON_DP), Gravity.CENTER))
+             check.setImageResource(R.drawable.ic_check); check.imageTintList = ColorStateList.valueOf(hexAccent.ink)
+             addView(check, LayoutParams(dp(19), dp(19), Gravity.CENTER))
+@@ -703,6 +705,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             busy = toolsBusy, secure = { ime.engine.secure },
+             emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection || ime.canUndoEdit },
+             canRedo = { ime.canRedoEdit },
++            voice = { !compact && ime.feedback.voiceModeButton },
+             clipboard = { ime.hasClipboard() || (allowClipPreview && ime.hasPasteQueue()) },
+             history = { ime.feedback.clipboardHistory && allowClipPreview },
+             literal = { !compact && ime.feedback.literalInStrip && ime.engine.literalEligible },
+@@ -758,6 +761,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolSettings.visibility = if (StripTool.Settings in tools) VISIBLE else GONE
+         toolUndo.visibility = if (StripTool.Undo in tools) VISIBLE else GONE
+         toolRedo.visibility = if (StripTool.Redo in tools) VISIBLE else GONE
++        toolVoice.visibility = if (StripTool.Voice in tools) VISIBLE else GONE
+         val showPrivate = idle && !reviewActive && ime.privateSession
+         privateBadge.visibility = if (showPrivate) VISIBLE else GONE
+         if (showPrivate) {
+@@ -771,9 +775,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         }
+         val hideStatusForTools = !splitStrip && tools.isNotEmpty()
+         statusText.visibility = if (idle && !compactReview && !literalActive && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null && queueNext == null) VISIBLE else GONE
+-        val hideLiteralForActionRow = ActionRow.suppressesStripButton(ime.shownActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.Literal)
+-        val hideSnippetsForActionRow = ActionRow.suppressesStripButton(ime.shownActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.Snippets)
+-        val hideAiForActionRow = ActionRow.suppressesStripButton(ime.shownActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.AiQuickFix)
++        val hideLiteralForActionRow = ActionRow.suppressesStripButton(ime.shownActionRow, compact, ime.actionRowItemsNow, ActionRowItem.Literal)
++        val hideSnippetsForActionRow = ActionRow.suppressesStripButton(ime.shownActionRow, compact, ime.actionRowItemsNow, ActionRowItem.Snippets)
++        val hideAiForActionRow = ActionRow.suppressesStripButton(ime.shownActionRow, compact, ime.actionRowItemsNow, ActionRowItem.AiQuickFix)
+         literalKey.visibility = if (idle && !choosing && !reviewActive && !literalActive && !show && !chips && !undo && !noted && !compact && !hideLiteralForActionRow && ime.feedback.literalInStrip && ime.engine.literalEligible && StripTool.Literal !in tools) VISIBLE else GONE
+         snippetsKey.visibility = if (idle && !choosing && !reviewActive && !show && !chips && !undo && !noted && !compact && !hideSnippetsForActionRow && !ime.engine.secure && ime.hasSnippets() && StripTool.Snippets !in tools) VISIBLE else GONE
+         aiKey.visibility = if (idle && !choosing && !reviewActive && !chips && !compact && !hideAiForActionRow && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt
+new file mode 100644
+index 0000000..4a3d23b
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt
+@@ -0,0 +1,189 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import android.media.AudioAttributes
++import android.media.AudioManager
++import android.media.SoundPool
++import ly.anoma.hex.R
++import ly.anoma.hex.speech.HexSynth
++import java.io.File
++import kotlin.math.PI
++import kotlin.math.exp
++import kotlin.math.sin
++
++/** Hex+ › Typing sounds: modern key sounds made on the phone (no recordings), or Android's own click. */
++internal enum class TypingSound(val key: String, val label: Int) {
++    System("system", R.string.hexplus_typing_sound_system),
++    Thock("thock", R.string.hexplus_typing_sound_thock),
++    Clicky("clicky", R.string.hexplus_typing_sound_clicky),
++    Pop("pop", R.string.hexplus_typing_sound_pop),
++    Glass("glass", R.string.hexplus_typing_sound_glass),
++    Typewriter("typewriter", R.string.hexplus_typing_sound_typewriter);
++
++    companion object {
++        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: System
++        const val PREF = "hexPlusTypingSound"
++    }
++}
++
++/** Which part of the keyboard made the sound: letters, space, delete or enter each sound a little different. */
++internal enum class KeyVoice { Letter, Space, Delete, Enter }
++
++/** Pure synthesis of each sound: a short transient over a body tone, all under 0.4 s. */
++internal object TypingSynth {
++    private const val RATE = HexSynth.RATE
++
++    fun samples(sound: TypingSound, voice: KeyVoice): FloatArray = when (sound) {
++        TypingSound.System -> FloatArray(0)
++        TypingSound.Thock -> thock(voice)
++        TypingSound.Clicky -> clicky(voice)
++        TypingSound.Pop -> pop(voice)
++        TypingSound.Glass -> glass(voice)
++        TypingSound.Typewriter -> typewriter(voice)
++    }
++
++    private fun buffer(ms: Int) = FloatArray(RATE * ms / 1000)
++
++    /** A sine from [from] Hz gliding to [to] Hz, decaying with time constant [tauMs], added at [atMs]. */
++    private fun tone(out: FloatArray, from: Float, to: Float, tauMs: Float, gain: Float, atMs: Float = 0f) {
++        val start = (atMs * RATE / 1000).toInt()
++        var phase = 0.0
++        for (i in start until out.size) {
++            val t = (i - start).toFloat() / RATE
++            val k = (t * 1000 / (tauMs * 4)).coerceAtMost(1f)
++            val f = from + (to - from) * k
++            phase += 2 * PI * f / RATE
++            val env = exp(-t * 1000 / tauMs) * (1f - exp(-t * 4000f))
++            out[i] += (sin(phase) * env * gain).toFloat()
++        }
++    }
++
++    /** A burst of noise, low-passed by [smooth] (0 = bright, near 1 = dull), decaying over [tauMs]. */
++    private fun noise(out: FloatArray, tauMs: Float, gain: Float, smooth: Float, atMs: Float = 0f, seed: Int = 7) {
++        val start = (atMs * RATE / 1000).toInt()
++        var x = seed * 1103515245 + 12345
++        var low = 0f
++        for (i in start until out.size) {
++            x = x * 1103515245 + 12345
++            val white = ((x ushr 8) and 0xFFFF) / 32768f - 1f
++            low = low * smooth + white * (1 - smooth)
++            val t = (i - start).toFloat() / RATE
++            out[i] += low * exp(-t * 1000 / tauMs) * gain
++        }
++    }
++
++    private fun normalize(out: FloatArray, peak: Float): FloatArray {
++        val max = out.maxOfOrNull { kotlin.math.abs(it) } ?: return out
++        if (max > 0f) for (i in out.indices) out[i] = out[i] / max * peak
++        // A 2 ms fade at the end, so nothing clicks as it stops.
++        val fade = RATE / 500
++        for (i in 0 until minOf(fade, out.size)) out[out.size - 1 - i] *= i.toFloat() / fade
++        return out
++    }
++
++    // Deep, muffled "thock" of a lubed linear switch: a low body under a dull noise tap.
++    private fun thock(v: KeyVoice): FloatArray {
++        val out = buffer(70)
++        val body = when (v) { KeyVoice.Space -> 92f; KeyVoice.Enter -> 105f; KeyVoice.Delete -> 118f; else -> 135f }
++        tone(out, body * 1.35f, body, 11f, 1f)
++        tone(out, body * 3.1f, body * 2.8f, 4f, 0.35f)
++        noise(out, 3f, 0.9f, 0.82f)
++        return normalize(out, if (v == KeyVoice.Letter) 0.55f else 0.65f)
++    }
++
++    // Crisp "clicky" switch: a bright click, a ping and a softer second click as the key bottoms out.
++    private fun clicky(v: KeyVoice): FloatArray {
++        val out = buffer(60)
++        val ping = when (v) { KeyVoice.Space -> 1900f; KeyVoice.Enter -> 2100f; KeyVoice.Delete -> 2300f; else -> 2800f }
++        noise(out, 1.2f, 1f, 0.15f)
++        tone(out, ping, ping * 0.96f, 5f, 0.45f)
++        noise(out, 1.5f, 0.5f, 0.35f, atMs = 18f, seed = 11)
++        tone(out, 180f, 150f, 8f, 0.4f)
++        return normalize(out, 0.5f)
++    }
++
++    // Soft rounded bubble pop that drops in pitch.
++    private fun pop(v: KeyVoice): FloatArray {
++        val out = buffer(55)
++        val top = when (v) { KeyVoice.Space -> 620f; KeyVoice.Enter -> 760f; KeyVoice.Delete -> 520f; else -> 900f }
++        tone(out, top, top * 0.45f, 9f, 1f)
++        return normalize(out, 0.5f)
++    }
++
++    // A light tap on glass: two high inharmonic partials that ring briefly.
++    private fun glass(v: KeyVoice): FloatArray {
++        val out = buffer(90)
++        val f = when (v) { KeyVoice.Space -> 2400f; KeyVoice.Enter -> 3100f; KeyVoice.Delete -> 2000f; else -> 3500f }
++        tone(out, f, f, 14f, 0.8f)
++        tone(out, f * 1.48f, f * 1.48f, 9f, 0.45f)
++        noise(out, 0.6f, 0.3f, 0.1f)
++        return normalize(out, 0.42f)
++    }
++
++    // Typewriter: a hard strike over a wooden thud; enter rings the carriage bell.
++    private fun typewriter(v: KeyVoice): FloatArray {
++        val out = buffer(if (v == KeyVoice.Enter) 380 else 80)
++        noise(out, 2.5f, 1f, 0.45f)
++        tone(out, 230f, 190f, 9f, 0.6f)
++        tone(out, 1650f, 1600f, 4f, 0.3f)
++        if (v == KeyVoice.Space) noise(out, 5f, 0.5f, 0.7f, atMs = 10f, seed = 3)
++        if (v == KeyVoice.Enter) { tone(out, 2093f, 2093f, 90f, 0.55f, atMs = 30f); tone(out, 5230f, 5230f, 40f, 0.2f, atMs = 30f) }
++        return normalize(out, 0.55f)
++    }
++}
++
++/** Plays the chosen typing sound through a small SoundPool, made into WAVs in the cache once per sound. Silent with the
++ * phone on silent or vibrate. With System chosen it plays nothing and Android's own click is used. */
++internal object TypingSounds {
++    private var pool: SoundPool? = null
++    private var loaded: TypingSound? = null
++    private val ids = IntArray(KeyVoice.entries.size)
++
++    fun chosen(context: Context) = TypingSound.of(
++        context.getSharedPreferences("typing", Context.MODE_PRIVATE).getString(TypingSound.PREF, null))
++
++    /** Plays [sound]'s key [fx] (an AudioManager FX_KEYPRESS_* constant) and returns true, or false to use the system click. */
++    fun play(context: Context, fx: Int, volume: Float): Boolean {
++        val sound = chosen(context)
++        if (sound == TypingSound.System) return false
++        val audio = context.getSystemService(AudioManager::class.java)
++        if (audio != null && audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) return true
++        val soundPool = ready(context, sound) ?: return false
++        val voice = when (fx) {
++            AudioManager.FX_KEYPRESS_SPACEBAR -> KeyVoice.Space
++            AudioManager.FX_KEYPRESS_DELETE -> KeyVoice.Delete
++            AudioManager.FX_KEYPRESS_RETURN -> KeyVoice.Enter
++            else -> KeyVoice.Letter
++        }
++        // A tiny pitch spread, as real keys never sound exactly alike.
++        val rate = 0.97f + (System.nanoTime() % 7) * 0.01f
++        soundPool.play(ids[voice.ordinal], volume, volume, 1, 0, rate)
++        return true
++    }
++
++    /** One preview, as the settings list plays when a sound is picked. */
++    fun preview(context: Context, sound: TypingSound) {
++        if (sound == TypingSound.System) { KeyClick.play(context, AudioManager.FX_KEYPRESS_STANDARD, null); return }
++        val soundPool = ready(context, sound) ?: return
++        // A just-loaded sample may not be ready yet: try again shortly.
++        val handler = android.os.Handler(android.os.Looper.getMainLooper())
++        handler.postDelayed({ soundPool.play(ids[KeyVoice.Letter.ordinal], 0.8f, 0.8f, 1, 0, 1f) }, 120)
++        handler.postDelayed({ soundPool.play(ids[KeyVoice.Space.ordinal], 0.8f, 0.8f, 1, 0, 1f) }, 300)
++    }
++
++    @Synchronized private fun ready(context: Context, sound: TypingSound): SoundPool? {
++        if (loaded == sound) return pool
++        pool?.release()
++        val created = SoundPool.Builder().setMaxStreams(6).setAudioAttributes(AudioAttributes.Builder()
++            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
++            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
++        val dir = File(context.cacheDir, "typing-sounds").apply { mkdirs() }
++        for (voice in KeyVoice.entries) {
++            val file = File(dir, "${sound.key}-${voice.name.lowercase()}-v1.wav")
++            if (!file.exists()) runCatching { file.writeBytes(HexSynth.encodeWav(TypingSynth.samples(sound, voice))) }
++            ids[voice.ordinal] = created.load(file.path, 1)
++        }
++        pool = created; loaded = sound
++        return created
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index 1a785c1..3f3e234 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -24,85 +24,104 @@ import kotlin.math.roundToInt
+  * [collapsed]: Labs › Keyboard › Voice bar from the Hex menu's bar in the full keyboard's place instead. It waits
+  * idle with the Hex mark to start, and its first key is Show keyboard, which brings the keys back in the same field. */
+ internal class VoiceBarView(context: Context, private val tap: () -> Unit, private val cancel: () -> Unit,
+-                            val collapsed: Boolean = false) : LinearLayout(context) {
++                            val collapsed: Boolean = false, paints: KeyPaints? = null) : LinearLayout(context) {
+     private val density = resources.displayMetrics.density
+     private fun dp(value: Int) = (value * density).roundToInt()
+     private fun px(value: Float) = (value * density).roundToInt()
+-    private val ink = context.getColor(R.color.ink)
++    // Hex+ › Voice mode: the panel takes the keyboard's theme (Graphite and the rest), not only the system colours.
++    private val ink = paints?.stripInk ?: context.getColor(R.color.ink)
++    private val quiet = paints?.stripQuiet ?: context.getColor(R.color.quiet)
++    private val accent = paints?.hexAccent ?: DynamicKeyColors.resolveAccent(context)
++    private val tonal = paints?.stripTonal ?: context.getColor(R.color.modifier)
++    private val pressedFill = paints?.stripPressed ?: context.getColor(R.color.pressed)
+     private val pill = px(KeyboardMetrics.PILL)
++    private val big = dp(BIG_DP)
+     private val speechPrefs = SpeechPreferences(context)
+-    private val scope = HexScopeView(context, ink, DynamicKeyColors.resolveAccent(context).fill) { speechPrefs.hexDictationAnimation }
++    private val scope = HexScopeView(context, ink, accent.fill) { speechPrefs.hexDictationAnimation }
+     private val statusText = TextView(context)
+     private val check = ImageView(context)
+     private val spinner = ProgressBar(context, null, 0, android.R.style.Widget_Material_ProgressBar_Small)
++    private val idleIcon = DictationIcon.of(context.getSharedPreferences("typing", Context.MODE_PRIVATE)
++        .getString("hexPlusDictationIcon", null)).drawable
+     private val cancelKey = FrameLayout(context).apply {
+         contentDescription = context.getString(if (collapsed) R.string.voice_bar_show_keyboard else R.string.voice_only_back)
+         isFocusable = true
+-        addView(View(context).apply { isDuplicateParentStateEnabled = true; background = pressable(R.color.modifier) },
++        addView(View(context).apply { isDuplicateParentStateEnabled = true; background = pressable(tonal, pressedFill) },
+             FrameLayout.LayoutParams(pill, pill, Gravity.CENTER))
+-        addView(icon(if (collapsed) R.drawable.ic_keyboard else R.drawable.ic_cancel),
++        addView(icon(if (collapsed) R.drawable.ic_keyboard else R.drawable.ic_cancel, ink),
+             FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER))
+         setOnClickListener { cancel() }
+     }
++    /** The big round button: starts a dictation, finishes it (✓), and spins while it is written out. */
+     private val doneKey = FrameLayout(context).apply {
+         contentDescription = context.getString(R.string.keyboard_finish_dictation); isFocusable = true
+-        addView(View(context).apply { isDuplicateParentStateEnabled = true; background = pressable(R.color.key) },
+-            FrameLayout.LayoutParams(pill, pill, Gravity.CENTER))
+-        check.setImageResource(R.drawable.ic_check); check.imageTintList = ColorStateList.valueOf(ink)
+-        addView(check, FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER))
+-        spinner.indeterminateTintList = ColorStateList.valueOf(ink)
++        addView(View(context).apply { isDuplicateParentStateEnabled = true; background = pressable(accent.fill, accent.pressed) },
++            FrameLayout.LayoutParams(big, big, Gravity.CENTER))
++        check.setImageResource(R.drawable.ic_check); check.imageTintList = ColorStateList.valueOf(accent.ink)
++        addView(check, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
++        spinner.indeterminateTintList = ColorStateList.valueOf(accent.ink)
+         spinner.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+         spinner.visibility = GONE
+-        addView(spinner, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
++        addView(spinner, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+         setOnClickListener { tap() }
+     }
+ 
+     init {
+-        orientation = HORIZONTAL
++        orientation = VERTICAL
+         layoutDirection = View.LAYOUT_DIRECTION_LTR
+-        gravity = Gravity.CENTER_VERTICAL
+-        setBackgroundColor(context.getColor(R.color.keyboard))
+-        setPadding(dp(12), dp(12), dp(12), dp(12))
+-        // The system's back and switcher buttons and gesture handle sit at the bottom of the IME window.
++        gravity = Gravity.CENTER_HORIZONTAL
++        setBackgroundColor(paints?.background ?: context.getColor(R.color.keyboard))
++        setPadding(dp(12), dp(10), dp(12), dp(14))
++        // The system's back and switcher buttons and gesture handle sit at the bottom of the IME window. Insets can
++        // arrive inside the layout pass that sized the window without them: measure again, or the bottom is cut off.
+         setOnApplyWindowInsetsListener { _, insets ->
+             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+-            setPadding(dp(12) + bars.left, dp(12), dp(12) + bars.right, dp(12) + bars.bottom)
++            val bottom = dp(14) + bars.bottom
++            if (paddingBottom != bottom || paddingLeft != dp(12) + bars.left || paddingRight != dp(12) + bars.right) {
++                setPadding(dp(12) + bars.left, dp(10), dp(12) + bars.right, bottom)
++                post { requestLayout() }
++            }
+             insets
+         }
+         statusText.apply {
+-            useInter(500); setTextColor(context.getColor(R.color.quiet)); textSize = 14f
++            useInter(500); setTextColor(quiet); textSize = 15f
+             maxLines = 1; ellipsize = TextUtils.TruncateAt.END; includeFontPadding = false
+-            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(6), 0)
++            gravity = Gravity.CENTER; setPadding(dp(8), 0, dp(8), 0)
+             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+         }
+         scope.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+         scope.contentDescription = context.getString(R.string.keyboard_recording)
+-        val well = LinearLayout(context).apply {
++        val top = LinearLayout(context).apply {
+             orientation = HORIZONTAL
+             gravity = Gravity.CENTER_VERTICAL
+-            background = shape(R.color.sheet, pill / 2f)
++            addView(cancelKey, LayoutParams(dp(44), pill))
++            addView(statusText, LayoutParams(0, pill, 1f))
++            addView(View(context), LayoutParams(dp(44), pill))
++        }
++        addView(top, LayoutParams(LayoutParams.MATCH_PARENT, pill))
++        val short = resources.configuration.screenHeightDp < 480
++        val stage = FrameLayout(context).apply {
++            background = GradientDrawable().apply { setColor(tonal); cornerRadius = dp(24).toFloat(); alpha = 110 }
+             clipToOutline = true
++            addView(scope, FrameLayout.LayoutParams(-1, -1))
+         }
+-        well.addView(statusText, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+-        well.addView(scope, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(8) })
+-        addView(cancelKey, LayoutParams(dp(40), pill))
+-        addView(well, LayoutParams(0, pill, 1f).apply { marginStart = dp(8); marginEnd = dp(8) })
+-        addView(doneKey, LayoutParams(dp(40), pill))
++        addView(stage, LayoutParams(LayoutParams.MATCH_PARENT, dp(if (short) 72 else STAGE_DP)).apply { topMargin = dp(8) })
++        addView(doneKey, LayoutParams(big + dp(8), big + dp(8)).apply { topMargin = dp(10) })
+         status(SpeechPhase.Idle, context.getString(if (collapsed) R.string.voice_bar_hint else R.string.voice_only_hint))
+     }
+ 
+-    /** [message] in the well, with the level while [phase] records and a spinner while it transcribes.
++    /** [message] over the stage, the animation while [phase] records and a spinner while it transcribes.
+      * ✓ waits only while transcribing: idle it starts a dictation, so a blocked or failed start can retry. */
+     fun status(phase: SpeechPhase, message: String) {
+         statusText.text = message
+         statusText.contentDescription = message
+         val recording = phase == SpeechPhase.Opening || phase == SpeechPhase.Listening
+-        scope.visibility = if (recording) VISIBLE else GONE
++        scope.alpha = if (recording) 1f else 0.35f
+         if (!recording) scope.clear()
+         scope.setPhase(if (recording) phase else SpeechPhase.Idle)
+         check.visibility = if (phase == SpeechPhase.Transcribing) GONE else VISIBLE
+-        // The collapsed bar starts nothing by itself: idle, its key is the Hex key that starts a dictation.
+-        check.setImageResource(if (collapsed && phase == SpeechPhase.Idle) R.drawable.hex_mark else R.drawable.ic_check)
++        // Idle, the big button is the dictation button (with the chosen icon) that starts a dictation.
++        check.setImageResource(if (phase == SpeechPhase.Idle) idleIcon else R.drawable.ic_check)
+         doneKey.contentDescription = context.getString(when {
+             recording -> R.string.keyboard_finish_dictation
+             phase == SpeechPhase.Transcribing -> R.string.keyboard_transcribing
+@@ -113,10 +132,14 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
+ 
+     fun setLevel(value: Float) = scope.push(value)
+ 
+-    private fun icon(res: Int) = ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(ink) }
+-    private fun shape(fill: Int, radius: Float) = GradientDrawable().apply { setColor(context.getColor(fill)); cornerRadius = radius }
+-    private fun pressable(fill: Int) = android.graphics.drawable.StateListDrawable().apply {
+-        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(context.getColor(R.color.pressed)) })
+-        addState(intArrayOf(), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(context.getColor(fill)) })
++    private fun icon(res: Int, tint: Int) = ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(tint) }
++    private fun pressable(fill: Int, pressed: Int) = android.graphics.drawable.StateListDrawable().apply {
++        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pressed) })
++        addState(intArrayOf(), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) })
++    }
++
++    private companion object {
++        const val BIG_DP = 68
++        const val STAGE_DP = 128
+     }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index fbd0b9a..14a0442 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -392,6 +392,22 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var letterHotkeys: Map<Char, LetterHotkeyAction>
+         get() = LetterHotkeys.decode(prefs.getString(LETTER_HOTKEYS, null))
+         set(value) { prefs.edit().putString(LETTER_HOTKEYS, LetterHotkeys.encode(value)).apply() }
++    /** Hex+ › App profiles: Hex+ picks Messaging, Email, Work, Coding or Browser tools by itself. On by default. */
++    var autoProfiles: Boolean
++        get() = prefs.getBoolean("hexPlusAutoProfiles", true)
++        set(value) { prefs.edit().putBoolean("hexPlusAutoProfiles", value).apply() }
++    /** Hex+ › Voice mode button: a toolbar button that swaps the keys for the voice panel. On by default. */
++    var voiceModeButton: Boolean
++        get() = prefs.getBoolean("hexPlusVoiceModeButton", true)
++        set(value) { prefs.edit().putBoolean("hexPlusVoiceModeButton", value).apply() }
++    /** Hex+ › Typing sounds. */
++    var typingSound: ly.anoma.hex.keyboard.TypingSound
++        get() = ly.anoma.hex.keyboard.TypingSound.of(prefs.getString(ly.anoma.hex.keyboard.TypingSound.PREF, null))
++        set(value) { prefs.edit().putString(ly.anoma.hex.keyboard.TypingSound.PREF, value.key).apply() }
++    /** Hex+ › Dictation button icon. */
++    var dictationIcon: ly.anoma.hex.keyboard.DictationIcon
++        get() = ly.anoma.hex.keyboard.DictationIcon.of(prefs.getString("hexPlusDictationIcon", null))
++        set(value) { prefs.edit().putString("hexPlusDictationIcon", value.key).apply() }
+     /** Hex+ › Per-app profiles keyed by EditorInfo.packageName (stored only on this phone). */
+     var appProfiles: Map<String, AppProfile>
+         get() = AppProfiles.decode(prefs.getString(APP_PROFILES, null))
+diff --git a/android/app/src/main/res/drawable/ic_arrow_down.xml b/android/app/src/main/res/drawable/ic_arrow_down.xml
+new file mode 100644
+index 0000000..0b8f089
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_arrow_down.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M12,5 L12,19 M6.5,13.5 L12,19 L17.5,13.5" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_arrow_left.xml b/android/app/src/main/res/drawable/ic_arrow_left.xml
+new file mode 100644
+index 0000000..2513fd3
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_arrow_left.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M19,12 L5,12 M10.5,6.5 L5,12 L10.5,17.5" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_arrow_right.xml b/android/app/src/main/res/drawable/ic_arrow_right.xml
+new file mode 100644
+index 0000000..6f32b54
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_arrow_right.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M5,12 L19,12 M13.5,6.5 L19,12 L13.5,17.5" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_arrow_up.xml b/android/app/src/main/res/drawable/ic_arrow_up.xml
+new file mode 100644
+index 0000000..9c54927
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_arrow_up.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M12,19 L12,5 M6.5,10.5 L12,5 L17.5,10.5" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_at.xml b/android/app/src/main/res/drawable/ic_at.xml
+new file mode 100644
+index 0000000..9497e56
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_at.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M15.5,12 A3.5,3.5 0 1,1 15.49,11.9 M15.5,9 L15.5,13.5 A2.5,2.5 0 0,0 20.5,13.5 L20.5,12 A8.5,8.5 0 1,0 17,18.9" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_bolt.xml b/android/app/src/main/res/drawable/ic_bolt.xml
+new file mode 100644
+index 0000000..dcc73c7
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_bolt.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M13.5,2.5 L5,13.5 L11.5,13.5 L10.5,21.5 L19,10.5 L12.5,10.5 Z" android:fillColor="#FFFFFF" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_dotcom.xml b/android/app/src/main/res/drawable/ic_dotcom.xml
+new file mode 100644
+index 0000000..5dd0690
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_dotcom.xml
+@@ -0,0 +1,4 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M3.8,16.2 L3.8,16.3" android:strokeColor="#FFFFFF" android:strokeWidth="2.6" android:strokeLineCap="round" />
++    <path android:pathData="M10.5,10.8 A2.9,2.9 0 1,0 10.5,15.7 M14.6,10.2 A2.9,2.9 0 1,1 14.59,10.2 Z M19.5,16.3 L19.5,9.8 M19.5,11 A2,2 0 0,1 23,12.2 L23,16.3" android:strokeColor="#FFFFFF" android:strokeWidth="1.6" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_orb.xml b/android/app/src/main/res/drawable/ic_orb.xml
+new file mode 100644
+index 0000000..cf4be8f
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_orb.xml
+@@ -0,0 +1,4 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M12,3.5 A8.5,8.5 0 1,1 11.99,3.5 Z" android:fillColor="#FFFFFF" android:fillAlpha="0.35" />
++    <path android:pathData="M12,7 A5,5 0 1,1 11.99,7 Z" android:fillColor="#FFFFFF" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_photos.xml b/android/app/src/main/res/drawable/ic_photos.xml
+new file mode 100644
+index 0000000..b426a19
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_photos.xml
+@@ -0,0 +1,4 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M6,4 L18,4 A2.5,2.5 0 0,1 20.5,6.5 L20.5,17.5 A2.5,2.5 0 0,1 18,20 L6,20 A2.5,2.5 0 0,1 3.5,17.5 L3.5,6.5 A2.5,2.5 0 0,1 6,4 Z M3.8,16.5 L8.5,11.5 L13,16 L15.5,13.5 L20.2,18" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
++    <path android:pathData="M15.5,8.5 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" android:fillColor="#FFFFFF" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_shift_tab.xml b/android/app/src/main/res/drawable/ic_shift_tab.xml
+new file mode 100644
+index 0000000..41250f8
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_shift_tab.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M20.5,12 L7.5,12 M11.5,8 L7.5,12 L11.5,16 M3.5,6.5 L3.5,17.5" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_slash.xml b/android/app/src/main/res/drawable/ic_slash.xml
+new file mode 100644
+index 0000000..1d05ab8
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_slash.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M15.5,4 L8.5,20" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_tab.xml b/android/app/src/main/res/drawable/ic_tab.xml
+new file mode 100644
+index 0000000..fee02a7
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_tab.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M3.5,12 L16.5,12 M12.5,8 L16.5,12 L12.5,16 M20.5,6.5 L20.5,17.5" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_waveform.xml b/android/app/src/main/res/drawable/ic_waveform.xml
+new file mode 100644
+index 0000000..046e9ac
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_waveform.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M4,10.5 L4,13.5 M8,7 L8,17 M12,4 L12,20 M16,7.5 L16,16.5 M20,10.5 L20,13.5" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_www.xml b/android/app/src/main/res/drawable/ic_www.xml
+new file mode 100644
+index 0000000..410f473
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_www.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M12,3.5 A8.5,8.5 0 1,1 11.99,3.5 Z M3.5,12 L20.5,12 M12,3.5 C8.5,7.5 8.5,16.5 12,20.5 M12,3.5 C15.5,7.5 15.5,16.5 12,20.5" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 932097b..a4bcc4b 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -569,6 +569,46 @@
+     <string name="hexplus_key_color_warm_sand" translatable="false">Warm sand</string>
+     <string name="hexplus_key_color_warm_sand_detail" translatable="false">Warm neutral porcelain keys with bronze accents</string>
+     <string name="hexplus_settings_home" translatable="false">Home</string>
++    <string name="hexplus_profile" translatable="false">Profile</string>
++    <string name="hexplus_typing_sound" translatable="false">Typing sound</string>
++    <string name="hexplus_typing_sound_system" translatable="false">Android click</string>
++    <string name="hexplus_typing_sound_thock" translatable="false">Thock</string>
++    <string name="hexplus_typing_sound_clicky" translatable="false">Clicky</string>
++    <string name="hexplus_typing_sound_pop" translatable="false">Pop</string>
++    <string name="hexplus_typing_sound_glass" translatable="false">Glass</string>
++    <string name="hexplus_typing_sound_typewriter" translatable="false">Typewriter</string>
++    <string name="hexplus_tool_voice" translatable="false">Voice mode</string>
++    <string name="hexplus_voice_mode_button" translatable="false">Voice mode button</string>
++    <string name="hexplus_voice_mode_button_detail" translatable="false">A waveform button in the toolbar swaps the keys for a voice panel; its keyboard button brings them back</string>
++    <string name="hexplus_profile_auto" translatable="false">Automatic (%1$s)</string>
++    <string name="hexplus_profile_none" translatable="false">None</string>
++    <string name="hexplus_profile_messaging" translatable="false">Messaging</string>
++    <string name="hexplus_profile_email" translatable="false">Email</string>
++    <string name="hexplus_profile_work" translatable="false">Work</string>
++    <string name="hexplus_profile_coding" translatable="false">Coding</string>
++    <string name="hexplus_profile_browser" translatable="false">Browser</string>
++    <string name="hexplus_auto_profiles" translatable="false">Automatic app profiles</string>
++    <string name="hexplus_auto_profiles_detail" translatable="false">Show Messaging, Email, Work, Coding or Browser tools above the keys, picked by app. Change one app from the Hex menu › This app</string>
++    <string name="hexplus_action_photos" translatable="false">Photos</string>
++    <string name="hexplus_action_photos_detail" translatable="false">Pick a photo and send it into the chat</string>
++    <string name="hexplus_action_tab" translatable="false">Tab</string>
++    <string name="hexplus_action_shift_tab" translatable="false">Shift Tab</string>
++    <string name="hexplus_action_left" translatable="false">Left</string>
++    <string name="hexplus_action_right" translatable="false">Right</string>
++    <string name="hexplus_action_up" translatable="false">Up</string>
++    <string name="hexplus_action_down" translatable="false">Down</string>
++    <string name="hexplus_action_www" translatable="false">www.</string>
++    <string name="hexplus_action_dot_com" translatable="false">.com</string>
++    <string name="hexplus_action_slash" translatable="false">Slash</string>
++    <string name="hexplus_action_at_sign" translatable="false">@</string>
++    <string name="hexplus_action_profile_tool_detail" translatable="false">Types it or sends the key</string>
++    <string name="hexplus_dictation_icon" translatable="false">Dictation button icon</string>
++    <string name="hexplus_dictation_icon_hex" translatable="false">Hex</string>
++    <string name="hexplus_dictation_icon_waveform" translatable="false">Waveform</string>
++    <string name="hexplus_dictation_icon_mic" translatable="false">Microphone</string>
++    <string name="hexplus_dictation_icon_sparkle" translatable="false">Sparkle</string>
++    <string name="hexplus_dictation_icon_orb" translatable="false">Orb</string>
++    <string name="hexplus_dictation_icon_bolt" translatable="false">Bolt</string>
+     <string name="hexplus_settings_pick" translatable="false">Pick a setting on the left</string>
+     <string name="hexplus_key_color_graphite" translatable="false">Graphite</string>
+     <string name="hexplus_key_color_graphite_red" translatable="false">Graphite Red</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt
+index f2549de..cf00d76 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt
+@@ -50,7 +50,8 @@ class ActionRowTest {
+ 
+     @Test
+     fun visibleItemsFiltersByScreenAndFieldContext() {
+-        val all = ActionRowItem.entries
++        // The original shortcuts; the App profiles tools (Photos onwards) have their own test.
++        val all = ActionRowItem.entries.takeWhile { it != ActionRowItem.Photos }
+         assertEquals(
+             emptyList<ActionRowItem>(),
+             ActionRow.visibleItems(
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt
+new file mode 100644
+index 0000000..3d9808a
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt
+@@ -0,0 +1,53 @@
++package ly.anoma.hex.keyboard
++
++import android.text.InputType
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++
++class AppKindsTest {
++    private val text = InputType.TYPE_CLASS_TEXT
++
++    @Test fun detectsKindsByPackage() {
++        assertEquals(ProfileKind.Messaging, AppKinds.detect("com.whatsapp", text))
++        assertEquals(ProfileKind.Email, AppKinds.detect("com.google.android.gm", text))
++        assertEquals(ProfileKind.Coding, AppKinds.detect("com.termux", text))
++        assertEquals(ProfileKind.Browser, AppKinds.detect("org.mozilla.firefox", text))
++        assertEquals(ProfileKind.Work, AppKinds.detect("com.anthropic.claude", text))
++        assertNull(AppKinds.detect("com.example.unknown", text))
++        assertNull(AppKinds.detect("com.whatsappx", text))
++    }
++
++    @Test fun addressFieldsDecideFirst() {
++        assertEquals(ProfileKind.Browser, AppKinds.detect("com.whatsapp", text or InputType.TYPE_TEXT_VARIATION_URI))
++    }
++
++    @Test fun chosenBeatsDetectedAndAutomaticCanBeOff() {
++        assertEquals(ProfileKind.Coding, AppKinds.resolve(ProfileKind.Coding, ProfileKind.Messaging, true))
++        assertEquals(ProfileKind.Messaging, AppKinds.resolve(null, ProfileKind.Messaging, true))
++        assertEquals(ProfileKind.None, AppKinds.resolve(null, ProfileKind.Messaging, false))
++        assertEquals(ProfileKind.None, AppKinds.resolve(ProfileKind.None, ProfileKind.Messaging, true))
++    }
++
++    @Test fun menuCyclesThroughAutomatic() {
++        var k: ProfileKind? = null
++        val seen = mutableListOf<ProfileKind?>()
++        repeat(ProfileKind.entries.size + 1) { k = AppKinds.next(k); seen += k }
++        assertEquals(ProfileKind.entries.toList() + listOf(null), seen)
++    }
++
++    @Test fun profileKindSurvivesEncoding() {
++        val p = mapOf("com.termux" to AppProfile("com.termux", kind = ProfileKind.Coding))
++        assertEquals(p, AppProfiles.decode(AppProfiles.encode(p)))
++        assertEquals(ProfileKind.Coding, AppProfiles.decode("v1\ncom.termux\t\t\t\tcoding")["com.termux"]?.kind)
++        assertEquals(1, AppProfiles.decode("v1\ncom.a\tleft\t\t").size)
++    }
++
++    @Test fun typingSoundsAreShortAndQuiet() {
++        for (s in TypingSound.entries) for (v in KeyVoice.entries) {
++            val x = TypingSynth.samples(s, v)
++            assert(x.size <= 44_100 * 4 / 10) { "$s $v too long" }
++            assert(x.all { kotlin.math.abs(it) <= 0.7f }) { "$s $v too loud" }
++        }
++    }
++}
