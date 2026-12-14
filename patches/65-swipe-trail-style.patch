@@ -1,0 +1,914 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 99770a935..bd8a6d83e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -72,7 +72,7 @@ private enum class Page(val title: Int) {
+     Labs(R.string.settings_labs),
+     Language(R.string.settings_dictation_language), Layout(R.string.settings_keyboard_layout), Height(R.string.settings_keyboard_height),
+     UnfoldedHeight(R.string.hexplus_unfolded_height), SplitWidth(R.string.hexplus_split_width),
+-    SwipeSensitivity(R.string.hexplus_swipe_sensitivity),
++    SwipeSensitivity(R.string.hexplus_swipe_sensitivity), SwipeTrail(R.string.hexplus_swipe_trail),
+     ActionRow(R.string.hexplus_action_row), Snippets(R.string.hexplus_snippets),
+     LetterHotkeys(R.string.hexplus_letter_hotkeys), LetterHotkeyPick(R.string.hexplus_letter_hotkeys),
+     AppProfiles(R.string.hexplus_app_profiles),
+@@ -85,7 +85,7 @@ private enum class Page(val title: Int) {
+     val parent get() = when (this) {
+         Diagnostics, KeyColors, HoldDelays, Holds, Sounds -> Labs
+         Language, Styles, Replacements, WordsFile, DictationLook -> Dictation
+-        Layout, Height, UnfoldedHeight, SplitWidth, SwipeSensitivity, ActionRow, Snippets, LetterHotkeys, AppProfiles -> Keyboard
++        Layout, Height, UnfoldedHeight, SplitWidth, SwipeSensitivity, SwipeTrail, ActionRow, Snippets, LetterHotkeys, AppProfiles -> Keyboard
+         LetterHotkeyPick -> LetterHotkeys
+         Policy, Licences -> Privacy
+         Licence -> Licences
+@@ -309,6 +309,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var literalInStrip by remember(revision) { mutableStateOf(typing.literalInStrip) }
+     var undoHistory by remember(revision) { mutableStateOf(typing.undoHistory) }
+     var swipeAccuracy by remember(revision) { mutableStateOf(typing.swipeAccuracy) }
++    val swipeTrailLook = remember(revision) { typing.swipeTrailLook }
+     val swipeSensitivity = remember(revision) { ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.of(typing.swipeSensitivity) }
+     var swipeWordsCount by remember(revision) { mutableIntStateOf(ly.anoma.hex.typing.SwipeWordsStore.count(context)) }
+     val autocorrect = remember(revision) { typing.autocorrect }
+@@ -361,7 +362,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     // hotkeys, profiles, words), the documents, Feedback and Diagnostics are left out; a page shows only while its row does.
+     val searchPages = listOfNotNull(Page.Dictation, Page.Keyboard, Page.Labs, Page.Privacy,
+         Page.Styles, Page.Language, Page.DictationLook.takeIf { hexDictationAnimation }, Page.Layout, Page.Height,
+-        Page.UnfoldedHeight, Page.SplitWidth, Page.SwipeSensitivity.takeIf { swipe && swipeAccuracy }, Page.KeyColors, Page.HoldDelays, Page.Holds, Page.Sounds.takeIf { dictationSounds })
++        Page.UnfoldedHeight, Page.SplitWidth, Page.SwipeSensitivity.takeIf { swipe && swipeAccuracy },
++        Page.SwipeTrail.takeIf { swipe }, Page.KeyColors, Page.HoldDelays, Page.Holds, Page.Sounds.takeIf { dictationSounds })
+     fun openResult(hit: SearchRow<Page>) {
+         keys?.hide()
+         if (hit.key == Page.KeyColors) { keyColorsFrom = Page.Keyboard; keyColorsDark = false }
+@@ -604,6 +606,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     Rule(); Entry(stringResource(R.string.hexplus_key_color_dark), value = stringResource(keyColorDark.label),
+                                         action = { keyColorsFrom = Page.Keyboard; keyColorsDark = true; open(Page.KeyColors) })
+                                 }
++                                // Hex+ › Swipe trail: the trail's style, colour, width and fade, and a floating word.
++                                if (swipe) {
++                                    Rule(); Entry(stringResource(R.string.hexplus_swipe_trail), stringResource(R.string.hexplus_swipe_trail_detail),
++                                        value = if (swipeTrailLook.shown) stringResource(swipeTrailLook.style.label) else stringResource(R.string.hexplus_swipe_trail_off),
++                                        action = { open(Page.SwipeTrail) })
++                                }
+                             }
+                         }
+                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+@@ -1157,6 +1165,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 action = { typing.swipeSensitivity = it.key; open(Page.Keyboard) })
+                         }
+                     }
++                    Page.SwipeTrail -> SwipeTrailPage(typing, swipeTrailLook)
+                     Page.ActionRow -> ActionRowPage(typing, revision)
+                     Page.Snippets -> SnippetsPage(typing, revision)
+                     Page.LetterHotkeys -> LetterHotkeysPage(typing, revision) { letter ->
+diff --git a/android/app/src/main/java/ly/anoma/hex/SwipeTrailSettings.kt b/android/app/src/main/java/ly/anoma/hex/SwipeTrailSettings.kt
+new file mode 100644
+index 000000000..d718acbb0
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/SwipeTrailSettings.kt
+@@ -0,0 +1,261 @@
++package ly.anoma.hex
++
++import android.animation.ValueAnimator
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.Paint
++import android.graphics.RectF
++import android.os.SystemClock
++import android.view.View
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.widthIn
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.Slider
++import androidx.compose.material3.SliderDefaults
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.colorResource
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.contentDescription
++import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.viewinterop.AndroidView
++import kotlin.math.hypot
++import kotlin.math.roundToInt
++import ly.anoma.hex.keyboard.DynamicKeyColors
++import ly.anoma.hex.keyboard.HexDictationLook
++import ly.anoma.hex.keyboard.SwipeTrail
++import ly.anoma.hex.keyboard.SwipeTrailLook
++import ly.anoma.hex.keyboard.SwipeTrailMath
++import ly.anoma.hex.keyboard.SwipeTrailStyle
++import ly.anoma.hex.typing.TypingPreferences
++
++/** Hex+ › Swipe trail: a style's name and line. */
++internal val SwipeTrailStyle.label get() = when (this) {
++    SwipeTrailStyle.Solid -> R.string.hexplus_swipe_trail_solid
++    SwipeTrailStyle.Gradient -> R.string.hexplus_swipe_trail_gradient
++    SwipeTrailStyle.Comet -> R.string.hexplus_swipe_trail_comet
++    SwipeTrailStyle.Glow -> R.string.hexplus_swipe_trail_glow
++    SwipeTrailStyle.Dotted -> R.string.hexplus_swipe_trail_dotted
++}
++private val SwipeTrailStyle.detail get() = when (this) {
++    SwipeTrailStyle.Solid -> R.string.hexplus_swipe_trail_solid_detail
++    SwipeTrailStyle.Gradient -> R.string.hexplus_swipe_trail_gradient_detail
++    SwipeTrailStyle.Comet -> R.string.hexplus_swipe_trail_comet_detail
++    SwipeTrailStyle.Glow -> R.string.hexplus_swipe_trail_glow_detail
++    SwipeTrailStyle.Dotted -> R.string.hexplus_swipe_trail_dotted_detail
++}
++
++/** Hex+ › Settings › Keyboard › Look › Swipe trail: a live preview swiping a word over a small keyboard, then the trail's
++ * switches, styles, colours and size. A tap chooses and stays on the page, so the preview shows the choice at once. */
++@Composable internal fun SwipeTrailPage(typing: TypingPreferences, look: SwipeTrailLook) {
++    val context = LocalContext.current
++    val accent = remember { DynamicKeyColors.resolveAccent(context).fill }
++    val ink = context.getColor(R.color.ink)
++    // Saved when a drag ends, so the settings listener doesn't recompose the page at every step.
++    var width by remember(look.widthDp) { mutableIntStateOf(look.widthDp) }
++    var tail by remember(look.tailMs) { mutableIntStateOf(look.tailMs) }
++    val shownLook = look.copy(widthDp = width, tailMs = tail)
++    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++        // Hex+ › Settings search reads this page off screen: no live preview there.
++        if (!indexingSettings()) {
++            Label(stringResource(R.string.hexplus_swipe_trail_preview), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
++            Card {
++                AndroidView(factory = {
++                    SwipeTrailPreviewView(it, ink, accent, it.getColor(R.color.key), it.getColor(R.color.sheet), it.getColor(R.color.modifier))
++                }, update = { it.look = shownLook },
++                    modifier = Modifier.fillMaxWidth().height(132.dp).padding(horizontal = 12.dp, vertical = 8.dp))
++            }
++        }
++        Card {
++            Toggle(stringResource(R.string.hexplus_swipe_trail_show), stringResource(R.string.hexplus_swipe_trail_show_detail), look.shown) {
++                typing.setSwipeTrail(it)
++            }
++            Rule(); Toggle(stringResource(R.string.hexplus_swipe_trail_word), stringResource(R.string.hexplus_swipe_trail_word_detail),
++                look.floatingWord) { typing.setSwipeTrailWord(it) }
++        }
++        if (look.shown) {
++            Label(stringResource(R.string.hexplus_swipe_trail_style), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
++            Card {
++                SwipeTrailStyle.entries.forEachIndexed { i, it ->
++                    if (i != 0) Rule()
++                    Entry(stringResource(it.label), stringResource(it.detail), value = if (it == look.style) "✓" else "",
++                        action = { typing.setSwipeTrailStyle(it) })
++                }
++            }
++            Label(stringResource(R.string.hexplus_swipe_trail_color), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
++            Card {
++                val rows = buildList {
++                    add(Triple(SwipeTrailLook.INK, R.string.hexplus_swipe_trail_ink, listOf(Color(SwipeTrailMath.inkTrail(ink)))))
++                    add(Triple(SwipeTrailLook.ACCENT, R.string.hexplus_swipe_trail_accent, listOf(Color(accent))))
++                    for (p in SwipeTrailLook.palettes) add(Triple(p.name, p.label, (0..4).map { s -> Color(HexDictationLook.color(p, s / 4f, 0f, accent, ink)) }))
++                    add(Triple(SwipeTrailLook.CUSTOM, R.string.hexplus_swipe_trail_custom, listOf(Color(look.custom))))
++                }
++                rows.forEachIndexed { i, (key, label, colors) ->
++                    if (i != 0) Rule()
++                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++                        Box(Modifier.padding(start = 16.dp).size(40.dp, 14.dp).clip(RoundedCornerShape(50))
++                            .background(if (colors.size > 1) Brush.horizontalGradient(colors) else Brush.horizontalGradient(listOf(colors[0], colors[0]))))
++                        Box(Modifier.weight(1f)) {
++                            Entry(stringResource(label), value = if (key == look.color) "✓" else "",
++                                action = { if (key == SwipeTrailLook.CUSTOM) typing.setSwipeTrailCustom(look.custom) else typing.setSwipeTrailColor(key) })
++                        }
++                    }
++                }
++                if (look.color == SwipeTrailLook.CUSTOM) {
++                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
++                        horizontalArrangement = Arrangement.SpaceBetween) {
++                        for (c in SwipeTrailLook.swatches) {
++                            val picked = c == look.custom
++                            Box(Modifier.size(28.dp).clip(CircleShape).background(Color(c))
++                                .border(if (picked) 3.dp else 1.dp, colorResource(if (picked) R.color.ink else R.color.modifier), CircleShape)
++                                .semantics { contentDescription = context.getString(R.string.hexplus_swipe_trail_custom) }
++                                .clickable { typing.setSwipeTrailCustom(c) })
++                        }
++                    }
++                }
++            }
++            Label(stringResource(R.string.hexplus_swipe_trail_size), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
++            Card {
++                TrailSlider(stringResource(R.string.hexplus_swipe_trail_width), stringResource(R.string.hexplus_swipe_trail_width_dp, width),
++                    width, SwipeTrailLook.MIN_WIDTH_DP, SwipeTrailLook.MAX_WIDTH_DP, 1,
++                    change = { width = it }, done = { typing.setSwipeTrailWidth(width) })
++                Rule()
++                TrailSlider(stringResource(R.string.hexplus_swipe_trail_tail), stringResource(R.string.hexplus_swipe_trail_tail_ms, tail),
++                    tail, SwipeTrailLook.MIN_TAIL_MS, SwipeTrailLook.MAX_TAIL_MS, SwipeTrailLook.TAIL_STEP_MS,
++                    change = { tail = it }, done = { typing.setSwipeTrailTail(tail) })
++            }
++        }
++        if (look != SwipeTrailLook()) {
++            Card { Entry(stringResource(R.string.hexplus_swipe_trail_reset), action = { typing.resetSwipeTrail() }) }
++        }
++    }
++}
++
++/** A titled slider from [min] to [max] in steps of [step], with its value shown at the end (as Delete words' sliders). */
++@Composable
++private fun TrailSlider(name: String, shown: String, value: Int, min: Int, max: Int, step: Int, change: (Int) -> Unit, done: () -> Unit) {
++    val ink = colorResource(R.color.ink)
++    val track = colorResource(R.color.modifier)
++    Label(name, size = 14, mod = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
++    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
++        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
++        Slider(value = value.toFloat(),
++            onValueChange = { v ->
++                val n = ((v - min) / step).roundToInt() * step + min
++                if (n != value) change(n.coerceIn(min, max))
++            },
++            onValueChangeFinished = done,
++            valueRange = min.toFloat()..max.toFloat(),
++            steps = (max - min) / step - 1,
++            colors = SliderDefaults.colors(thumbColor = ink, activeTrackColor = ink, inactiveTrackColor = track,
++                activeTickColor = track, inactiveTickColor = ink),
++            modifier = Modifier.weight(1f).semantics { contentDescription = name })
++        Label(shown, size = 14, mod = Modifier.widthIn(min = 64.dp))
++    }
++}
++
++/** Hex+ › Swipe trail's preview: a small keyboard with a finger swiping "swipe" across it again and again, its trail
++ * drawn by the keyboard's own [SwipeTrail]. With Android's animations off the whole path shows once, still. */
++internal class SwipeTrailPreviewView(context: Context, ink: Int, accent: Int, private val keyFill: Int, bubble: Int, rim: Int) : View(context) {
++    private companion object {
++        const val SWIPE_MS = 1500L
++        const val CYCLE_MS = 2400L
++        const val WORD = "swipe"
++        val ROWS = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
++    }
++    private val trail = SwipeTrail(this, ink, accent, bubble, rim)
++    private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = keyFill }
++    private val box = RectF()
++    private val animated = ValueAnimator.areAnimatorsEnabled()
++    private var xs = FloatArray(0); private var ys = FloatArray(0)
++    private var start = SystemClock.uptimeMillis()
++    private var swiping = false
++    private var pitch = 0f; private var rowPitch = 0f
++
++    var look: SwipeTrailLook = SwipeTrailLook()
++        set(value) {
++            field = value; trail.look = value
++            if (!animated) still() else invalidate()
++        }
++
++    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
++        pitch = w / 10f; rowPitch = h / 3f
++        val centres = WORD.map { c ->
++            val r = ROWS.indexOfFirst { c in it }
++            val row = ROWS[r]
++            floatArrayOf((10 - row.length) / 2f * pitch + (row.indexOf(c) + 0.5f) * pitch, (r + 0.5f) * rowPitch)
++        }
++        xs = FloatArray(centres.size) { centres[it][0] }; ys = FloatArray(centres.size) { centres[it][1] }
++        if (!animated) still()
++    }
++
++    /** The point [u] (0 to 1) of the way along the word's path. */
++    private fun along(u: Float): FloatArray {
++        var total = 0f
++        for (i in 1 until xs.size) total += hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
++        var target = u.coerceIn(0f, 1f) * total
++        for (i in 1 until xs.size) {
++            val span = hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
++            if (target <= span && span > 0f) { val k = target / span; return floatArrayOf(xs[i - 1] + (xs[i] - xs[i - 1]) * k, ys[i - 1] + (ys[i] - ys[i - 1]) * k) }
++            target -= span
++        }
++        return floatArrayOf(xs.last(), ys.last())
++    }
++
++    /** Animations off: the whole word's path at once, held still. */
++    private fun still() {
++        if (xs.isEmpty()) return
++        trail.still = true
++        trail.begin(List(120) { along(it / 119f) })
++        trail.word = WORD
++        trail.hold()
++        invalidate()
++    }
++
++    override fun onDraw(canvas: Canvas) {
++        val r = minOf(pitch, rowPitch) * 0.18f
++        for ((i, row) in ROWS.withIndex()) for (k in row.indices) {
++            val x = (10 - row.length) / 2f * pitch + k * pitch
++            box.set(x + pitch * 0.08f, i * rowPitch + rowPitch * 0.1f, x + pitch * 0.92f, (i + 1) * rowPitch - rowPitch * 0.1f)
++            canvas.drawRoundRect(box, r, r, keyPaint)
++        }
++        if (animated && xs.isNotEmpty()) step()
++        trail.draw(canvas)
++        if (animated && isAttachedToWindow) postInvalidateOnAnimation()
++    }
++
++    private fun step() {
++        val phase = (SystemClock.uptimeMillis() - start) % CYCLE_MS
++        if (phase < SWIPE_MS) {
++            val u = phase.toFloat() / SWIPE_MS
++            if (!swiping) { swiping = true; trail.begin(emptyList()) }
++            val p = along(u * u * (3 - 2 * u))
++            trail.add(p[0], p[1])
++            trail.word = WORD.take(1 + (u * (WORD.length - 1)).roundToInt())
++        } else if (swiping) {
++            swiping = false
++            trail.fade()
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index f96589255..e0dd41359 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -50,7 +50,6 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         const val SLID_TAP_REACH = 1.6
+         /** The most results an emoji search shows, as iPhone Hex's. */
+         const val SEARCH_RESULTS = 60
+-        fun Int.isLight() = (Color.red(this) * 299 + Color.green(this) * 587 + Color.blue(this) * 114) / 1000 > 128
+     }
+     private val density = resources.displayMetrics.density
+     private fun dp(value: Int) = (value * density).roundToInt()
+@@ -210,7 +209,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private var stroke: SwipeStroke? = null
+     private var strokeKey: KeyCap? = null
+     private var swipe: KeyboardEngine.SwipeContext? = null
+-    private val trail = SwipeTrail(this, (ink and 0xFFFFFF) or ((if (ink.isLight()) 0x80 else 0x66) shl 24), 6 * density)
++    // Hex+ › Swipe trail: its look is read as each swipe begins; the defaults draw upstream's trail (ink, 6 dp, 450 ms).
++    private val trail = SwipeTrail(this, ink, host.paints.hexAccent.fill, host.paints.popup, host.paints.popupRim)
+     private val preview = SwipePreview { post(it) }
+     // Labs › Keyboard › Delete words when held: the gap before the next word, or 0 while the held key repeats letters
+     // (the lab off, or a field whose words can't be read, from the first repeat to the lift).
+@@ -1383,10 +1383,13 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             // The key no longer types: no pop-up, no accents, and another key going down ends the swipe first.
+             k.isPressed = false; clearCallout()
+             roll.down(k) { finishSwipe() }
++            trail.look = ime.feedback.swipeTrailLook
+             trail.begin(List(st.count) { floatArrayOf(st.xs[it].toFloat(), (st.ys[it] + rows.top).toFloat()) })
+             preview.next()
+         }
+-        swipe?.let { s -> preview.schedule(st, s, grid, mapX = swipeMapper()) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
++        swipe?.let { s -> preview.schedule(st, s, grid, mapX = swipeMapper()) { words ->
++            if (swipe === s) ime.engine.swipePreview(words).let { shown -> if (trail.look.floatingWord) trail.word = shown }
++        } }
+         return true
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 3a3cefb73..25e1310c7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -1666,13 +1666,15 @@ internal class KeyboardEngine(
+             accurate, if (accurate) swipeWords() else null)
+     }
+ 
+-    /** The swipe under way reads as [readings] so far, best first: the strip shows the first, as it would go in. */
+-    fun swipePreview(readings: List<String>) {
+-        if (!swiping) return
++    /** The swipe under way reads as [readings] so far, best first: the strip shows the first, as it would go in, which
++     * is returned (Hex+ › Swipe trail's floating word), or null when nothing shows. */
++    fun swipePreview(readings: List<String>): String? {
++        if (!swiping) return null
+         val b = before()
+-        val first = retries.reordered(readings, b).firstOrNull() ?: return
+-        showStrip(listOf(Suggestion(smartWord(swipeCased(first, swipeCapital(b, SwipeText.needsSpace(b)))),
+-            Suggestion.Kind.Word)))
++        val first = retries.reordered(readings, b).firstOrNull() ?: return null
++        val shown = smartWord(swipeCased(first, swipeCapital(b, SwipeText.needsSpace(b))))
++        showStrip(listOf(Suggestion(shown, Suggestion.Kind.Word)))
++        return shown
+     }
+ 
+     /** The swipe ended: its best reading goes in (none when [readings] is empty, as for a cancelled swipe), after a
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTrailLook.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTrailLook.kt
+new file mode 100644
+index 000000000..73b93cef2
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTrailLook.kt
+@@ -0,0 +1,133 @@
++package ly.anoma.hex.keyboard
++
++import kotlin.math.pow
++
++/** Hex+ › Swipe trail (Settings › Keyboard › Look): how the trail behind a swiping finger looks. */
++internal enum class SwipeTrailStyle {
++    /** One even line: upstream's trail. */
++    Solid,
++    /** Fades in from the tail to the finger, colours running along it with a palette. */
++    Gradient,
++    /** Thin and faint at the tail, full at the finger, with a bright head. */
++    Comet,
++    /** A soft wide halo under a lighter core. */
++    Glow,
++    /** Evenly spaced dots. */
++    Dotted;
++
++    companion object {
++        fun matching(name: String?) = entries.firstOrNull { it.name == name } ?: Solid
++    }
++}
++
++/** Everything the trail draws with. The defaults are upstream's trail exactly: shown, Solid, in the keys' ink, 6 dp
++ * wide, the last 450 ms of the path, no floating word. [color] is [INK], [ACCENT], [CUSTOM] or the name of a
++ * [HexDictationPalette] (patch 55's), whose colours here always hold still. */
++internal data class SwipeTrailLook(
++    val shown: Boolean = true,
++    val style: SwipeTrailStyle = SwipeTrailStyle.Solid,
++    val color: String = INK,
++    val custom: Int = DEFAULT_CUSTOM,
++    val widthDp: Int = DEFAULT_WIDTH_DP,
++    val tailMs: Int = DEFAULT_TAIL_MS,
++    val floatingWord: Boolean = false,
++) {
++    companion object {
++        const val INK = "ink"
++        const val ACCENT = "accent"
++        const val CUSTOM = "custom"
++        const val DEFAULT_WIDTH_DP = 6
++        const val MIN_WIDTH_DP = 3
++        const val MAX_WIDTH_DP = 14
++        const val DEFAULT_TAIL_MS = 450
++        const val MIN_TAIL_MS = 150
++        const val MAX_TAIL_MS = 1200
++        const val TAIL_STEP_MS = 50
++        const val DEFAULT_CUSTOM = 0xFF4F8DFF.toInt()
++        /** The palettes offered: patch 55's gradients and Rainbow (its Theme and Mono are [ACCENT] and [INK] here). */
++        val palettes = HexDictationPalette.entries.filter { it != HexDictationPalette.Theme && it != HexDictationPalette.Mono }
++        /** Custom's swatches: opaque colours a tap picks. */
++        val swatches = intArrayOf(0xFF4F8DFF.toInt(), 0xFF00C2A8.toInt(), 0xFF3DDC84.toInt(), 0xFFFFC233.toInt(),
++            0xFFFF7A45.toInt(), 0xFFFF4D6D.toInt(), 0xFFC86BFA.toInt(), 0xFFFFFFFF.toInt(), 0xFF202124.toInt())
++    }
++
++    /** The palette [color] names, or null for ink, accent and custom. */
++    val palette: HexDictationPalette? get() =
++        if (color == INK || color == ACCENT || color == CUSTOM) null else HexDictationPalette.entries.firstOrNull { it.name == color }
++
++    /** Whether one colour runs the whole trail, so it can go in as one path. */
++    val oneColor get() = palette == null
++
++    /** Whether it draws as upstream's trail did: one path at one width and opacity. */
++    val plain get() = style == SwipeTrailStyle.Solid && oneColor
++}
++
++/** Hex+ › Swipe trail's colour and shape along the trail, free of Android types. Along the trail, [t] runs from 0 at
++ * the oldest point still shown to 1 at the finger. */
++internal object SwipeTrailMath {
++    /** Opacity of a trail in a colour of its own (accent, custom, a palette): enough to read over any key. */
++    const val COLOR_ALPHA = 0xCC
++    /** Glow's halo: this much wider than the line, at this share of its opacity; its core is a little narrower. */
++    const val GLOW_WIDTH = 2.8f
++    const val GLOW_ALPHA = 0.22f
++    const val GLOW_CORE = 0.8f
++    /** Dotted: dots this many widths apart. */
++    const val DOT_SPACING = 2.2f
++
++    fun isLight(color: Int) = (((color shr 16) and 0xFF) * 299 + ((color shr 8) and 0xFF) * 587 + (color and 0xFF) * 114) / 1000 > 128
++
++    /** Upstream's trail colour: the keys' ink at half opacity when it is light, else 40%. */
++    fun inkTrail(ink: Int): Int = (ink and 0xFFFFFF) or ((if (isLight(ink)) 0x80 else 0x66) shl 24)
++
++    /** The trail's colour at [t] for [look], with its opacity: [ink] and [accent] are the keyboard's. Palettes never
++     * drift with time, so a trail looks the same with animations off. */
++    fun colorAt(look: SwipeTrailLook, t: Float, ink: Int, accent: Int): Int {
++        val palette = look.palette
++        return when {
++            look.color == SwipeTrailLook.INK -> inkTrail(ink)
++            look.color == SwipeTrailLook.ACCENT -> withAlpha(accent, COLOR_ALPHA)
++            palette != null -> withAlpha(HexDictationLook.color(palette, t, 0f, accent, ink), COLOR_ALPHA)
++            else -> withAlpha(look.custom, COLOR_ALPHA)
++        }
++    }
++
++    /** The line's width at [t] as a share of the chosen width. */
++    fun widthAt(style: SwipeTrailStyle, t: Float): Float = when (style) {
++        SwipeTrailStyle.Comet -> 0.2f + 0.8f * t.coerceIn(0f, 1f)
++        else -> 1f
++    }
++
++    /** The line's opacity at [t] as a share of its colour's. */
++    fun alphaAt(style: SwipeTrailStyle, t: Float): Float {
++        val u = t.coerceIn(0f, 1f)
++        return when (style) {
++            SwipeTrailStyle.Solid, SwipeTrailStyle.Glow -> 1f
++            SwipeTrailStyle.Gradient -> 0.3f + 0.7f * u
++            SwipeTrailStyle.Comet -> 0.05f + 0.95f * u.pow(1.5f)
++            SwipeTrailStyle.Dotted -> 0.35f + 0.65f * u
++        }
++    }
++
++    /** [color] with its opacity scaled by [factor] (0 to 1). */
++    fun scaled(color: Int, factor: Float): Int {
++        val a = ((color ushr 24) * factor.coerceIn(0f, 1f) + 0.5f).toInt().coerceIn(0, 255)
++        return (color and 0xFFFFFF) or (a shl 24)
++    }
++
++    fun withAlpha(color: Int, alpha: Int) = (color and 0xFFFFFF) or (alpha.coerceIn(0, 255) shl 24)
++
++    /** [color] moved [amount] (0 to 1) toward white, its opacity kept: Glow's core. */
++    fun lighter(color: Int, amount: Float): Int {
++        val k = amount.coerceIn(0f, 1f)
++        fun ch(shift: Int) = (((color shr shift) and 0xFF) + (255 - ((color shr shift) and 0xFF)) * k + 0.5f).toInt().coerceIn(0, 255)
++        return (color and 0xFF000000.toInt()) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
++    }
++
++    /** Where a floating word's centre sits: [above] over the finger at ([x], [y]), kept [margin] inside a view
++     * [width] by [height] for a bubble [w] by [h]. Returns the bubble's centre. */
++    fun bubbleCentre(x: Float, y: Float, w: Float, h: Float, width: Float, height: Float, above: Float, margin: Float): Pair<Float, Float> {
++        val cx = if (width <= w + 2 * margin) width / 2 else x.coerceIn(margin + w / 2, width - margin - w / 2)
++        val cy = if (height <= h + 2 * margin) height / 2 else (y - above).coerceIn(margin + h / 2, height - margin - h / 2)
++        return cx to cy
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt
+index c0ae82d69..08b4cfb37 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt
+@@ -70,19 +70,34 @@ internal class SwipeRetries {
+     private fun place(before: String?) = before.orEmpty().trimEnd(' ')
+ }
+ 
+-/** The light trail behind a swiping finger, drawn over the keys by [KeyPlaneView]: the last [TAIL_MS] of its path,
+- * shortening behind the finger (iPhone Hex's), in the keys' ink; it fades out when the finger lifts, animated as the
+- * strip's recording bar is, only while Android's animations are on. */
+-internal class SwipeTrail(private val view: View, color: Int, width: Float) {
++/** The light trail behind a swiping finger, drawn over the keys by [KeyPlaneView]: the last [SwipeTrailLook.tailMs] of
++ * its path, shortening behind the finger (iPhone Hex's), in the keys' ink by default; it fades out when the finger lifts,
++ * animated as the strip's recording bar is, only while Android's animations are on. Hex+ › Swipe trail ([look]) picks
++ * its style, colour, width and tail, and can float the word being read above the finger ([word]); its defaults draw
++ * exactly upstream's trail. [ink] and [accent] are the keyboard's; [bubble], [bubbleRim] the floating word's pill. */
++internal class SwipeTrail(private val view: View, private val ink: Int, private val accent: Int = ink,
++                          private val bubble: Int = 0, private val bubbleRim: Int = 0) {
+     private companion object {
+-        const val TAIL_MS = 450L
+         const val FADE_MS = 200L
+         const val MAX = 512
++        /** Colour runs and Comet's taper go in this many even pieces. */
++        const val PIECES = 16
+     }
++    private val density = view.resources.displayMetrics.density
++    /** Read when a swipe begins (and by Settings' preview each frame). */
++    var look = SwipeTrailLook()
++    /** Hex+ › Swipe trail › Floating word: the word the swipe reads as so far, or null. */
++    var word: String? = null
++        set(value) { if (field != value) { field = value; view.invalidate() } }
++    /** Settings' still preview: every point stays, however old. */
++    var still = false
+     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = width; this.color = color
++        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+     }
+-    private val alpha = android.graphics.Color.alpha(color)
++    private val dots = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
++    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = 16 * density; color = ink }
++    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = density }
++    private val box = android.graphics.RectF()
+     private val xs = FloatArray(MAX); private val ys = FloatArray(MAX); private val at = LongArray(MAX)
+     private val path = android.graphics.Path()
+     private var count = 0
+@@ -94,7 +109,7 @@ internal class SwipeTrail(private val view: View, color: Int, width: Float) {
+ 
+     fun begin(points: List<FloatArray>) {
+         fading?.cancel(); fading = null; fade = 1f
+-        count = 0; live = true
++        count = 0; live = true; word = null
+         val now = SystemClock.uptimeMillis()
+         for (p in points) add(p[0], p[1], now)
+     }
+@@ -107,7 +122,7 @@ internal class SwipeTrail(private val view: View, color: Int, width: Float) {
+ 
+     /** The finger lifted: the trail fades out. */
+     fun fade() {
+-        live = false
++        live = false; word = null
+         if (!showing || !ValueAnimator.areAnimatorsEnabled()) { clear(); return }
+         fading = ValueAnimator.ofFloat(1f, 0f).apply {
+             duration = FADE_MS
+@@ -119,25 +134,114 @@ internal class SwipeTrail(private val view: View, color: Int, width: Float) {
+         }
+     }
+ 
++    /** Settings' still preview: the trail stays as it is, drawn once. */
++    fun hold() { live = false; view.invalidate() }
++
+     fun clear() {
+         fading?.cancel(); fading = null
+-        live = false; count = 0; fade = 1f
++        live = false; count = 0; fade = 1f; word = null
+         view.invalidate()
+     }
+ 
+     fun draw(canvas: Canvas) {
+         if (count < 2) return
+         val now = SystemClock.uptimeMillis()
++        val look = look
+         // Points older than the tail drop off behind the finger, down to its last stretch.
+         var first = 0
+-        while (first < count - 2 && now - at[first] > TAIL_MS) first++
+-        path.rewind()
+-        path.moveTo(xs[first], ys[first])
+-        for (i in first + 1 until count) path.lineTo(xs[i], ys[i])
+-        paint.alpha = (alpha * fade).toInt().coerceIn(0, 255)
+-        canvas.drawPath(path, paint)
++        if (!still) while (first < count - 2 && now - at[first] > look.tailMs) first++
++        if (look.shown) {
++            val width = look.widthDp * density
++            if (look.plain) {
++                // Upstream's trail: one path, one colour.
++                path.rewind()
++                path.moveTo(xs[first], ys[first])
++                for (i in first + 1 until count) path.lineTo(xs[i], ys[i])
++                paint.strokeWidth = width; paint.strokeCap = Paint.Cap.ROUND
++                paint.color = SwipeTrailMath.colorAt(look, 1f, ink, accent)
++                paint.alpha = (paint.alpha * fade).toInt().coerceIn(0, 255)
++                canvas.drawPath(path, paint)
++            } else when (look.style) {
++                SwipeTrailStyle.Dotted -> drawDots(canvas, look, first, width)
++                SwipeTrailStyle.Glow -> {
++                    drawPieces(canvas, look, first, width * SwipeTrailMath.GLOW_WIDTH, SwipeTrailMath.GLOW_ALPHA, 0f)
++                    drawPieces(canvas, look, first, width * SwipeTrailMath.GLOW_CORE, 1f, 0.35f)
++                }
++                else -> {
++                    drawPieces(canvas, look, first, width, 1f, 0f)
++                    if (look.style == SwipeTrailStyle.Comet) {
++                        dots.color = SwipeTrailMath.scaled(SwipeTrailMath.lighter(SwipeTrailMath.colorAt(look, 1f, ink, accent), 0.25f), fade)
++                        canvas.drawCircle(xs[count - 1], ys[count - 1], width * 0.75f, dots)
++                    }
++                }
++            }
++        }
++        drawWord(canvas)
+         if (live) view.postInvalidateOnAnimation()
+     }
++
++    /** The trail from [first] in [PIECES] even runs of points, each one path at its middle's colour, width and opacity
++     * (one path per run, so a see-through line never doubles up where its segments meet). */
++    private fun drawPieces(canvas: Canvas, look: SwipeTrailLook, first: Int, width: Float, alpha: Float, lighten: Float) {
++        val n = count - first
++        val pieces = minOf(PIECES, n - 1)
++        for (p in 0 until pieces) {
++            val from = first + (n - 1) * p / pieces
++            val to = first + (n - 1) * (p + 1) / pieces
++            if (to <= from) continue
++            val t = (p + 0.5f) / pieces
++            var color = SwipeTrailMath.colorAt(look, t, ink, accent)
++            if (lighten > 0f) color = SwipeTrailMath.lighter(color, lighten)
++            paint.color = SwipeTrailMath.scaled(color, SwipeTrailMath.alphaAt(look.style, t) * alpha * fade)
++            paint.strokeWidth = width * SwipeTrailMath.widthAt(look.style, t)
++            // Square ends inside the trail so runs meet without overlapping; round at the finger and the tail.
++            paint.strokeCap = if (p == 0 || p == pieces - 1) Paint.Cap.ROUND else Paint.Cap.BUTT
++            path.rewind()
++            path.moveTo(xs[from], ys[from])
++            for (i in from + 1..to) path.lineTo(xs[i], ys[i])
++            canvas.drawPath(path, paint)
++        }
++        paint.strokeCap = Paint.Cap.ROUND
++    }
++
++    /** Dots every [SwipeTrailMath.DOT_SPACING] widths along the trail from [first], the newest at the finger. */
++    private fun drawDots(canvas: Canvas, look: SwipeTrailLook, first: Int, width: Float) {
++        var total = 0f
++        for (i in first + 1 until count) total += kotlin.math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
++        if (total <= 0f) return
++        val spacing = width * SwipeTrailMath.DOT_SPACING
++        // Walk back from the finger so the newest dot sits under it and the dots don't crawl as the tail shortens.
++        var walked = 0f
++        var next = 0f
++        for (i in count - 1 downTo first + 1) {
++            val ax = xs[i]; val ay = ys[i]; val bx = xs[i - 1]; val by = ys[i - 1]
++            val span = kotlin.math.hypot(bx - ax, by - ay)
++            while (next <= walked + span) {
++                val u = if (span > 0f) (next - walked) / span else 0f
++                val t = 1f - next / total
++                dots.color = SwipeTrailMath.scaled(SwipeTrailMath.colorAt(look, t, ink, accent), SwipeTrailMath.alphaAt(look.style, t) * fade)
++                canvas.drawCircle(ax + (bx - ax) * u, ay + (by - ay) * u, width / 2, dots)
++                next += spacing
++            }
++            walked += span
++        }
++    }
++
++    /** The floating word: a pill in the pop-ups' colours over the finger, kept inside the keys. */
++    private fun drawWord(canvas: Canvas) {
++        val w = word?.takeIf { look.floatingWord && it.isNotEmpty() } ?: return
++        val padX = 12 * density; val h = 32 * density
++        val bw = text.measureText(w) + 2 * padX
++        val (cx, cy) = SwipeTrailMath.bubbleCentre(xs[count - 1], ys[count - 1], bw, h, view.width.toFloat(), view.height.toFloat(),
++            above = 64 * density, margin = 4 * density)
++        box.set(cx - bw / 2, cy - h / 2, cx + bw / 2, cy + h / 2)
++        dots.color = SwipeTrailMath.scaled(bubble, fade)
++        canvas.drawRoundRect(box, h / 2, h / 2, dots)
++        rim.color = SwipeTrailMath.scaled(bubbleRim, fade)
++        canvas.drawRoundRect(box, h / 2, h / 2, rim)
++        text.color = ink; text.alpha = (255 * fade).toInt().coerceIn(0, 255)
++        canvas.drawText(w, cx, cy - (text.ascent() + text.descent()) / 2, text)
++    }
+ }
+ 
+ /** One letter touch that may become a swipe, and the swipe it became: its points in the keys' coordinates (the
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 0440b0e42..fbd0b9a0a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -20,6 +20,8 @@ import ly.anoma.hex.keyboard.KeyVibration
+ import ly.anoma.hex.keyboard.KeyboardHeight
+ import ly.anoma.hex.keyboard.KeyColor
+ import ly.anoma.hex.keyboard.HoldSpace
++import ly.anoma.hex.keyboard.SwipeTrailLook
++import ly.anoma.hex.keyboard.SwipeTrailStyle
+ import ly.anoma.hex.speech.Spoken
+ 
+ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -254,6 +256,27 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         set(value) { prefs.edit().putBoolean(SWIPE_ACCURACY, value).apply() }
+     /** Hex+ › Swipe sensitivity (with Better swipe accuracy on): how far a letter touch travels before it becomes a
+      * swipe; "standard" is upstream's one key pitch ([ly.anoma.hex.typing.SwipeAccuracy.Sensitivity]). */
++    /** Hex+ › Swipe trail (Keyboard › Look): the trail's look; every default is upstream's trail
++     * ([ly.anoma.hex.keyboard.SwipeTrailLook]). */
++    val swipeTrailLook: SwipeTrailLook get() = SwipeTrailLook(
++        shown = prefs.getBoolean(SWIPE_TRAIL, true),
++        style = SwipeTrailStyle.matching(prefs.getString(SWIPE_TRAIL_STYLE, null)),
++        color = prefs.getString(SWIPE_TRAIL_COLOR, null) ?: SwipeTrailLook.INK,
++        custom = prefs.getInt(SWIPE_TRAIL_CUSTOM, SwipeTrailLook.DEFAULT_CUSTOM),
++        widthDp = prefs.getInt(SWIPE_TRAIL_WIDTH, SwipeTrailLook.DEFAULT_WIDTH_DP).coerceIn(SwipeTrailLook.MIN_WIDTH_DP, SwipeTrailLook.MAX_WIDTH_DP),
++        tailMs = prefs.getInt(SWIPE_TRAIL_TAIL, SwipeTrailLook.DEFAULT_TAIL_MS).coerceIn(SwipeTrailLook.MIN_TAIL_MS, SwipeTrailLook.MAX_TAIL_MS),
++        floatingWord = prefs.getBoolean(SWIPE_TRAIL_WORD, false),
++    )
++    fun setSwipeTrail(shown: Boolean) = prefs.edit().putBoolean(SWIPE_TRAIL, shown).apply()
++    fun setSwipeTrailStyle(style: SwipeTrailStyle) = prefs.edit().putString(SWIPE_TRAIL_STYLE, style.name).apply()
++    fun setSwipeTrailColor(color: String) = prefs.edit().putString(SWIPE_TRAIL_COLOR, color).apply()
++    fun setSwipeTrailCustom(color: Int) = prefs.edit().putString(SWIPE_TRAIL_COLOR, SwipeTrailLook.CUSTOM).putInt(SWIPE_TRAIL_CUSTOM, color).apply()
++    fun setSwipeTrailWidth(dp: Int) = prefs.edit().putInt(SWIPE_TRAIL_WIDTH, dp).apply()
++    fun setSwipeTrailTail(ms: Int) = prefs.edit().putInt(SWIPE_TRAIL_TAIL, ms).apply()
++    fun setSwipeTrailWord(on: Boolean) = prefs.edit().putBoolean(SWIPE_TRAIL_WORD, on).apply()
++    /** Back to upstream's trail. */
++    fun resetSwipeTrail() = prefs.edit().remove(SWIPE_TRAIL).remove(SWIPE_TRAIL_STYLE).remove(SWIPE_TRAIL_COLOR)
++        .remove(SWIPE_TRAIL_CUSTOM).remove(SWIPE_TRAIL_WIDTH).remove(SWIPE_TRAIL_TAIL).remove(SWIPE_TRAIL_WORD).apply()
+     var swipeSensitivity: String
+         get() = prefs.getString(SWIPE_SENSITIVITY, null) ?: ly.anoma.hex.typing.SwipeAccuracy.Sensitivity.Standard.key
+         set(value) { prefs.edit().putString(SWIPE_SENSITIVITY, value).apply() }
+@@ -509,6 +532,13 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val UNDO_HISTORY = "hexPlusUndoHistory"
+         const val SWIPE_ACCURACY = "hexPlusSwipeAccuracy"
+         const val SWIPE_SENSITIVITY = "hexPlusSwipeSensitivity"
++        const val SWIPE_TRAIL = "hexPlusSwipeTrail"
++        const val SWIPE_TRAIL_STYLE = "hexPlusSwipeTrailStyle"
++        const val SWIPE_TRAIL_COLOR = "hexPlusSwipeTrailColor"
++        const val SWIPE_TRAIL_CUSTOM = "hexPlusSwipeTrailCustom"
++        const val SWIPE_TRAIL_WIDTH = "hexPlusSwipeTrailWidth"
++        const val SWIPE_TRAIL_TAIL = "hexPlusSwipeTrailTail"
++        const val SWIPE_TRAIL_WORD = "hexPlusSwipeTrailWord"
+         const val VOICE_ONLY = "voiceOnly"
+         const val VOICE_BAR_FROM_MENU = "voiceBarFromMenu"
+         const val VOICE_BAR_FIRST = "voiceBarFirst"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 88d2265f4..3fcb20c9e 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -748,6 +748,35 @@
+     <string name="hexplus_swipe_sensitivity_high_detail" translatable="false">A swipe starts after three quarters of a key</string>
+     <string name="hexplus_swipe_words_forget" translatable="false">Forget swipe words</string>
+     <string name="hexplus_swipe_words_count" translatable="false">%1$d words learned from your swipes on this phone; tap to forget them</string>
++    <string name="hexplus_swipe_trail" translatable="false">Swipe trail</string>
++    <string name="hexplus_swipe_trail_detail" translatable="false">The line behind your finger while you swipe</string>
++    <string name="hexplus_swipe_trail_off" translatable="false">Off</string>
++    <string name="hexplus_swipe_trail_preview" translatable="false">Preview</string>
++    <string name="hexplus_swipe_trail_show" translatable="false">Show swipe trail</string>
++    <string name="hexplus_swipe_trail_show_detail" translatable="false">Draw a line behind your finger while you swipe a word</string>
++    <string name="hexplus_swipe_trail_word" translatable="false">Floating word</string>
++    <string name="hexplus_swipe_trail_word_detail" translatable="false">Show the word being read in a bubble above your finger while you swipe</string>
++    <string name="hexplus_swipe_trail_style" translatable="false">Style</string>
++    <string name="hexplus_swipe_trail_solid" translatable="false">Solid</string>
++    <string name="hexplus_swipe_trail_solid_detail" translatable="false">One even line, as Hex draws it</string>
++    <string name="hexplus_swipe_trail_gradient" translatable="false">Gradient</string>
++    <string name="hexplus_swipe_trail_gradient_detail" translatable="false">Fades in toward your finger, colours running along it</string>
++    <string name="hexplus_swipe_trail_comet" translatable="false">Comet</string>
++    <string name="hexplus_swipe_trail_comet_detail" translatable="false">A bright head with a tail that thins and fades</string>
++    <string name="hexplus_swipe_trail_glow" translatable="false">Glow</string>
++    <string name="hexplus_swipe_trail_glow_detail" translatable="false">A light core in a soft halo</string>
++    <string name="hexplus_swipe_trail_dotted" translatable="false">Dotted</string>
++    <string name="hexplus_swipe_trail_dotted_detail" translatable="false">Evenly spaced dots</string>
++    <string name="hexplus_swipe_trail_color" translatable="false">Color</string>
++    <string name="hexplus_swipe_trail_ink" translatable="false">Key ink</string>
++    <string name="hexplus_swipe_trail_accent" translatable="false">Theme accent</string>
++    <string name="hexplus_swipe_trail_custom" translatable="false">Custom</string>
++    <string name="hexplus_swipe_trail_size" translatable="false">Size</string>
++    <string name="hexplus_swipe_trail_width" translatable="false">Width</string>
++    <string name="hexplus_swipe_trail_width_dp" translatable="false">%1$d dp</string>
++    <string name="hexplus_swipe_trail_tail" translatable="false">Fade length</string>
++    <string name="hexplus_swipe_trail_tail_ms" translatable="false">%1$d ms</string>
++    <string name="hexplus_swipe_trail_reset" translatable="false">Back to Hex’s trail</string>
+     <string name="hexplus_tool_redo" translatable="false">Redo</string>
+     <string name="hexplus_action_redo" translatable="false">Redo</string>
+     <string name="hexplus_action_redo_detail" translatable="false">Put back what Undo took away (needs Undo history)</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/SwipeTrailLookTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/SwipeTrailLookTest.kt
+new file mode 100644
+index 000000000..90d7f44ec
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/SwipeTrailLookTest.kt
+@@ -0,0 +1,97 @@
++package ly.anoma.hex.keyboard
++
++import android.content.SharedPreferences
++import ly.anoma.hex.typing.TypingPreferences
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNotEquals
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/** Hex+ › Swipe trail: its defaults are upstream's trail, and its colour and shape along the trail. */
++class SwipeTrailLookTest {
++    private class MemoryPrefs : SharedPreferences {
++        private val map = HashMap<String, Any?>()
++        override fun getAll(): MutableMap<String, *> = map
++        override fun getString(key: String, def: String?): String? = map[key] as String? ?: def
++        override fun getStringSet(key: String, def: MutableSet<String>?): MutableSet<String>? = def
++        override fun getInt(key: String, def: Int): Int = map[key] as Int? ?: def
++        override fun getLong(key: String, def: Long): Long = map[key] as Long? ?: def
++        override fun getFloat(key: String, def: Float): Float = map[key] as Float? ?: def
++        override fun getBoolean(key: String, def: Boolean): Boolean = map[key] as Boolean? ?: def
++        override fun contains(key: String): Boolean = map.containsKey(key)
++        override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
++            override fun putString(key: String, value: String?) = apply { map[key] = value }
++            override fun putStringSet(key: String, values: MutableSet<String>?) = apply { map[key] = values }
++            override fun putInt(key: String, value: Int) = apply { map[key] = value }
++            override fun putLong(key: String, value: Long) = apply { map[key] = value }
++            override fun putFloat(key: String, value: Float) = apply { map[key] = value }
++            override fun putBoolean(key: String, value: Boolean) = apply { map[key] = value }
++            override fun remove(key: String) = apply { map.remove(key) }
++            override fun clear() = apply { map.clear() }
++            override fun commit() = true
++            override fun apply() {}
++        }
++        override fun registerOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) {}
++        override fun unregisterOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) {}
++    }
++
++    @Test fun defaultsAreUpstreamsTrail() {
++        val look = TypingPreferences(MemoryPrefs()).swipeTrailLook
++        assertEquals(SwipeTrailLook(), look)
++        assertTrue(look.shown); assertTrue(look.plain); assertTrue(!look.floatingWord)
++        assertEquals(6, look.widthDp); assertEquals(450, look.tailMs)
++        // Upstream: the keys' ink at 50% when light, else 40%.
++        assertEquals(0x80FFFFFF.toInt(), SwipeTrailMath.colorAt(look, 1f, 0xFFFFFFFF.toInt(), 0xFF00FF00.toInt()))
++        assertEquals(0x66000000, SwipeTrailMath.colorAt(look, 0f, 0xFF000000.toInt(), 0xFF00FF00.toInt()))
++        assertEquals(0x80E8EAED.toInt(), SwipeTrailMath.inkTrail(0xFFE8EAED.toInt()))
++        assertEquals(1f, SwipeTrailMath.widthAt(SwipeTrailStyle.Solid, 0f), 0f)
++        assertEquals(1f, SwipeTrailMath.alphaAt(SwipeTrailStyle.Solid, 0f), 0f)
++    }
++
++    @Test fun choicesAreSavedAndResetGoesBack() {
++        val prefs = TypingPreferences(MemoryPrefs())
++        prefs.setSwipeTrailStyle(SwipeTrailStyle.Comet); prefs.setSwipeTrailColor("Sunset"); prefs.setSwipeTrailWidth(99)
++        prefs.setSwipeTrailTail(10); prefs.setSwipeTrailWord(true); prefs.setSwipeTrail(false)
++        val look = prefs.swipeTrailLook
++        assertEquals(SwipeTrailStyle.Comet, look.style); assertEquals(HexDictationPalette.Sunset, look.palette)
++        assertEquals(SwipeTrailLook.MAX_WIDTH_DP, look.widthDp); assertEquals(SwipeTrailLook.MIN_TAIL_MS, look.tailMs)
++        assertTrue(look.floatingWord); assertTrue(!look.shown); assertTrue(!look.plain)
++        prefs.setSwipeTrailCustom(0xFF123456.toInt())
++        assertEquals(SwipeTrailLook.CUSTOM, prefs.swipeTrailLook.color)
++        assertEquals(0xCC123456.toInt(), SwipeTrailMath.colorAt(prefs.swipeTrailLook, 0.5f, 0, 0))
++        prefs.resetSwipeTrail()
++        assertEquals(SwipeTrailLook(), prefs.swipeTrailLook)
++        assertEquals(SwipeTrailStyle.Solid, SwipeTrailStyle.matching("Sparkles"))
++    }
++
++    @Test fun colourAndShapeAlongTheTrail() {
++        val ink = 0xFFFFFFFF.toInt(); val accent = 0xFF3366FF.toInt()
++        assertEquals(0xCC3366FF.toInt(), SwipeTrailMath.colorAt(SwipeTrailLook(color = SwipeTrailLook.ACCENT), 0.3f, ink, accent))
++        // A palette runs along the trail, never with time, always at the trail's opacity.
++        val sunset = SwipeTrailLook(color = "Sunset")
++        assertNotEquals(SwipeTrailMath.colorAt(sunset, 0f, ink, accent), SwipeTrailMath.colorAt(sunset, 1f, ink, accent))
++        assertEquals(SwipeTrailMath.COLOR_ALPHA, SwipeTrailMath.colorAt(sunset, 0.7f, ink, accent) ushr 24)
++        assertNull(SwipeTrailLook(color = SwipeTrailLook.INK).palette)
++        assertTrue(HexDictationPalette.Theme !in SwipeTrailLook.palettes && HexDictationPalette.Mono !in SwipeTrailLook.palettes)
++        // Comet thins and fades toward the tail; Gradient and Dotted fade; everything is full at the finger.
++        for (style in SwipeTrailStyle.entries) {
++            assertEquals(1f, SwipeTrailMath.widthAt(style, 1f), 1e-6f); assertEquals(1f, SwipeTrailMath.alphaAt(style, 1f), 1e-6f)
++            var last = -1f
++            for (i in 0..10) { val a = SwipeTrailMath.alphaAt(style, i / 10f); assertTrue(a >= last); last = a }
++        }
++        assertTrue(SwipeTrailMath.widthAt(SwipeTrailStyle.Comet, 0f) < 0.3f)
++        assertTrue(SwipeTrailMath.alphaAt(SwipeTrailStyle.Comet, 0f) < 0.1f)
++        assertEquals(0x40FFFFFF, SwipeTrailMath.scaled(0x80FFFFFF.toInt(), 0.5f))
++        assertEquals(0xFF808080.toInt(), SwipeTrailMath.lighter(0xFF000000.toInt(), 0.5f))
++    }
++
++    @Test fun theFloatingWordStaysInsideTheKeys() {
++        // Over the finger, 64 px up.
++        assertEquals(200f to 136f, SwipeTrailMath.bubbleCentre(200f, 200f, 80f, 32f, 1000f, 600f, 64f, 4f))
++        // At the top-left corner it is pulled in.
++        assertEquals(44f to 20f, SwipeTrailMath.bubbleCentre(0f, 10f, 80f, 32f, 1000f, 600f, 64f, 4f))
++        // Wider than the keys: centred.
++        assertEquals(50f to 20f, SwipeTrailMath.bubbleCentre(90f, 10f, 200f, 32f, 100f, 600f, 64f, 4f))
++    }
++}
