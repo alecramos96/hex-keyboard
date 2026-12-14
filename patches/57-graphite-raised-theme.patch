@@ -1,0 +1,159 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index bf3c8cf..b775d97 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -1093,6 +1093,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 KeyColor.WarmSand -> stringResource(R.string.hexplus_key_color_warm_sand_detail)
+                                 KeyColor.Cobalt -> stringResource(R.string.hexplus_key_color_cobalt_detail)
+                                 KeyColor.Coral -> stringResource(R.string.hexplus_key_color_coral_detail)
++                                KeyColor.Graphite -> stringResource(R.string.hexplus_key_color_graphite_detail)
+                                 else -> null
+                             }
+                             // Hex+ › Key color swatches: a miniature of each theme before its name.
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index 1cb3593..ab54bbe 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -65,8 +65,13 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+             if (stroke != null) setStroke(strokePx, stroke)
+         }
+         face.background = StateListDrawable().apply {
+-            addState(intArrayOf(android.R.attr.state_pressed), shape(pressed))
+-            addState(intArrayOf(), shape(fill))
++            if (paints.glossy) {
++                addState(intArrayOf(android.R.attr.state_pressed), KeyGloss.raised(resources, cornerDp, pressed, stroke, down = true))
++                addState(intArrayOf(), KeyGloss.raised(resources, cornerDp, fill, stroke, down = false))
++            } else {
++                addState(intArrayOf(android.R.attr.state_pressed), shape(pressed))
++                addState(intArrayOf(), shape(fill))
++            }
+         }
+     }
+     /** Hex+ › Compress the drawn key face to 96% on press and recover in 100 ms; respects disabled animations and never delays input. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index 14f7072..6edf245 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -27,6 +27,8 @@ internal enum class KeyColor(val key: String, val label: Int, val keys: KeyColor
+     Cobalt("cobalt", R.string.hexplus_key_color_cobalt, ModernKeyColors.cobalt),
+     /** Hex+ › Warm obsidian keyboard with bold vibrant coral accents. */
+     Coral("coral", R.string.hexplus_key_color_coral, ModernKeyColors.coral),
++    /** Hex+ › Raised glossy graphite keys on near-black, with an always-cyan Return key (Raycast-style). */
++    Graphite("graphite", R.string.hexplus_key_color_graphite, ModernKeyColors.graphite),
+     /** Black keys with white labels, on whichever background the phone shows. */
+     Black("black", R.string.key_color_black, KeyColorSet(keyFill = 0x000000, keyPressedFill = 0x2C2C2E,
+         functionHeldFill = 0x48484A, bubbleFill = 0x1C1C1E, accentSelectFill = 0x3A3A3C, actionFill = 0x007AFF,
+@@ -72,6 +74,10 @@ internal class KeyColorSet(
+     actionInkColor: Int = Color.WHITE,
+     choiceInkColor: Int? = null,
+     keyStrokeColor: Int? = null,
++    /** Hex+ › Draw keys raised: a top-lit gradient face over a darker bottom lip that sinks when pressed. */
++    val glossy: Boolean = false,
++    /** Hex+ › Give enter the action colour in every field, not only Send, Go, Search and Done. */
++    val alwaysAction: Boolean = false,
+ ) {
+     val keyFill = color(keyFill)
+     val modifierFill = color(modifierFill)
+@@ -325,6 +331,26 @@ internal object ModernKeyColors {
+         quietColor = 0x9AB0DB,
+     )
+ 
++    val graphite = KeyColorSet(
++        darkLabels = false,
++        backgroundFill = 0x0B0C0E,
++        keyFill = 0x2A2C31,
++        modifierFill = 0x1E2024,
++        keyPressedFill = 0x3A3D44,
++        functionHeldFill = 0x4A4E57,
++        bubbleFill = 0x2E3036,
++        accentSelectFill = 0x22C3EE,
++        choiceInkColor = 0x04161C,
++        actionFill = 0x1FB6E0,
++        actionPressedFill = 0x1696BA,
++        actionInkColor = 0x04161C,
++        inkColor = 0xE8EAEE,
++        quietColor = 0x8C919B,
++        keyStrokeColor = 0x1FFFFFFF,
++        glossy = true,
++        alwaysAction = true,
++    )
++
+     val coral = KeyColorSet(
+         darkLabels = false,
+         backgroundFill = 0x161112,
+@@ -358,6 +384,8 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     val quiet = set?.quiet ?: context.getColor(R.color.quiet)
+     /** Optional 1 dp keycap and strip surface outline colour (used by Frosted and High contrast). */
+     val keyStroke: Int? = set?.keyStroke
++    /** Hex+ › Raised glossy keycaps (Graphite). */
++    val glossy = set?.glossy == true
+     /** Hex+ › Strip surfaces and text: follow custom-background themes (Dynamic color, OLED Black), else Automatic resources. */
+     val stripTonal = if (hasCustomBackground) modifier else context.getColor(R.color.modifier)
+     val stripPressed = if (hasCustomBackground) pressed else context.getColor(R.color.pressed)
+@@ -375,7 +403,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     val choiceInk = set?.choiceInk ?: context.getColor(R.color.page)
+     /** Enter in a field whose action is Send, Go, Search or Done (iPhone Hex's action keys): the theme's action
+      * colour under its action ink. Null for Automatic, whose enter key stays a special key. */
+-    fun action(editorAction: Int): Int? = set?.actionFill?.takeIf { isAction(editorAction) }
++    fun action(editorAction: Int): Int? = set?.actionFill?.takeIf { isAction(editorAction) || set.alwaysAction }
+     val actionPressed get() = set?.actionPressedFill ?: pressed
+     val actionInk get() = set?.actionInk ?: Color.WHITE
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
+new file mode 100644
+index 0000000..c77e955
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
+@@ -0,0 +1,39 @@
++package ly.anoma.hex.keyboard
++
++import android.content.res.Resources
++import android.graphics.drawable.Drawable
++import android.graphics.drawable.GradientDrawable
++import android.graphics.drawable.LayerDrawable
++import kotlin.math.roundToInt
++
++/** Hex+ › Graphite theme: a raised keycap. A darker lip shows under the face; the face is lit from the top and
++ * sinks onto the lip while pressed. */
++internal object KeyGloss {
++    private const val LIP_DP = 2.5f
++
++    fun raised(res: Resources, cornerDp: Float, fill: Int, stroke: Int?, down: Boolean): Drawable {
++        val density = res.displayMetrics.density
++        val radius = cornerDp * density
++        val lipPx = (LIP_DP * density).roundToInt()
++        val lip = GradientDrawable().apply {
++            cornerRadius = radius
++            setColor(mix(fill, 0xFF000000.toInt(), 0.55f))
++        }
++        val face = GradientDrawable(
++            GradientDrawable.Orientation.TOP_BOTTOM,
++            intArrayOf(mix(fill, 0xFFFFFFFF.toInt(), if (down) 0.06f else 0.14f), fill, mix(fill, 0xFF000000.toInt(), 0.12f)),
++        ).apply {
++            cornerRadius = radius
++            if (stroke != null) setStroke(maxOf(1, density.roundToInt()), stroke)
++        }
++        return LayerDrawable(arrayOf(lip, face)).apply {
++            if (down) setLayerInset(1, 0, lipPx, 0, 0) else setLayerInset(1, 0, 0, 0, lipPx)
++        }
++    }
++
++    /** [a] moved [t] of the way to [b], keeping [a]'s alpha. */
++    fun mix(a: Int, b: Int, t: Float): Int {
++        fun ch(shift: Int) = ((((a ushr shift) and 0xFF) * (1 - t)) + (((b ushr shift) and 0xFF) * t)).roundToInt()
++        return (a and 0xFF000000.toInt()) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
++    }
++}
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 1ca2aba..a9b95cf 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -556,6 +556,8 @@
+     <string name="hexplus_key_color_high_contrast_detail" translatable="false">Monochrome black and white with crisp key outlines</string>
+     <string name="hexplus_key_color_warm_sand" translatable="false">Warm sand</string>
+     <string name="hexplus_key_color_warm_sand_detail" translatable="false">Warm neutral porcelain keys with bronze accents</string>
++    <string name="hexplus_key_color_graphite" translatable="false">Graphite</string>
++    <string name="hexplus_key_color_graphite_detail" translatable="false">Raised glossy dark keys with a cyan Return key</string>
+     <string name="hexplus_key_color_cobalt" translatable="false">Cobalt</string>
+     <string name="hexplus_key_color_cobalt_detail" translatable="false">Midnight slate keys with bold cobalt accents</string>
+     <string name="hexplus_key_color_coral" translatable="false">Coral</string>
