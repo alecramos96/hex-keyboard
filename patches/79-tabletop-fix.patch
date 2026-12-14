@@ -1,0 +1,705 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index d10c126..6b6d8d8 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -3,11 +3,22 @@ package ly.anoma.hex
+ import android.app.Activity
+ import android.content.ClipboardManager
+ import android.content.Context
++import android.content.ContextWrapper
+ import android.content.Intent
+ import android.content.SharedPreferences
++import android.hardware.Sensor
++import android.hardware.SensorEvent
++import android.hardware.SensorEventListener
++import android.hardware.SensorManager
++import android.hardware.display.DisplayManager
+ import android.os.Build
+ import android.provider.Settings
++import android.view.Display
++import android.view.Surface
+ import androidx.activity.compose.BackHandler
++import androidx.window.layout.FoldingFeature
++import androidx.window.layout.WindowInfoTracker
++import androidx.window.layout.WindowMetricsCalculator
+ import androidx.compose.foundation.*
+ import androidx.compose.foundation.layout.*
+ import androidx.compose.foundation.selection.toggleable
+@@ -49,7 +60,10 @@ import ly.anoma.hex.diagnostics.DiagnosticsPage
+ import ly.anoma.hex.feedback.Feedback
+ import ly.anoma.hex.feedback.FeedbackForm
+ import ly.anoma.hex.keyboard.DynamicKeyColors
++import ly.anoma.hex.keyboard.Hinge
++import ly.anoma.hex.keyboard.HingeSource
+ import ly.anoma.hex.keyboard.KeyColor
++import ly.anoma.hex.keyboard.KeySize
+ import ly.anoma.hex.keyboard.ClipboardHistory
+ import ly.anoma.hex.keyboard.hexClip
+ import ly.anoma.hex.keyboard.VoiceOnly
+@@ -57,6 +71,9 @@ import ly.anoma.hex.keyboard.HoldDelay
+ import ly.anoma.hex.keyboard.HoldSpace
+ import ly.anoma.hex.keyboard.KeyboardHeight
+ import ly.anoma.hex.keyboard.LetterHotkeys
++import ly.anoma.hex.keyboard.TabletopDiagnostics
++import ly.anoma.hex.keyboard.TabletopPosture
++import ly.anoma.hex.keyboard.TabletopReport
+ import ly.anoma.hex.speech.*
+ import ly.anoma.hex.typing.AdaptiveTouchModel
+ import ly.anoma.hex.typing.AdaptiveTouchStore
+@@ -620,6 +637,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 // Hex+ › Tabletop posture: half open with the hinge across the inner screen, no key on the crease.
+                                 Rule(); Toggle(stringResource(R.string.hexplus_tabletop_posture), stringResource(R.string.hexplus_tabletop_posture_detail),
+                                     tabletopPosture) { typing.tabletopPosture = it }
++                                TabletopPostureDebug(tabletopPosture)
+                             }
+                         }
+                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+@@ -1506,6 +1524,111 @@ private fun reflow(lines: List<String>) = buildString {
+     }
+ }
+ 
++/** Hex+ › Tabletop posture: live detected posture line under the toggle so foldable posture can be checked. */
++@Composable
++private fun TabletopPostureDebug(enabled: Boolean) {
++    if (indexingSettings()) return
++    val context = LocalContext.current
++    val config = LocalConfiguration.current
++    val wide = KeySize.isWide(config.smallestScreenWidthDp)
++    var windowHinge by remember { mutableStateOf<Hinge?>(null) }
++    var windowError by remember { mutableStateOf<String?>(null) }
++    var sensorAngle by remember { mutableStateOf<Float?>(null) }
++
++    fun findActivity(ctx: Context): Activity? {
++        var cur: Context? = ctx
++        while (cur is ContextWrapper) {
++            if (cur is Activity) return cur
++            cur = cur.baseContext
++        }
++        return cur as? Activity
++    }
++    fun isRotated90(): Boolean {
++        val rotation = runCatching { context.display?.rotation }.getOrNull()
++            ?: context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
++            ?: Surface.ROTATION_0
++        return rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
++    }
++    fun displayHeightPx(): Int {
++        val act = findActivity(context)
++        return runCatching {
++            if (act != null) WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(act).bounds.height()
++            else WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(context).bounds.height()
++        }.getOrElse { context.resources.displayMetrics.heightPixels }
++    }
++
++    LaunchedEffect(context) {
++        val act = findActivity(context)
++        try {
++            val flow = if (act != null) WindowInfoTracker.getOrCreate(act).windowLayoutInfo(act)
++            else WindowInfoTracker.getOrCreate(context).windowLayoutInfo(context)
++            flow.collect { info ->
++                windowError = null
++                val fold = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull()
++                if (fold == null) {
++                    windowHinge = null
++                } else {
++                    val horizontal = fold.orientation == FoldingFeature.Orientation.HORIZONTAL
++                    TabletopDiagnostics.recordOrientation(horizontal = horizontal, rotated90 = isRotated90())
++                    val winTop = runCatching {
++                        if (act != null) WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(act).bounds.top
++                        else WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(context).bounds.top
++                    }.getOrDefault(0)
++                    val offset = if (fold.bounds.top < 0) winTop else 0
++                    windowHinge = Hinge(
++                        top = offset + fold.bounds.top,
++                        bottom = offset + fold.bounds.bottom,
++                        halfOpened = fold.state == FoldingFeature.State.HALF_OPENED,
++                        horizontal = horizontal,
++                        occluding = fold.occlusionType == FoldingFeature.OcclusionType.FULL,
++                        source = HingeSource.Window,
++                    )
++                }
++            }
++        } catch (e: kotlinx.coroutines.CancellationException) {
++            throw e
++        } catch (e: RuntimeException) {
++            windowError = e.javaClass.simpleName
++            windowHinge = null
++        }
++    }
++
++    DisposableEffect(context) {
++        val sm = context.getSystemService(SensorManager::class.java)
++        val sensor = sm?.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE)
++        val listener = if (sm != null && sensor != null) object : SensorEventListener {
++            override fun onSensorChanged(event: SensorEvent) {
++                sensorAngle = event.values.firstOrNull()
++            }
++            override fun onAccuracyChanged(s: Sensor?, accuracy: Int) = Unit
++        } else null
++        if (sm != null && sensor != null && listener != null) {
++            sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
++        }
++        onDispose { if (sm != null && listener != null) sm.unregisterListener(listener) }
++    }
++
++    val effective = TabletopPosture.effectiveHinge(
++        windowHinge = windowHinge,
++        sensorAngle = sensorAngle,
++        wideScreen = wide,
++        horizontalFold = TabletopDiagnostics.horizontalFoldFor(isRotated90()),
++        displayHeight = displayHeightPx(),
++    )
++    val screenReport = TabletopReport(hinge = effective, angle = sensorAngle, placement = null, error = windowError, enabled = enabled)
++    TabletopDiagnostics.window.value = screenReport
++    val imeReport by TabletopDiagnostics.ime.collectAsState()
++    val detectedLine = stringResource(R.string.hexplus_tabletop_detected, screenReport.formatSummary())
++    val keyboardLine = if (imeReport != null) stringResource(R.string.hexplus_tabletop_keyboard, imeReport!!.formatSummary())
++        else stringResource(R.string.hexplus_tabletop_keyboard_idle)
++
++    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
++        verticalArrangement = Arrangement.spacedBy(2.dp)) {
++        Label(detectedLine, size = 12, muted = true, lines = 2)
++        Label(keyboardLine, size = 12, muted = true, lines = 2)
++    }
++}
++
+ /** The Test keyboard… field: Keyboard's practice field, or Home's with Labs › Keyboard › Test keyboard on Home. */
+ @Composable
+ private fun PracticeCard(practice: String, mod: Modifier = Modifier, change: (String) -> Unit) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 78e8669..746a271 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -751,6 +751,7 @@ class HexKeyboard : InputMethodService() {
+         // or wallpaper/night mode updated a Dynamic color palette: rebuild before matching the navigation bar.
+         if (view != null && (compactShown != hardwareStrip() || view?.colored(drawnKeyColor) == false ||
+                 view?.sized(activeHeight) == false || view?.wide != wideScreen)) rebuildView()
++        else view?.tabletopChanged()
+         matchNavigationBar()
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 5b9fff8..2ec9801 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -4,8 +4,15 @@ import android.content.Context
+ import android.graphics.Rect
+ import android.graphics.drawable.GradientDrawable
+ import android.graphics.drawable.StateListDrawable
++import android.hardware.Sensor
++import android.hardware.SensorEvent
++import android.hardware.SensorEventListener
++import android.hardware.SensorManager
++import android.hardware.display.DisplayManager
+ import android.util.TypedValue
++import android.view.Display
+ import android.view.Gravity
++import android.view.Surface
+ import android.view.View
+ import android.view.ViewGroup
+ import android.view.WindowInsets
+@@ -66,6 +73,11 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     // and the keys below it, and the room under the crease the emoji panel stays within.
+     private val tabletopGap = View(context).apply { visibility = GONE }
+     private var posture: Job? = null
++    private var windowHinge: Hinge? = null
++    private var windowError: String? = null
++    private var sensorAngle: Float? = null
++    private var sensorManager: SensorManager? = null
++    private var hingeListener: SensorEventListener? = null
+     private var hinge: Hinge? = null
+     private var gapPx = 0
+     private var emojiRoom: Int? = null
+@@ -227,21 +239,84 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         // Hex+ › Tabletop posture: the hinge is watched only while these keys are attached, and never for the
+         // hardware keyboard's strip, which has no keys to move.
+         if (compact || posture != null) return
++        startHingeSensor()
+         posture = CoroutineScope(Dispatchers.Main.immediate).launch {
++            val windowCtx = ime.window?.window?.context
++            val primary = windowCtx ?: ime
+             try {
+-                WindowInfoTracker.getOrCreate(ime).windowLayoutInfo(ime).collect { info ->
+-                    hinge = hingeOf(info)
+-                    placeTabletop()
+-                }
++                collectWindowLayout(primary)
+             } catch (e: CancellationException) {
+                 throw e
+-            } catch (_: RuntimeException) {
+-                // No window extensions on this device or for this context: the normal layout.
+-                hinge = null
+-                placeTabletop()
++            } catch (e: RuntimeException) {
++                if (primary !== ime) {
++                    try {
++                        collectWindowLayout(ime)
++                        return@launch
++                    } catch (ce: CancellationException) {
++                        throw ce
++                    } catch (fallbackError: RuntimeException) {
++                        windowError = fallbackError.javaClass.simpleName
++                    }
++                } else {
++                    windowError = e.javaClass.simpleName
++                }
++                windowHinge = null
++                refreshHinge()
++            }
++        }
++    }
++    private suspend fun collectWindowLayout(trackerCtx: Context) {
++        WindowInfoTracker.getOrCreate(trackerCtx).windowLayoutInfo(trackerCtx).collect { info ->
++            windowError = null
++            windowHinge = hingeOf(info, trackerCtx)
++            refreshHinge()
++        }
++    }
++    private fun startHingeSensor() {
++        if (hingeListener != null) return
++        val sm = context.getSystemService(SensorManager::class.java) ?: return
++        val sensor = sm.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE) ?: return
++        val listener = object : SensorEventListener {
++            override fun onSensorChanged(event: SensorEvent) {
++                val angle = event.values.firstOrNull() ?: return
++                if (sensorAngle == angle) return
++                sensorAngle = angle
++                refreshHinge()
+             }
++            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
++        }
++        if (sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)) {
++            sensorManager = sm
++            hingeListener = listener
+         }
+     }
++    private fun stopHingeSensor() {
++        hingeListener?.let { sensorManager?.unregisterListener(it) }
++        hingeListener = null
++        sensorManager = null
++    }
++    private fun isRotated90(): Boolean {
++        val rotation = runCatching { ime.window?.window?.context?.display?.rotation }.getOrNull()
++            ?: runCatching { ime.display?.rotation }.getOrNull()
++            ?: context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
++            ?: Surface.ROTATION_0
++        return rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
++    }
++    private fun displayHeightPx(): Int {
++        val ctx = ime.window?.window?.context ?: ime
++        return runCatching { WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(ctx).bounds.height() }
++            .getOrElse { resources.displayMetrics.heightPixels }
++    }
++    private fun refreshHinge() {
++        hinge = TabletopPosture.effectiveHinge(
++            windowHinge = windowHinge,
++            sensorAngle = sensorAngle,
++            wideScreen = wide,
++            horizontalFold = TabletopDiagnostics.horizontalFoldFor(isRotated90()),
++            displayHeight = displayHeightPx(),
++        )
++        placeTabletop()
++    }
+     override fun onDetachedFromWindow() {
+         stopPosture()
+         super.onDetachedFromWindow()
+@@ -249,59 +324,91 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** Stops watching the hinge: the keys left the window, or the keyboard is going away. */
+     fun stopPosture() {
+         posture?.cancel(); posture = null
++        stopHingeSensor()
+         removeCallbacks(placeTabletop)
+     }
+     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+         super.onLayout(changed, l, t, r, b)
+         // The window's place settles in layout: check the keys against the crease after it, never inside it.
+-        if (hinge != null || gapPx != 0) { removeCallbacks(placeTabletop); post(placeTabletop) }
++        if (hinge != null || sensorAngle != null || gapPx != 0) { removeCallbacks(placeTabletop); post(placeTabletop) }
+     }
+-    /** Hex+ › Keyboard › Tabletop posture changed: place the keys again. */
+-    fun tabletopChanged() = placeTabletop()
++    /** Hex+ › Keyboard › Tabletop posture or orientation changed: re-evaluate hinge and place keys again. */
++    fun tabletopChanged() = refreshHinge()
+ 
+-    /** The fold as screen pixels: androidx.window reports it in the window's space, which starts at its bounds. */
+-    private fun hingeOf(info: WindowLayoutInfo): Hinge? {
++    /** The fold as screen pixels: the IME window's configuration spans the whole display, so the fold is already in
++     * screen coordinates and only a negative top is window-relative from above this window. */
++    private fun hingeOf(info: WindowLayoutInfo, metricsCtx: Context): Hinge? {
+         val fold = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull() ?: return null
+-        val window = WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(ime).bounds
++        val horizontal = fold.orientation == FoldingFeature.Orientation.HORIZONTAL
++        TabletopDiagnostics.recordOrientation(horizontal = horizontal, rotated90 = isRotated90())
++        val windowTop = runCatching { WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(metricsCtx).bounds.top }.getOrDefault(0)
++        val offset = if (fold.bounds.top < 0) windowTop else 0
+         return Hinge(
+-            top = window.top + fold.bounds.top,
+-            bottom = window.top + fold.bounds.bottom,
++            top = offset + fold.bounds.top,
++            bottom = offset + fold.bounds.bottom,
+             halfOpened = fold.state == FoldingFeature.State.HALF_OPENED,
+-            horizontal = fold.orientation == FoldingFeature.Orientation.HORIZONTAL,
++            horizontal = horizontal,
+             occluding = fold.occlusionType == FoldingFeature.OcclusionType.FULL,
++            source = HingeSource.Window,
+         )
+     }
+ 
+     /** Hex+ › Tabletop posture: half open with a horizontal hinge, every key stays below the crease and the strip
+-     * sits just above the fold line when it doesn't fit below too; keys too tall for the room take a smaller Height
++     * sits just above the fold line when there is room above it; keys too tall for the room take a smaller Height
+      * step until the posture ends. Flat, book posture, the cover screen or the setting off: the normal layout. */
+     private fun placeTabletop() {
+         if (compact) return
+-        val hinge = if (ime.feedback.tabletopPosture) hinge else null
+-        val tabletop = hinge != null && hinge.halfOpened && hinge.horizontal
++        val enabled = ime.feedback.tabletopPosture
++        val raw = hinge
++        val active = if (enabled) raw else null
++        val tabletop = active != null && active.halfOpened && active.horizontal
+         if (!tabletop) {
+             ime.tabletopCap(null)
+             setTabletop(0, null)
++            TabletopDiagnostics.ime.value = TabletopReport(
++                hinge = raw,
++                angle = sensorAngle,
++                placement = TabletopPlacement.Normal,
++                error = windowError,
++                enabled = enabled,
++            )
++            return
++        }
++        if (!isAttachedToWindow || height == 0) {
++            TabletopDiagnostics.ime.value = TabletopReport(
++                hinge = raw,
++                angle = sensorAngle,
++                placement = null,
++                error = windowError,
++                enabled = enabled,
++            )
+             return
+         }
+-        if (!isAttachedToWindow || height == 0) return
+         val at = IntArray(2).also(::getLocationOnScreen)
+         val contentBottom = at[1] + height - paddingBottom
+         val statusBar = rootWindowInsets?.getInsets(WindowInsets.Type.statusBars())?.top ?: 0
+-        val windowTop = maxOf(WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(ime).bounds.top, 0) + statusBar
++        val metricsCtx = ime.window?.window?.context ?: ime
++        val windowTop = maxOf(runCatching { WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(metricsCtx).bounds.top }.getOrDefault(0), 0) + statusBar
+         val margin = (TabletopPosture.CREASE_MARGIN_DP * resources.displayMetrics.density).roundToInt()
+         val keysHeight = keys.menuHeight
+         val stripHeight = if (keys.emojiOpen) emojiStrip else strip.stripHeight + actionRow.currentHeight
+         val fixed = keys.fixedHeight
+         val minKeys = fixed + ((keysHeight - fixed) * KeyboardHeight.entries.first().share / size.height.share).roundToInt()
+-        val placed = TabletopPosture.place(hinge, windowTop, contentBottom, keysHeight, stripHeight, margin, minKeys)
++        val placed = TabletopPosture.place(active, windowTop, contentBottom, keysHeight, stripHeight, margin, minKeys)
++        TabletopDiagnostics.ime.value = TabletopReport(
++            hinge = raw,
++            angle = sensorAngle,
++            placement = placed,
++            error = windowError,
++            enabled = enabled,
++        )
+         val cap = placed.keysCap
+         if (cap != null) {
+             // Smaller keys come as a new view, which places itself; until then, the strip stays with them.
+             ime.tabletopCap(TabletopPosture.stepFor(size.height, keysHeight, fixed, cap))
+-            setTabletop(0, TabletopPosture.roomBelow(hinge, contentBottom, margin))
++            setTabletop(0, TabletopPosture.roomBelow(active, contentBottom, margin))
+         } else {
+-            setTabletop(placed.gap, TabletopPosture.roomBelow(hinge, contentBottom, margin))
++            setTabletop(placed.gap, TabletopPosture.roomBelow(active, contentBottom, margin))
+         }
+     }
+     private fun setTabletop(gap: Int, room: Int?) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+index 2bb1ca5..12fa2a0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+@@ -1,14 +1,21 @@
+ package ly.anoma.hex.keyboard
+ 
+-/** Hex+ › Tabletop posture: the hinge as androidx.window reports it, in screen pixels, free of its types so the
+- * placement below stays pure. [top] and [bottom] are the feature's bounds; a Fold's hinge that hides no pixels
+- * ([occluding] false) reports a thin line there. */
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlin.math.roundToInt
++
++/** Where the current hinge reading came from. */
++internal enum class HingeSource { Window, Sensor }
++
++/** Hex+ › Tabletop posture: the hinge as androidx.window (or the hinge angle sensor fallback) reports it, in screen
++ * pixels, free of platform types so the placement below stays pure. [top] and [bottom] are the feature's bounds; a
++ * Fold's hinge that hides no pixels ([occluding] false) reports a thin line there. */
+ internal data class Hinge(
+     val top: Int,
+     val bottom: Int,
+     val halfOpened: Boolean,
+     val horizontal: Boolean,
+     val occluding: Boolean,
++    val source: HingeSource = HingeSource.Window,
+ )
+ 
+ /** Where the keyboard goes around the hinge. [gap] is the space between the strip (with the Action row) and the
+@@ -21,16 +28,68 @@ internal data class TabletopPlacement(val gap: Int, val keysCap: Int?, val strip
+     }
+ }
+ 
++/** Snapshot of detected posture and keyboard placement for Settings › Keyboard › Tabletop posture diagnostics. */
++internal data class TabletopReport(
++    val hinge: Hinge?,
++    val angle: Float? = null,
++    val placement: TabletopPlacement? = null,
++    val error: String? = null,
++    val enabled: Boolean = true,
++) {
++    fun formatSummary(): String {
++        val label = TabletopPosture.postureLabel(hinge)
++        val meta = buildList {
++            if (hinge != null) {
++                add(if (hinge.source == HingeSource.Window) "via Window" else "via Sensor")
++                add("y=${hinge.top}..${hinge.bottom}")
++            }
++            if (angle != null) add("${angle.roundToInt()} deg")
++            if (error != null && hinge == null) add("Window error: $error")
++        }
++        val base = if (meta.isEmpty()) label else "$label (${meta.joinToString(", ")})"
++        val action = when {
++            !enabled -> "setting off"
++            placement == null -> null
++            placement.keysCap != null -> "keys capped to ${placement.keysCap} px"
++            placement.stripAboveFold && placement.gap > 0 -> "strip lifted +${placement.gap} px"
++            else -> "normal layout"
++        }
++        return if (action == null) base else "$base: $action"
++    }
++}
++
++/** Process-wide live diagnostics shared between KeyboardView (IME) and HexSettings (Activity). */
++internal object TabletopDiagnostics {
++    val ime = MutableStateFlow<TabletopReport?>(null)
++    val window = MutableStateFlow<TabletopReport?>(null)
++
++    /** True if the device's physical hinge is horizontal in natural orientation (rotation 0/180). Book-style
++     * foldables (Pixel Fold, Galaxy Z Fold) have a vertical hinge at rotation 0, so this defaults to false and
++     * auto-calibrates whenever WindowInfoTracker emits a real FoldingFeature. */
++    @Volatile
++    var naturalHingeHorizontal: Boolean = false
++
++    fun recordOrientation(horizontal: Boolean, rotated90: Boolean) {
++        naturalHingeHorizontal = horizontal xor rotated90
++    }
++
++    fun horizontalFoldFor(rotated90: Boolean): Boolean = naturalHingeHorizontal xor rotated90
++}
++
+ internal object TabletopPosture {
+     /** Extra room each side of a hinge that hides no pixels: the crease a finger feels is wider than its line. */
+     const val CREASE_MARGIN_DP = 12f
++    /** Hinge angle range treated as half-opened when falling back to Sensor.TYPE_HINGE_ANGLE. */
++    const val HALF_OPEN_MIN_DEG = 60f
++    const val HALF_OPEN_MAX_DEG = 155f
+ 
+     /** Keeps every key off the crease. All values are px in one screen space. [windowTop] is the highest the
+      * keyboard may reach, [contentBottom] the bottom of the keys (the window's bottom less the system bars under
+      * them), [keysHeight] the keys' natural height and [stripHeight] the strip's plus the Action row's. The keys
+-     * always sit below the crease; the strip joins them there when it fits and otherwise sits just above the fold
+-     * line, never on it. Keys that would reach the crease on their own are capped, unless that leaves less than
+-     * [minKeys], when the layout is left alone. Flat, book (vertical hinge) or no hinge: the normal layout. */
++     * always sit below the crease; the strip sits just above the fold line when there is room above it, including
++     * when the hinge is above the whole keyboard (the typical Fold inner screen geometry). Keys that would reach
++     * the crease on their own are capped, unless that leaves less than [minKeys], when the layout is left alone.
++     * Flat, book (vertical hinge) or no hinge: the normal layout. */
+     fun place(
+         hinge: Hinge?,
+         windowTop: Int,
+@@ -45,10 +104,20 @@ internal object TabletopPosture {
+         val creaseTop = hinge.top - margin
+         val creaseBottom = hinge.bottom + margin
+         val keyboardTop = contentBottom - keysHeight - stripHeight
+-        // The hinge is above the whole keyboard, or below its keys: nothing to move.
+-        if (creaseBottom <= keyboardTop || creaseTop >= contentBottom) return TabletopPlacement.Normal
++        // The hinge is below the keys: nothing to move.
++        if (creaseTop >= contentBottom) return TabletopPlacement.Normal
++        // Hex+ › Tabletop posture fix: the hinge is above the whole keyboard, which on the Fold is the usual case
++        // (the keys end well below the crease). The keys stay where they are, and the strip moves up to sit just
++        // above the fold line, so tabletop is visible; with no room above the fold (or no strip) the layout stays normal.
++        if (creaseBottom <= keyboardTop) {
++            if (stripHeight <= 0) return TabletopPlacement.Normal
++            val keysTop = contentBottom - keysHeight
++            val stripFitsAbove = creaseTop - stripHeight >= windowTop
++            return if (stripFitsAbove && keysTop > creaseTop) TabletopPlacement(keysTop - creaseTop, null, true)
++                else TabletopPlacement.Normal
++        }
+         val below = contentBottom - creaseBottom
+-        val stripFitsAbove = creaseTop - stripHeight >= windowTop
++        val stripFitsAbove = stripHeight > 0 && creaseTop - stripHeight >= windowTop
+         if (!stripFitsAbove) {
+             // Nowhere above the fold for the strip: strip and keys both below it, the keys shorter.
+             val cap = below - stripHeight
+@@ -60,6 +129,40 @@ internal object TabletopPosture {
+         return TabletopPlacement(keysTop - creaseTop, if (keys < keysHeight) keys else null, true)
+     }
+ 
++    /** Fallback hinge derived from Sensor.TYPE_HINGE_ANGLE when WindowInfoTracker does not report a FoldingFeature
++     * in an InputMethodService context. Only applies on a wide inner screen. */
++    fun hingeFromSensor(angle: Float?, wideScreen: Boolean, horizontalFold: Boolean, displayHeight: Int): Hinge? {
++        if (angle == null || !wideScreen || displayHeight <= 0) return null
++        val mid = displayHeight / 2
++        val halfOpened = angle in HALF_OPEN_MIN_DEG..HALF_OPEN_MAX_DEG
++        return Hinge(
++            top = mid,
++            bottom = mid,
++            halfOpened = halfOpened,
++            horizontal = horizontalFold,
++            occluding = false,
++            source = HingeSource.Sensor,
++        )
++    }
++
++    /** Prefers the authoritative WindowInfoTracker feature when present, falling back to the hinge angle sensor. */
++    fun effectiveHinge(
++        windowHinge: Hinge?,
++        sensorAngle: Float?,
++        wideScreen: Boolean,
++        horizontalFold: Boolean,
++        displayHeight: Int,
++    ): Hinge? = windowHinge ?: hingeFromSensor(sensorAngle, wideScreen, horizontalFold, displayHeight)
++
++    /** Human-readable posture name for settings diagnostics. */
++    fun postureLabel(hinge: Hinge?): String = when {
++        hinge == null -> "No hinge"
++        hinge.halfOpened && hinge.horizontal -> "Tabletop"
++        hinge.halfOpened -> "Book (vertical)"
++        hinge.horizontal -> "Flat (horizontal hinge)"
++        else -> "Flat (vertical hinge)"
++    }
++
+     /** The px between the crease and [contentBottom] in tabletop posture, which the emoji panel stays within as it
+      * grows; null when flat, in book posture or with no hinge. */
+     fun roomBelow(hinge: Hinge?, contentBottom: Int, creaseMargin: Int): Int? {
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index ce41d8b..b3dc44e 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -137,7 +137,10 @@
+     <string name="hexplus_refined_spacing" translatable="false">Refined key spacing</string>
+     <string name="hexplus_refined_spacing_detail" translatable="false">4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal portrait rows. Preserves row pitch and compact layouts</string>
+     <string name="hexplus_tabletop_posture" translatable="false">Tabletop posture</string>
+-    <string name="hexplus_tabletop_posture_detail" translatable="false">Half open with the hinge across the inner screen: keeps every key below the crease and the suggestion strip off it. Flat, book posture and the cover screen are unchanged</string>
++    <string name="hexplus_tabletop_posture_detail" translatable="false">Half open with the hinge across the inner screen: keeps every key below the crease and lifts the suggestion strip above it. Flat, book posture and the cover screen are unchanged</string>
++    <string name="hexplus_tabletop_detected" translatable="false">Detected posture: %1$s</string>
++    <string name="hexplus_tabletop_keyboard" translatable="false">Keyboard: %1$s</string>
++    <string name="hexplus_tabletop_keyboard_idle" translatable="false">Keyboard: open keyboard below to check IME placement</string>
+     <string name="hexplus_subtle_haptics" translatable="false">Subtle typing haptics</string>
+     <string name="hexplus_subtle_haptics_detail" translatable="false">Lighter ticks while typing with distinct confirmation feedback for Enter and layout changes</string>
+     <string name="hexplus_flick_down" translatable="false">Flick down for symbols</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/TabletopPostureTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/TabletopPostureTest.kt
+index dbfbf4c..ec6886f 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/TabletopPostureTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/TabletopPostureTest.kt
+@@ -29,10 +29,32 @@ class TabletopPostureTest {
+     }
+ 
+     @Test
+-    fun hingeAboveKeyboardIsNormal() {
+-        // Keyboard top 1880 - 700 - 150 = 1030, exactly the crease's bottom (1000 + 30).
+-        assertTrue(place(line, keys = 700).normal)
+-        assertTrue(place(line, keys = 400).normal)
++    fun hingeAboveKeyboardLiftsStripAboveFold() {
++        // Keyboard top 1880 - 700 - 150 = 1030, exactly the crease's bottom (1000 + 30): the keys stay, the strip
++        // moves to just above the fold line.
++        val placed = place(line, keys = 700)
++        assertTrue(placed.stripAboveFold)
++        assertNull(placed.keysCap)
++        assertEquals((1880 - 700) - 970, placed.gap)
++        val small = place(line, keys = 400)
++        assertTrue(small.stripAboveFold)
++        assertEquals((1880 - 400) - 970, small.gap)
++    }
++
++    @Test
++    fun hingeAboveKeyboardWithoutRoomAboveIsNormal() {
++        assertTrue(place(line, keys = 400, windowTop = 900).normal)
++    }
++
++    @Test
++    fun hingeAboveKeyboardZeroStripIsNormal() {
++        assertTrue(place(line, keys = 400, strip = 0).normal)
++    }
++
++    @Test
++    fun hingeBelowKeysIsNormal() {
++        // Crease top 1870 is below content bottom (1880)? Use 1910 so creaseTop = 1880 >= 1880.
++        assertTrue(place(line.copy(top = 1910, bottom = 1910)).normal)
+     }
+ 
+     @Test
+@@ -62,9 +84,15 @@ class TabletopPostureTest {
+         assertEquals(1080 - 980, place(band).gap)
+         // The same bounds without occlusion get the crease margin each side.
+         assertEquals(1080 - 950, place(band.copy(occluding = false)).gap)
+-        // A keyboard that only reaches the margin is moved when non-occluding, not when occluding.
+-        assertTrue(place(band, keys = 710).normal)
+-        assertFalse(place(band.copy(occluding = false), keys = 710).normal)
++        // A keyboard that only reaches the margin: with the occluding hinge the keys end right at its bottom, so
++        // the strip lifts above the hinge's own top; non-occluding, the margin reaches the strip and it lifts
++        // above the margin instead.
++        val occluding = place(band, keys = 710)
++        assertTrue(occluding.stripAboveFold)
++        assertEquals((1880 - 710) - 980, occluding.gap)
++        val margin = place(band.copy(occluding = false), keys = 710)
++        assertFalse(margin.normal)
++        assertEquals((1880 - 710) - 950, margin.gap)
+     }
+ 
+     @Test
+@@ -96,4 +124,48 @@ class TabletopPostureTest {
+         assertEquals(KeyboardHeight.MidShort, TabletopPosture.stepFor(KeyboardHeight.Normal, 900, 100, 850))
+         assertEquals(KeyboardHeight.ExtraShort, TabletopPosture.stepFor(KeyboardHeight.Tall, 900, 100, 200))
+     }
++
++    @Test
++    fun sensorFallbackDetectsHalfOpenedHorizontalOnWideScreen() {
++        val tabletop = TabletopPosture.hingeFromSensor(110f, wideScreen = true, horizontalFold = true, displayHeight = 2076)
++        assertEquals(Hinge(1038, 1038, halfOpened = true, horizontal = true, occluding = false, source = HingeSource.Sensor), tabletop)
++        val flat = TabletopPosture.hingeFromSensor(178f, wideScreen = true, horizontalFold = true, displayHeight = 2076)
++        assertFalse(flat!!.halfOpened)
++        val book = TabletopPosture.hingeFromSensor(110f, wideScreen = true, horizontalFold = false, displayHeight = 2076)
++        assertFalse(book!!.horizontal)
++        assertNull(TabletopPosture.hingeFromSensor(110f, wideScreen = false, horizontalFold = true, displayHeight = 2076))
++        assertNull(TabletopPosture.hingeFromSensor(null, wideScreen = true, horizontalFold = true, displayHeight = 2076))
++    }
++
++    @Test
++    fun effectiveHingePrefersWindowOverSensor() {
++        val window = Hinge(980, 1020, halfOpened = false, horizontal = false, occluding = false, source = HingeSource.Window)
++        val chosen = TabletopPosture.effectiveHinge(window, sensorAngle = 110f, wideScreen = true, horizontalFold = true, displayHeight = 2000)
++        assertEquals(window, chosen)
++        val fallback = TabletopPosture.effectiveHinge(null, sensorAngle = 110f, wideScreen = true, horizontalFold = true, displayHeight = 2000)
++        assertEquals(HingeSource.Sensor, fallback?.source)
++        assertTrue(fallback!!.halfOpened && fallback.horizontal)
++    }
++
++    @Test
++    fun orientationCalibrationTracksNaturalHingeAxis() {
++        TabletopDiagnostics.recordOrientation(horizontal = true, rotated90 = true)
++        assertFalse(TabletopDiagnostics.naturalHingeHorizontal)
++        assertFalse(TabletopDiagnostics.horizontalFoldFor(rotated90 = false))
++        assertTrue(TabletopDiagnostics.horizontalFoldFor(rotated90 = true))
++    }
++
++    @Test
++    fun reportSummaryFormatsCleanly() {
++        val report = TabletopReport(
++            hinge = line,
++            angle = 112.4f,
++            placement = TabletopPlacement(gap = 180, keysCap = null, stripAboveFold = true),
++        )
++        val text = report.formatSummary()
++        assertTrue(text.contains("Tabletop"))
++        assertTrue(text.contains("via Window"))
++        assertTrue(text.contains("112 deg"))
++        assertTrue(text.contains("strip lifted +180 px"))
++    }
+ }
