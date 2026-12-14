@@ -1,0 +1,197 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index c902ba8..97ae170 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -101,29 +101,44 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         isHorizontalScrollBarEnabled = false
+         overScrollMode = OVER_SCROLL_NEVER
+     }
++    // Hex+ › Unfolded split mode: overflow toolbar shortcuts sit in a matching rounded pill on the right half
++    // when idle (replacing "Hold Hex to talk"), and fold back into the left pill whenever suggestions appear.
++    private val rightToolsGroup = LinearLayout(context)
++    private val rightToolsScroll = HorizontalScrollView(context).apply {
++        isHorizontalScrollBarEnabled = false
++        overScrollMode = OVER_SCROLL_NEVER
++    }
+     private val splitExtraButtons = LinkedHashMap<ActionRowItem, FrameLayout>()
+     private var renderedSplitExtras: List<ActionRowItem> = emptyList()
+-    private val toolsRow = object : FrameLayout(context) {
+-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+-            val available = MeasureSpec.getSize(widthMeasureSpec)
+-            var visible = 0
+-            for (i in 0 until toolsGroup.childCount) {
+-                if (toolsGroup.getChildAt(i).visibility != GONE) visible++
+-            }
+-            if (visible > 0 && available > 0) {
+-                val desiredPx = dp(ToolbarMetrics.buttonWidthDp(available / density, visible))
+-                val minTarget = dp(if (splitStrip) ToolbarMetrics.TARGET_COMPACT_DP else 28)
+-                val maxFitPx = ((available - toolsGroup.paddingLeft - toolsGroup.paddingRight) / visible).coerceAtLeast(minTarget)
+-                val targetPx = minOf(desiredPx, maxFitPx)
+-                for (i in 0 until toolsGroup.childCount) {
+-                    val child = toolsGroup.getChildAt(i)
+-                    val lp = child.layoutParams
+-                    if (lp != null && lp.width != targetPx) {
+-                        lp.width = targetPx
+-                        child.layoutParams = lp
+-                    }
++    private fun measureToolsPill(available: Int, group: LinearLayout) {
++        var visible = 0
++        for (i in 0 until group.childCount) {
++            if (group.getChildAt(i).visibility != GONE) visible++
++        }
++        if (visible > 0 && available > 0) {
++            val desiredPx = dp(ToolbarMetrics.buttonWidthDp(available / density, visible))
++            val minTarget = dp(if (splitStrip) ToolbarMetrics.TARGET_COMPACT_DP else 28)
++            val maxFitPx = ((available - group.paddingLeft - group.paddingRight) / visible).coerceAtLeast(minTarget)
++            val targetPx = minOf(desiredPx, maxFitPx)
++            for (i in 0 until group.childCount) {
++                val child = group.getChildAt(i)
++                val lp = child.layoutParams
++                if (lp != null && lp.width != targetPx) {
++                    lp.width = targetPx
++                    child.layoutParams = lp
+                 }
+             }
++        }
++    }
++    private val toolsRow = object : FrameLayout(context) {
++        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
++            measureToolsPill(MeasureSpec.getSize(widthMeasureSpec), toolsGroup)
++            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
++        }
++    }
++    private val rightToolsRow = object : FrameLayout(context) {
++        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
++            measureToolsPill(MeasureSpec.getSize(widthMeasureSpec), rightToolsGroup)
+             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+         }
+     }
+@@ -158,6 +173,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val toolRedo = toolButton(R.drawable.ic_redo, R.string.hexplus_tool_redo) { ime.redoEdit() }
+     // Hex+ › Voice mode: switches the keys to the voice panel; its keyboard button switches back.
+     private val toolVoice = toolButton(R.drawable.ic_waveform, R.string.hexplus_tool_voice) { ime.collapseKeys() }
++    private val staticToolButtons = listOf(toolEmoji, toolGif, toolPhoto, toolPaste, toolClipboard, toolEdit, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo, toolVoice)
+     private val clipboard = context.getSystemService(ClipboardManager::class.java)
+     // Labs › Keyboard › Keyboard tools between words: a key at the line's start that swaps the suggestions for the
+     // tools and back. The tools stay until the suggestions change (typing, a pick, another field).
+@@ -343,28 +359,42 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                 background = InsetDrawable(shape(stripTonal, pill / 2f, host.paints.keyStroke), 0, groupInsetY, 0, groupInsetY)
+             }
+         }
+-        listOf(toolEmoji, toolGif, toolPhoto, toolPaste, toolClipboard, toolEdit, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo, toolVoice).forEach {
++        staticToolButtons.forEach {
+             toolsGroup.addView(it, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MAX_DP), -1))
+         }
+         if (splitStrip) {
+             // Hex+ › Keep the toolbar pill's rounded ends and outline intact when icons scroll inside the split half.
+-            toolsScroll.apply {
+-                background = shape(stripTonal, pill / 2f, host.paints.keyStroke)
++            fun stylePillScroll(scroll: HorizontalScrollView) {
++                scroll.background = shape(stripTonal, pill / 2f, host.paints.keyStroke)
+                 host.paints.keyStroke?.let { stroke ->
+-                    foreground = GradientDrawable().apply {
++                    scroll.foreground = GradientDrawable().apply {
+                         cornerRadius = pill / 2f
+                         setStroke(maxOf(1, dp(1)), stroke)
+                     }
+                 }
+-                clipToOutline = true
+-                isHorizontalFadingEdgeEnabled = true
+-                setFadingEdgeLength(dp(10))
++                scroll.clipToOutline = true
++                scroll.isHorizontalFadingEdgeEnabled = true
++                scroll.setFadingEdgeLength(dp(10))
+             }
++            stylePillScroll(toolsScroll)
+             toolsScroll.addView(toolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1))
+             toolsRow.addView(toolsScroll, LayoutParams(LayoutParams.WRAP_CONTENT, pill, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                 marginStart = dp(ToolbarMetrics.CONTAINER_PADDING_DP)
+                 marginEnd = dp(4)
+             })
++            rightToolsGroup.apply {
++                orientation = LinearLayout.HORIZONTAL
++                gravity = Gravity.CENTER_VERTICAL
++                setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
++            }
++            stylePillScroll(rightToolsScroll)
++            rightToolsScroll.addView(rightToolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1))
++            rightToolsRow.addView(rightToolsScroll, LayoutParams(LayoutParams.WRAP_CONTENT, pill, Gravity.END or Gravity.CENTER_VERTICAL).apply {
++                marginStart = dp(4)
++                marginEnd = dp(4)
++            })
++            rightToolsRow.visibility = GONE
++            suggestionsHost.addView(rightToolsRow, LinearLayout.LayoutParams(0, -1, 1f))
+         } else {
+             toolsRow.addView(toolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                 marginStart = dp(ToolbarMetrics.CONTAINER_PADDING_DP)
+@@ -614,6 +644,12 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                 marginEnd = if (left) dp(ToolbarMetrics.CONTAINER_PADDING_DP) else dp(4)
+                 toolsScroll.layoutParams = this
+             }
++            (rightToolsScroll.layoutParams as LayoutParams).apply {
++                gravity = (if (left) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
++                marginStart = dp(4)
++                marginEnd = dp(4)
++                rightToolsScroll.layoutParams = this
++            }
+         }
+         well.layoutParams = (well.layoutParams as LayoutParams).ends(recMetrics.wellHexMargin, recMetrics.wellOtherMargin)
+         cancelKey.layoutParams = (cancelKey.layoutParams as LayoutParams).apply { gravity = edge }.ends(recMetrics.cancelMargin, 0)
+@@ -892,6 +928,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolUndo.visibility = if (StripTool.Undo in tools) VISIBLE else GONE
+         toolRedo.visibility = if (StripTool.Redo in tools) VISIBLE else GONE
+         toolVoice.visibility = if (StripTool.Voice in tools) VISIBLE else GONE
++        val splitRightIdle = splitStrip && idle && !choosing && !spoken && !compactReview &&
++            !literalActive && !show && !chips && !undo && !noted && fresh == null && queueNext == null
++        balanceSplitTools(splitRightIdle)
+         val showPrivate = idle && !reviewActive && ime.privateSession
+         privateBadge.visibility = if (showPrivate) VISIBLE else GONE
+         if (showPrivate) {
+@@ -903,7 +942,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                 privateBadge.setPadding(dp(if (wantLabel) 8 else 7), 0, dp(if (wantLabel) 10 else 7), 0)
+             }
+         }
+-        val hideStatusForTools = !splitStrip && hasAnyTools
++        val hideStatusForTools = hasAnyTools && (!splitStrip || (!choosing && !spoken))
+         statusText.visibility = if (idle && !compactReview && !literalActive && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null && queueNext == null) VISIBLE else GONE
+         val actionRowShown = SplitToolbar.showsActionRow(splitStrip, ime.shownActionRow)
+         val hideLiteralForActionRow = ActionRow.suppressesStripButton(actionRowShown, compact, ime.actionRowItemsNow, ActionRowItem.Literal) ||
+@@ -1164,14 +1203,37 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     }
+ 
+     /** Hex+ › Split toolbar dedupe: syncs deduplicated profile/action-row buttons inside the single left-half pill. */
++    /** Hex+ › Unfolded split mode: keep the first few shortcuts on the left (no scrolling) and place overflow
++     * shortcuts in the right half while idle (replacing "Hold Hex to talk"); fold them back left while typing. */
++    private fun balanceSplitTools(splitToRight: Boolean) {
++        if (!splitStrip) return
++        val allButtons: List<View> = staticToolButtons + renderedSplitExtras.mapNotNull { splitExtraButtons[it] }
++        val leftCap = if (host.paints.knobs) 4 else 5
++        val visibleButtons = allButtons.filter { it.visibility == VISIBLE }
++        val desiredRight = if (splitToRight && visibleButtons.size > leftCap) visibleButtons.drop(leftCap) else emptyList()
++        val currentRight = (0 until rightToolsGroup.childCount).map { rightToolsGroup.getChildAt(it) }
++        if (currentRight != desiredRight) {
++            val rightSet = desiredRight.toHashSet()
++            toolsGroup.removeAllViews()
++            rightToolsGroup.removeAllViews()
++            for (btn in allButtons) {
++                val target = if (btn in rightSet) rightToolsGroup else toolsGroup
++                val widthPx = btn.layoutParams?.width?.takeIf { it > 0 } ?: dp(ToolbarMetrics.TARGET_COMPACT_DP)
++                target.addView(btn, LinearLayout.LayoutParams(widthPx, -1))
++            }
++        }
++        rightToolsRow.visibility = if (desiredRight.isNotEmpty()) VISIBLE else GONE
++    }
++
+     private fun syncSplitExtras(items: List<ActionRowItem>, literalActive: Boolean) {
+         if (items != renderedSplitExtras) {
+             for (prev in renderedSplitExtras) {
+-                splitExtraButtons[prev]?.let { toolsGroup.removeView(it) }
++                splitExtraButtons[prev]?.let { (it.parent as? ViewGroup)?.removeView(it) }
+             }
+             renderedSplitExtras = items
+             for (item in items) {
+                 val btn = splitExtraButtons.getOrPut(item) { splitActionButton(item) }
++                (btn.parent as? ViewGroup)?.removeView(btn)
+                 toolsGroup.addView(btn, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_COMPACT_DP), -1))
+             }
+         }
