@@ -1,0 +1,82 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 69913f8..737e932 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 14, 2026", listOf(
++            Item("Return opens the top result in Pixel search (and other search boxes)", "Keyboard › Return key"),
+             Item("Volume slider for the dictation sounds", "Settings › Labs › Dictation sound", "Sounds"),
+             Item("What's new page", "Settings › Home › What's new"),
+             Item("Glyph lights: Nothing themes light up as you type and pulse with your voice", "Settings › Keyboard › Glyph lights", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/EnterPress.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/EnterPress.kt
+index 5adedf7..e85dd9e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/EnterPress.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/EnterPress.kt
+@@ -24,11 +24,17 @@ internal enum class EnterPress {
+             if (actionLabel != null && imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0 &&
+                 target.performEditorAction(actionId)) return Action
+             if (target.defaultEditorAction()) return Action
+-            if (multiLine(inputType)) return LineBreak
++            // Hex+: a multi-line Search or Go box (the Pixel launcher's, the Google app's) acts only on a real
++            // Enter key press, as Gboard sends; a plain multi-line field still turns that key into a line break.
++            if (multiLine(inputType) && !searchOrGo(imeOptions)) return LineBreak
+             target.sendKey(KeyEvent.KEYCODE_ENTER)
+             return Key
+         }
+ 
++        /** A field whose action is Search or Go, even one that asks for no Enter action. */
++        fun searchOrGo(imeOptions: Int) = (imeOptions and EditorInfo.IME_MASK_ACTION).let {
++            it == EditorInfo.IME_ACTION_SEARCH || it == EditorInfo.IME_ACTION_GO }
++
+         /** A text field that holds more than one line: the app's own (MULTI_LINE) or only in the keyboard's
+          * full-screen editor (IME_MULTI_LINE). Every other class (number, phone, date, TYPE_NULL) holds one. */
+         fun multiLine(inputType: Int) = inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardLayout.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardLayout.kt
+index 34c3c1d..27f01b7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardLayout.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardLayout.kt
+@@ -10,7 +10,8 @@ internal data class EnterKey(val label: String?, val action: Int) {
+         const val RETURN = EditorInfo.IME_ACTION_NONE
+         fun from(info: EditorInfo?): EnterKey {
+             val options = info?.imeOptions ?: 0
+-            if (options and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) return EnterKey(null, RETURN)
++            if (options and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0)
++                return EnterKey(null, if (EnterPress.searchOrGo(options)) options and EditorInfo.IME_MASK_ACTION else RETURN)
+             return EnterKey(info?.actionLabel?.toString(), options and EditorInfo.IME_MASK_ACTION)
+         }
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index 8d8e941..e7e2327 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -376,8 +376,7 @@ internal class VoiceBarView(
+     /** Syncs the idle Enter key icon and TalkBack label with the active editor's IME action. */
+     fun refreshEnter(info: EditorInfo?) {
+         val action = if (info == null) EditorInfo.IME_ACTION_UNSPECIFIED
+-        else if ((info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) EditorInfo.IME_ACTION_NONE
+-        else info.imeOptions and EditorInfo.IME_MASK_ACTION
++        else EnterKey.from(info).action
+         val iconRes = when (action) {
+             EditorInfo.IME_ACTION_DONE -> R.drawable.ic_action_done
+             EditorInfo.IME_ACTION_GO -> R.drawable.ic_action_go
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/EnterPressTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/EnterPressTest.kt
+index 2fbaad2..dc7e445 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/EnterPressTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/EnterPressTest.kt
+@@ -35,11 +35,10 @@ class EnterPressTest {
+         val notes = Editor()
+         assertEquals(EnterPress.LineBreak, EnterPress.run(notes, multiLine, EditorInfo.IME_FLAG_NO_ENTER_ACTION, null, 0))
+         assertEquals(emptyList<Int>(), notes.keys)
+-        // The Google app's search box: TEXT|MULTI_LINE|NO_SUGGESTIONS.
++        // The Google app's and the Pixel launcher's search boxes (0x220001, 0x42000003) get a real Enter key.
+         val search = Editor()
+-        assertEquals(EnterPress.LineBreak, EnterPress.run(search, multiLine or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+-            EditorInfo.IME_FLAG_NO_ENTER_ACTION or EditorInfo.IME_ACTION_SEARCH, null, 0))
+-        assertEquals(emptyList<Int>(), search.keys)
++        assertEquals(EnterPress.Key, EnterPress.run(search, 0x220001, 0x42000003, null, 0))
++        assertEquals(listOf(KeyEvent.KEYCODE_ENTER), search.keys)
+         // Multiple lines only in the keyboard's full-screen editor still take one as text.
+         assertEquals(EnterPress.LineBreak,
+             EnterPress.run(Editor(), text or InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE, EditorInfo.IME_ACTION_NONE, null, 0))
