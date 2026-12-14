@@ -1,0 +1,1108 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt b/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt
+index 85a0c89..a046540 100644
+--- a/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt
++++ b/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt
+@@ -15,6 +15,11 @@ internal val SoundSet.label get() = when (this) {
+     SoundSet.Wood -> R.string.sound_set_wood
+     SoundSet.Analog -> R.string.sound_set_analog
+     SoundSet.Thock -> R.string.sound_set_thock
++    SoundSet.Chime -> R.string.hexplus_sound_set_chime
++    SoundSet.Bubble -> R.string.hexplus_sound_set_bubble
++    SoundSet.Glass -> R.string.hexplus_sound_set_glass
++    SoundSet.Retro -> R.string.hexplus_sound_set_retro
++    SoundSet.Hexatonic -> R.string.hexplus_sound_set_hexatonic
+ }
+ 
+ /** What a set sounds like, as desktop Hex's sound picker says. */
+@@ -26,6 +31,11 @@ private val SoundSet.character get() = when (this) {
+     SoundSet.Wood -> R.string.sound_set_wood_detail
+     SoundSet.Analog -> R.string.sound_set_analog_detail
+     SoundSet.Thock -> R.string.sound_set_thock_detail
++    SoundSet.Chime -> R.string.hexplus_sound_set_chime_detail
++    SoundSet.Bubble -> R.string.hexplus_sound_set_bubble_detail
++    SoundSet.Glass -> R.string.hexplus_sound_set_glass_detail
++    SoundSet.Retro -> R.string.hexplus_sound_set_retro_detail
++    SoundSet.Hexatonic -> R.string.hexplus_sound_set_hexatonic_detail
+ }
+ 
+ /** Labs › Dictation sounds and, while it is on, its Sound row. Off frees the loaded sounds. */
+@@ -41,7 +51,7 @@ private val SoundSet.character get() = when (this) {
+     }
+ }
+ 
+-/** The Sound page: desktop Hex's seven sets in its order. A tap chooses the set and plays a short dictation in it, and
++/** The Sound page: desktop Hex's seven sets in its order, then Hex+'s five made on the phone. A tap chooses the set and plays a short dictation in it, and
+  * the page stays open to try another, as desktop's picker does. */
+ @Composable internal fun SoundSetPage(chosen: SoundSet, choose: (SoundSet) -> Unit) {
+     val context = LocalContext.current
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+new file mode 100644
+index 0000000..647435f
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+@@ -0,0 +1,98 @@
++package ly.anoma.hex
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.remember
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.viewinterop.AndroidView
++import ly.anoma.hex.keyboard.DynamicKeyColors
++import ly.anoma.hex.keyboard.HexDictationLook
++import ly.anoma.hex.keyboard.HexDictationPalette
++import ly.anoma.hex.keyboard.HexDictationStyle
++import ly.anoma.hex.keyboard.HexScopeView
++import ly.anoma.hex.speech.SpeechPreferences
++
++/** Hex+ › an animation style's name. */
++internal val HexDictationStyle.label get() = when (this) {
++    HexDictationStyle.Honeycomb -> R.string.hexplus_dictation_style_honeycomb
++    HexDictationStyle.Bars -> R.string.hexplus_dictation_style_bars
++    HexDictationStyle.Wave -> R.string.hexplus_dictation_style_wave
++    HexDictationStyle.Ripple -> R.string.hexplus_dictation_style_ripple
++    HexDictationStyle.Sparkle -> R.string.hexplus_dictation_style_sparkle
++}
++
++private val HexDictationStyle.detail get() = when (this) {
++    HexDictationStyle.Honeycomb -> R.string.hexplus_dictation_style_honeycomb_detail
++    HexDictationStyle.Bars -> R.string.hexplus_dictation_style_bars_detail
++    HexDictationStyle.Wave -> R.string.hexplus_dictation_style_wave_detail
++    HexDictationStyle.Ripple -> R.string.hexplus_dictation_style_ripple_detail
++    HexDictationStyle.Sparkle -> R.string.hexplus_dictation_style_sparkle_detail
++}
++
++/** Hex+ › an animation palette's name. */
++internal val HexDictationPalette.label get() = when (this) {
++    HexDictationPalette.Theme -> R.string.hexplus_dictation_palette_theme
++    HexDictationPalette.Sunset -> R.string.hexplus_dictation_palette_sunset
++    HexDictationPalette.Ocean -> R.string.hexplus_dictation_palette_ocean
++    HexDictationPalette.Aurora -> R.string.hexplus_dictation_palette_aurora
++    HexDictationPalette.Neon -> R.string.hexplus_dictation_palette_neon
++    HexDictationPalette.Candy -> R.string.hexplus_dictation_palette_candy
++    HexDictationPalette.Ember -> R.string.hexplus_dictation_palette_ember
++    HexDictationPalette.Rainbow -> R.string.hexplus_dictation_palette_rainbow
++    HexDictationPalette.Mono -> R.string.hexplus_dictation_palette_mono
++}
++
++/** Hex+ › Settings › Dictation › Animation style and colors: a live preview that talks to itself, then the styles and
++ * the palettes. A tap chooses and stays on the page, so the preview shows the choice at once. */
++@Composable internal fun DictationLookPage(speech: SpeechPreferences, style: HexDictationStyle, palette: HexDictationPalette) {
++    val context = LocalContext.current
++    val accent = remember { DynamicKeyColors.resolveAccent(context).fill }
++    val inkArgb = context.getColor(R.color.ink)
++    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++        Label(stringResource(R.string.hexplus_dictation_look_preview), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
++        Card {
++            // The preview reads the chosen style and colours itself on every frame.
++            AndroidView(factory = { HexScopeView(it, inkArgb, accent) { true }.apply { startDemo() } },
++                modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp, vertical = 6.dp))
++        }
++        Label(stringResource(R.string.hexplus_dictation_look_style), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
++        Card {
++            HexDictationStyle.entries.forEachIndexed { i, it ->
++                if (i != 0) Rule()
++                Entry(stringResource(it.label), stringResource(it.detail), value = if (it == style) "✓" else "",
++                    action = { speech.hexDictationStyle = it })
++            }
++        }
++        Label(stringResource(R.string.hexplus_dictation_look_colors), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
++        Card {
++            HexDictationPalette.entries.forEachIndexed { i, it ->
++                if (i != 0) Rule()
++                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++                    Box(Modifier.padding(start = 16.dp).size(40.dp, 14.dp).clip(RoundedCornerShape(50))
++                        .background(Brush.horizontalGradient((0..4).map { s ->
++                            Color(HexDictationLook.color(it, s / 4f, 0f, accent, inkArgb)) })))
++                    Box(Modifier.weight(1f)) {
++                        Entry(stringResource(it.label), value = if (it == palette) "✓" else "",
++                            action = { speech.hexDictationPalette = it })
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index a9f5a75..c0b978f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -78,10 +78,11 @@ private enum class Page(val title: Int) {
+     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
+     Feedback(R.string.feedback_send_feedback), Diagnostics(R.string.diagnostics),
+     Replacements(R.string.words_replacements), WordsFile(R.string.words_file), KeyColors(R.string.key_color),
+-    HoldDelays(R.string.hold_delay), Holds(R.string.hold_space), Sounds(R.string.dictation_sound);
++    HoldDelays(R.string.hold_delay), Holds(R.string.hold_space), Sounds(R.string.dictation_sound),
++    DictationLook(R.string.hexplus_dictation_look);
+     val parent get() = when (this) {
+         Diagnostics, KeyColors, HoldDelays, Holds, Sounds -> Labs
+-        Language, Styles, Replacements, WordsFile -> Dictation
++        Language, Styles, Replacements, WordsFile, DictationLook -> Dictation
+         Layout, Height, UnfoldedHeight, SplitWidth, ActionRow, Snippets, LetterHotkeys, AppProfiles -> Keyboard
+         LetterHotkeyPick -> LetterHotkeys
+         Policy, Licences -> Privacy
+@@ -200,6 +201,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val endWithPeriod = remember(revision) { speech.endWithPeriod }
+     val reviewDictation = remember(revision) { speech.reviewBeforeInsert }
+     val hexDictationAnimation = remember(revision) { speech.hexDictationAnimation }
++    val hexDictationStyle = remember(revision) { speech.hexDictationStyle }
++    val hexDictationPalette = remember(revision) { speech.hexDictationPalette }
+     val formatLists = remember(revision) { speech.formatLists }
+     val spokenPunctuation = remember(revision) { speech.spokenPunctuation }
+     val customVocabulary = remember(revision) { speech.customVocabulary }
+@@ -451,6 +454,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             // Hex+ › Hex dictation animation: pulsing hexagon emblem and honeycomb waveform while dictating.
+                             Rule(); Toggle(stringResource(R.string.hexplus_dictation_animation), stringResource(R.string.hexplus_dictation_animation_detail),
+                                 hexDictationAnimation) { speech.hexDictationAnimation = it }
++                            if (hexDictationAnimation) {
++                                Rule(); Entry(stringResource(R.string.hexplus_dictation_look),
++                                    value = stringResource(hexDictationStyle.label) + " · " + stringResource(hexDictationPalette.label),
++                                    action = { open(Page.DictationLook) })
++                            }
+                             Rule(); Entry(stringResource(R.string.settings_dictation_language),
+                                 if (selectedLanguage == null) languageList else null,
+                                 selectedLanguage?.label ?: stringResource(R.string.settings_automatic), { open(Page.Language) })
+@@ -1103,6 +1111,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                         }
+                     }
+                     Page.Sounds -> SoundSetPage(soundSet) { speech.soundSet = it }
++                    Page.DictationLook -> DictationLookPage(speech, hexDictationStyle, hexDictationPalette)
+                     Page.Styles -> Card {
+                         Style.entries.forEachIndexed { i, it ->
+                             if (i != 0) Rule()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+new file mode 100644
+index 0000000..d0d7b79
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+@@ -0,0 +1,143 @@
++package ly.anoma.hex.keyboard
++
++import kotlin.math.PI
++import kotlin.math.abs
++import kotlin.math.roundToInt
++import kotlin.math.sin
++
++/** Hex+ › Settings › Dictation › Animation style: how [HexScopeView] draws the voice beside the Hex emblem. */
++internal enum class HexDictationStyle {
++    /** Patch 44's honeycomb of hex cells. */
++    Honeycomb,
++    /** Mirrored equalizer bars with rounded ends. */
++    Bars,
++    /** Three layered ribbons that swell with the voice. */
++    Wave,
++    /** Hexagon outlines; each sound starts by the emblem and travels outward. */
++    Ripple,
++    /** Small spinning hexagons that twinkle brighter as you talk. */
++    Sparkle;
++
++    companion object {
++        fun matching(name: String?) = entries.firstOrNull { it.name == name } ?: Honeycomb
++    }
++}
++
++/** Hex+ › Settings › Dictation › Animation colors. [stops] are opaque RGB gradient stops; [Theme], [Mono] and [Rainbow]
++ * have none because they follow the keyboard's accent, its ink, or the whole hue wheel. */
++internal enum class HexDictationPalette(vararg val stops: Int) {
++    Theme,
++    Sunset(0xFFFF5F6D.toInt(), 0xFFFF9A44.toInt(), 0xFFFFC371.toInt()),
++    Ocean(0xFF00C6FF.toInt(), 0xFF0072FF.toInt(), 0xFF00E5C0.toInt()),
++    Aurora(0xFF43E97B.toInt(), 0xFF38F9D7.toInt(), 0xFF7F5AF0.toInt()),
++    Neon(0xFFFF2BD6.toInt(), 0xFF7A5CFF.toInt(), 0xFF00F0FF.toInt()),
++    Candy(0xFFFF8FB1.toInt(), 0xFFB28DFF.toInt(), 0xFF8FD3FF.toInt()),
++    Ember(0xFFFF3D00.toInt(), 0xFFFF8A00.toInt(), 0xFFFFD600.toInt()),
++    Rainbow,
++    Mono;
++
++    companion object {
++        fun matching(name: String?) = entries.firstOrNull { it.name == name } ?: Theme
++    }
++}
++
++/** Hex+ › Pure colour and per-style motion math for the dictation animation styles, kept free of Android types. */
++internal object HexDictationLook {
++    /** How fast gradient palettes drift and Rainbow turns, in palette lengths per second. */
++    private const val DRIFT_PER_SEC = 0.06f
++
++    /** The colour at [t] (0 = nearest the emblem, 1 = far end) of [palette] at [timeSec]. Pass 0 for [timeSec] when
++     * animations are off so the colours hold still. Always opaque. */
++    fun color(palette: HexDictationPalette, t: Float, timeSec: Float, accent: Int, ink: Int): Int {
++        val pos = t.coerceIn(0f, 1f)
++        return when (palette) {
++            HexDictationPalette.Theme -> accent or OPAQUE
++            HexDictationPalette.Mono -> ink or OPAQUE
++            HexDictationPalette.Rainbow -> hsv(((pos * 0.85f + timeSec * DRIFT_PER_SEC) % 1f) * 360f, 0.72f, 1f)
++            else -> gradient(palette.stops, mirror(pos * 0.8f + timeSec * DRIFT_PER_SEC))
++        }
++    }
++
++    /** Folds any [u] onto 0..1..0 so a drifting gradient loops without a seam. */
++    fun mirror(u: Float): Float {
++        val wrapped = ((u % 2f) + 2f) % 2f
++        return if (wrapped <= 1f) wrapped else 2f - wrapped
++    }
++
++    /** Samples evenly spaced [stops] at [t] (0..1). */
++    fun gradient(stops: IntArray, t: Float): Int {
++        if (stops.isEmpty()) return OPAQUE
++        if (stops.size == 1) return stops[0] or OPAQUE
++        val scaled = t.coerceIn(0f, 1f) * (stops.size - 1)
++        val i = scaled.toInt().coerceAtMost(stops.size - 2)
++        return HexDictationMotion.blendColor(stops[i], stops[i + 1], scaled - i)
++    }
++
++    /** Opaque colour for hue [h] in degrees, saturation [s] and value [v] (0..1). */
++    fun hsv(h: Float, s: Float, v: Float): Int {
++        val hue = ((h % 360f) + 360f) % 360f
++        val c = v * s
++        val x = c * (1f - abs((hue / 60f) % 2f - 1f))
++        val m = v - c
++        val (r, g, b) = when ((hue / 60f).toInt()) {
++            0 -> Triple(c, x, 0f)
++            1 -> Triple(x, c, 0f)
++            2 -> Triple(0f, c, x)
++            3 -> Triple(0f, x, c)
++            4 -> Triple(x, 0f, c)
++            else -> Triple(c, 0f, x)
++        }
++        fun byte(f: Float) = ((f + m) * 255f).roundToInt().coerceIn(0, 255)
++        return OPAQUE or (byte(r) shl 16) or (byte(g) shl 8) or byte(b)
++    }
++
++    /** Which of [size] level-history slots column [col] of [columns] shows. Ripple puts the newest sound next to the
++     * emblem so it travels outward; the other styles scroll the newest in from the far end. */
++    fun historyIndex(col: Int, columns: Int, size: Int, style: HexDictationStyle): Int {
++        if (columns <= 0 || size <= 0) return 0
++        val forward = ((col * size) / columns).coerceIn(0, size - 1)
++        return if (style == HexDictationStyle.Ripple) size - 1 - forward else forward
++    }
++
++    /** Bars › half-height of a bar as a fraction of the room above the centre line, never flat so the row stays visible. */
++    fun barHeight(activity: Float): Float = 0.14f + 0.86f * activity.coerceIn(0f, 1f)
++
++    /** Wave › peak height of ribbon [ribbon] (0..2) as a fraction of the half-height. Static and gentle with animations off. */
++    fun waveAmplitude(level: Float, ribbon: Int, phaseSec: Float, listening: Boolean, animated: Boolean): Float {
++        val falloff = 1f - 0.22f * ribbon.coerceIn(0, 2)
++        if (!animated) return 0.28f * falloff
++        val breath = 0.16f + 0.06f * sin(phaseSec * 2.4f + ribbon)
++        val voice = if (listening) 0.84f * level.coerceIn(0f, 1f) else 0f
++        return ((breath + voice) * falloff).coerceIn(0f, 1f)
++    }
++
++    /** Wave › tapers each ribbon to nothing at both ends of the row. */
++    fun waveEnvelope(x: Float): Float = sin(PI.toFloat() * x.coerceIn(0f, 1f))
++
++    /** Sparkle › 0..1 brightness of star [index] at [phaseSec] for the column's [activity]. With animations off the stars
++     * keep a fixed, uneven pattern. */
++    fun sparkle(index: Int, activity: Float, phaseSec: Float, animated: Boolean): Float {
++        val seed = seed(index)
++        if (!animated) return 0.2f + 0.45f * seed
++        val twinkle = 0.5f + 0.5f * sin(phaseSec * (2.2f + 3.4f * seed) + seed * 11f)
++        return (activity.coerceIn(0f, 1f) * (0.45f + 0.55f * twinkle) + 0.08f * twinkle).coerceIn(0f, 1f)
++    }
++
++    /** Sparkle › stable 0..1 pseudo-random value for star [index], so each star keeps its own height and speed. */
++    fun seed(index: Int): Float {
++        var h = index * 0x45d9f3b + 0x2c1b3c6d
++        h = (h xor (h ushr 16)) * 0x45d9f3b
++        h = h xor (h ushr 16)
++        return (h and 0xFFFF) / 65535f
++    }
++
++    /** Settings preview › a speech-like level for [timeSec]: syllables of uneven loudness with short pauses. */
++    fun demoLevel(timeSec: Float): Float {
++        val syllable = 0.5f + 0.5f * sin(timeSec * 9.5f)
++        val phrase = 0.55f + 0.45f * sin(timeSec * 1.7f)
++        val pause = if (sin(timeSec * 0.9f) < -0.75f) 0.1f else 1f
++        return (syllable * phrase * pause * 0.95f).coerceIn(0f, 1f)
++    }
++
++    private const val OPAQUE = 0xFF shl 24
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+index ead2c5e..c801430 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+@@ -5,9 +5,11 @@ import android.content.Context
+ import android.graphics.Canvas
+ import android.graphics.Paint
+ import android.graphics.Path
++import android.graphics.RectF
+ import android.os.SystemClock
+ import android.view.View
+ import ly.anoma.hex.speech.SpeechPhase
++import ly.anoma.hex.speech.SpeechPreferences
+ import kotlin.math.PI
+ import kotlin.math.abs
+ import kotlin.math.cos
+@@ -122,8 +124,8 @@ internal object HexDictationMotion {
+     }
+ }
+ 
+-/** Hex+ › Lightweight Canvas-drawn dictation visualizer: pulsing nested Hex brand emblem plus a
+- * mic-reactive honeycomb hex-cell waveform (falling back to the classic dot scope when turned off).
++/** Hex+ › Lightweight Canvas-drawn dictation visualizer: pulsing nested Hex brand emblem plus a mic-reactive waveform in
++ * the chosen [HexDictationStyle] and [HexDictationPalette] (falling back to the classic dot scope when turned off).
+  * Respects system remove-animations / animator duration scale 0 by rendering a clean static emblem. */
+ internal class HexScopeView(
+     context: Context,
+@@ -131,11 +133,14 @@ internal class HexScopeView(
+     private val accentColor: Int,
+     private val hexEnabled: () -> Boolean,
+ ) : View(context) {
++    private val prefs = SpeechPreferences(context)
+     private val rawLevels = FloatArray(HexDictationMotion.HISTORY_SIZE)
+     private val smoothLevels = FloatArray(HexDictationMotion.HISTORY_SIZE)
+     private val classicLevels = FloatArray(66)
+     private val hexPath = Path()
++    private val wavePath = Path()
+     private val verts = FloatArray(12)
++    private val barRect = RectF()
+     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+         style = Paint.Style.STROKE
+@@ -150,6 +155,19 @@ internal class HexScopeView(
+     private var lastFrameMs = 0L
+     private var classicTick = 0
+     private var ticker: ValueAnimator? = null
++    /** Settings preview: feeds itself a speech-like level instead of the microphone. */
++    private var demo = false
++    private var demoFed = 0f
++    // Read once per frame in onDraw.
++    private var style = HexDictationStyle.Honeycomb
++    private var palette = HexDictationPalette.Theme
++    private var colorSec = 0f
++
++    /** Hex+ › Settings preview: listens to nothing and animates as if someone were talking. */
++    fun startDemo() {
++        demo = true
++        setPhase(SpeechPhase.Listening)
++    }
+ 
+     fun clear() {
+         rawLevels.fill(0f)
+@@ -176,8 +194,9 @@ internal class HexScopeView(
+         invalidate()
+     }
+ 
+-    fun push(rms: Float) {
+-        val level = HexDictationMotion.normalizeLevel(rms)
++    fun push(rms: Float) = feed(HexDictationMotion.normalizeLevel(rms))
++
++    private fun feed(level: Float) {
+         rawLevels.copyInto(rawLevels, 0, 1, rawLevels.size)
+         rawLevels[rawLevels.lastIndex] = level
+         targetLevel = level
+@@ -241,6 +260,14 @@ internal class HexScopeView(
+                 val dt = ((now - lastFrameMs).coerceIn(0L, 100L)) / 1000f
+                 lastFrameMs = now
+                 phaseSec += dt
++                if (demo) {
++                    // About 20 levels a second, as the microphone sends them.
++                    demoFed += dt
++                    if (demoFed >= 0.05f) {
++                        demoFed = 0f
++                        feed(HexDictationLook.demoLevel(phaseSec))
++                    }
++                }
+                 val goal = if (phase == SpeechPhase.Listening) targetLevel else 0f
+                 liveLevel = HexDictationMotion.smoothLevel(liveLevel, goal, dt)
+                 for (i in smoothLevels.indices) {
+@@ -261,6 +288,10 @@ internal class HexScopeView(
+         }
+         val animated = HexDictationMotion.shouldAnimate(KeyMotion.animationsEnabled(), phase)
+         if (!animated && ticker != null) stopAnimation()
++        style = prefs.hexDictationStyle
++        palette = prefs.hexDictationPalette
++        // Colours hold still with animations off.
++        colorSec = if (animated) phaseSec else 0f
+ 
+         val density = resources.displayMetrics.density
+         val cy = height / 2f
+@@ -276,7 +307,24 @@ internal class HexScopeView(
+             waveStartX = density * 3f
+         }
+ 
+-        drawHoneycombWave(canvas, waveStartX, width - density * 3f, cy, density, animated)
++        val endX = width - density * 3f
++        if (endX - waveStartX <= density * 8f) return
++        when (style) {
++            HexDictationStyle.Honeycomb -> drawHoneycombWave(canvas, waveStartX, endX, cy, animated)
++            HexDictationStyle.Bars -> drawBars(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.Wave -> drawRibbons(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.Ripple -> drawRipple(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.Sparkle -> drawSparkle(canvas, waveStartX, endX, cy, density, animated)
++        }
++    }
++
++    /** The palette's colour at [t] across the waveform (0 by the emblem, 1 at the far end). */
++    private fun tint(t: Float) = HexDictationLook.color(palette, t, colorSec, accentColor, inkColor)
++
++    /** History level for column [col] of [columns], 0 with animations off. */
++    private fun columnLevel(col: Int, columns: Int, animated: Boolean): Float {
++        if (!animated) return 0f
++        return smoothLevels[HexDictationLook.historyIndex(col, columns, smoothLevels.size, style)]
+     }
+ 
+     private fun drawHexEmblem(
+@@ -294,7 +342,7 @@ internal class HexScopeView(
+         // Outer rotating halo ring
+         buildHexPath(cx, cy, baseRadius * scale, rotDeg)
+         strokePaint.strokeWidth = density * 1.3f
+-        strokePaint.color = accentColor
++        strokePaint.color = tint(0f)
+         strokePaint.alpha = if (animated) (90 + 125 * level).roundToInt().coerceIn(0, 255) else 130
+         canvas.drawPath(hexPath, strokePaint)
+ 
+@@ -303,29 +351,21 @@ internal class HexScopeView(
+         val midRot = if (animated) -rotDeg * 0.35f else 0f
+         buildHexPath(cx, cy, baseRadius * 0.65f * midScale, midRot)
+         strokePaint.strokeWidth = density * 1.55f
+-        strokePaint.color = accentColor
++        strokePaint.color = tint(0.5f)
+         strokePaint.alpha = if (animated) (160 + 85 * level).roundToInt().coerceIn(0, 255) else 190
+         canvas.drawPath(hexPath, strokePaint)
+ 
+         // Upright filled inner core
+         val coreScale = if (animated) 0.92f + 0.16f * level else 1f
+         buildHexPath(cx, cy, baseRadius * 0.33f * coreScale, 0f)
+-        fillPaint.color = accentColor
++        fillPaint.color = tint(1f)
+         fillPaint.alpha = 240
+         canvas.drawPath(hexPath, fillPaint)
+     }
+ 
+-    private fun drawHoneycombWave(
+-        canvas: Canvas,
+-        startX: Float,
+-        endX: Float,
+-        cy: Float,
+-        density: Float,
+-        animated: Boolean,
+-    ) {
++    private fun drawHoneycombWave(canvas: Canvas, startX: Float, endX: Float, cy: Float, animated: Boolean) {
+         val availableW = endX - startX
+-        if (availableW <= density * 8f) return
+-        val cellRadius = minOf(height * 0.145f, density * 4.3f)
++        val cellRadius = minOf(height * 0.145f, resources.displayMetrics.density * 4.3f)
+         val colStep = cellRadius * 2.15f
+         val rowStep = cellRadius * 1.72f
+         val columns = (availableW / colStep).toInt().coerceAtLeast(1)
+@@ -333,15 +373,13 @@ internal class HexScopeView(
+         val originX = startX + (availableW - gridW) / 2f
+ 
+         for (c in 0 until columns) {
+-            val idx = ((c * smoothLevels.size) / columns).coerceIn(0, smoothLevels.lastIndex)
+-            val colLevel = if (animated) smoothLevels[idx] else 0f
++            val colLevel = columnLevel(c, columns, animated)
+             val centerX = originX + (c + 0.5f) * colStep
+             drawCell(canvas, centerX, cy, cellRadius, c, columns, 0, colLevel, animated)
+ 
+             if (c < columns - 1) {
+                 val staggerX = centerX + colStep * 0.5f
+-                val nextIdx = (((c + 1) * smoothLevels.size) / columns).coerceIn(0, smoothLevels.lastIndex)
+-                val pairLevel = if (animated) (colLevel + smoothLevels[nextIdx]) * 0.5f else 0f
++                val pairLevel = (colLevel + columnLevel(c + 1, columns, animated)) * 0.5f
+                 drawCell(canvas, staggerX, cy - rowStep, cellRadius, c, columns, -1, pairLevel, animated)
+                 drawCell(canvas, staggerX, cy + rowStep, cellRadius, c, columns, 1, pairLevel, animated)
+             }
+@@ -362,11 +400,106 @@ internal class HexScopeView(
+         val activity = HexDictationMotion.cellActivity(col, columns, rowOffset, level, phaseSec, phase, animated)
+         val r = baseRadius * (0.64f + 0.34f * activity)
+         buildHexPath(cx, cy, r, 0f)
+-        fillPaint.color = HexDictationMotion.blendColor(inkColor, accentColor, (activity * 1.15f).coerceIn(0f, 1f))
++        fillPaint.color = HexDictationMotion.blendColor(inkColor, tint(colFraction(col, columns)), (activity * 1.15f).coerceIn(0f, 1f))
+         fillPaint.alpha = (28 + 218 * activity).roundToInt().coerceIn(0, 255)
+         canvas.drawPath(hexPath, fillPaint)
+     }
+ 
++    /** Bars: mirrored rounded bars whose height follows the column's activity. */
++    private fun drawBars(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val barW = density * 3f
++        val step = density * 5.5f
++        val columns = ((endX - startX) / step).toInt().coerceAtLeast(1)
++        val originX = startX + ((endX - startX) - columns * step) / 2f
++        val room = height * 0.42f
++        for (c in 0 until columns) {
++            val activity = HexDictationMotion.cellActivity(c, columns, 0, columnLevel(c, columns, animated), phaseSec, phase, animated)
++            val half = maxOf(room * HexDictationLook.barHeight(activity), barW / 2f)
++            val x = originX + (c + 0.5f) * step
++            barRect.set(x - barW / 2f, cy - half, x + barW / 2f, cy + half)
++            fillPaint.color = HexDictationMotion.blendColor(inkColor, tint(colFraction(c, columns)), (0.35f + activity).coerceIn(0f, 1f))
++            fillPaint.alpha = (70 + 185 * activity).roundToInt().coerceIn(0, 255)
++            canvas.drawRoundRect(barRect, barW / 2f, barW / 2f, fillPaint)
++        }
++    }
++
++    /** Wave: three tapered sine ribbons, the front one loudest, in three points of the palette. */
++    private fun drawRibbons(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val w = endX - startX
++        val half = height * 0.42f
++        val level = if (animated) liveLevel else 0f
++        val listening = phase == SpeechPhase.Listening
++        val segments = (w / (density * 3f)).toInt().coerceIn(12, 160)
++        for (ribbon in 2 downTo 0) {
++            val amp = half * HexDictationLook.waveAmplitude(level, ribbon, phaseSec, listening, animated)
++            val cycles = 1.6f + 0.7f * ribbon
++            // The middle ribbon runs the other way, so the three never move as one.
++            val direction = if (ribbon == 1) -1f else 1f
++            val drift = if (animated) phaseSec * (2.6f - 0.6f * ribbon) * direction else ribbon * 1.1f
++            wavePath.rewind()
++            for (i in 0..segments) {
++                val u = i.toFloat() / segments
++                val y = cy + amp * HexDictationLook.waveEnvelope(u) * sin(u * cycles * 2f * PI.toFloat() + drift)
++                val x = startX + u * w
++                if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
++            }
++            strokePaint.strokeWidth = density * (if (ribbon == 0) 2.2f else 1.5f)
++            strokePaint.color = tint(ribbon / 2f)
++            strokePaint.alpha = if (ribbon == 0) 235 else if (ribbon == 1) 150 else 95
++            canvas.drawPath(wavePath, strokePaint)
++        }
++    }
++
++    /** Ripple: outlined hexagons; the newest sound sits by the emblem and moves outward as it ages. */
++    private fun drawRipple(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val maxR = minOf(height * 0.4f, density * 9f)
++        val step = maxR * 1.55f
++        val columns = ((endX - startX) / step).toInt().coerceAtLeast(1)
++        val originX = startX + ((endX - startX) - columns * step) / 2f
++        for (c in 0 until columns) {
++            val activity = HexDictationMotion.cellActivity(c, columns, 0, columnLevel(c, columns, animated), phaseSec, phase, animated)
++            val x = originX + (c + 0.5f) * step
++            val r = maxR * (0.35f + 0.65f * activity)
++            // Each ring turns a little further than the last, so the row reads as one travelling wave.
++            val turn = if (animated) (phaseSec * 30f + c * 10f) % 60f else 0f
++            buildHexPath(x, cy, r, turn)
++            strokePaint.strokeWidth = density * (0.9f + 1.1f * activity)
++            strokePaint.color = tint(colFraction(c, columns))
++            strokePaint.alpha = (55 + 200 * activity).roundToInt().coerceIn(0, 255)
++            canvas.drawPath(hexPath, strokePaint)
++            if (activity > 0.45f) {
++                buildHexPath(x, cy, r * 0.32f, turn)
++                fillPaint.color = tint(colFraction(c, columns))
++                fillPaint.alpha = ((activity - 0.45f) / 0.55f * 230).roundToInt().coerceIn(0, 255)
++                canvas.drawPath(hexPath, fillPaint)
++            }
++        }
++    }
++
++    /** Sparkle: small hexagons scattered across the row at fixed spots, twinkling with the voice. */
++    private fun drawSparkle(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val step = density * 7f
++        val columns = ((endX - startX) / step).toInt().coerceAtLeast(1)
++        val room = height * 0.36f
++        for (c in 0 until columns) {
++            val activity = HexDictationMotion.cellActivity(c, columns, 0, columnLevel(c, columns, animated), phaseSec, phase, animated)
++            for (row in 0..1) {
++                val index = c * 2 + row
++                val glow = HexDictationLook.sparkle(index, activity, phaseSec, animated)
++                val x = startX + (c + HexDictationLook.seed(index + 101)) * step
++                val y = cy + (HexDictationLook.seed(index + 211) * 2f - 1f) * room
++                val r = density * (1.1f + 2.4f * glow)
++                val spin = if (animated) (phaseSec * (40f + 60f * HexDictationLook.seed(index))) % 60f else 0f
++                buildHexPath(x, y, r, spin)
++                fillPaint.color = HexDictationMotion.blendColor(inkColor, tint(colFraction(c, columns)), (0.3f + glow).coerceIn(0f, 1f))
++                fillPaint.alpha = (35 + 220 * glow).roundToInt().coerceIn(0, 255)
++                canvas.drawPath(hexPath, fillPaint)
++            }
++        }
++    }
++
++    private fun colFraction(col: Int, columns: Int) = if (columns <= 1) 0.5f else col.toFloat() / (columns - 1)
++
+     private fun buildHexPath(cx: Float, cy: Float, radius: Float, rotationDeg: Float) {
+         HexDictationMotion.hexVertices(cx, cy, radius, rotationDeg, verts)
+         hexPath.rewind()
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/DictationSounds.kt b/android/app/src/main/java/ly/anoma/hex/speech/DictationSounds.kt
+index 7e6f432..c740df8 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/DictationSounds.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/DictationSounds.kt
+@@ -9,9 +9,12 @@ import android.os.SystemClock
+ 
+ /** Labs › Dictation sounds' sets: desktop Hex's, in its picker order. Each folder is desktop's own
+  * `resources/audio/sounds/<folder>`, packed as assets at build time. Classic and Thock have no done sound. */
+-internal enum class SoundSet(val folder: String, val hasDone: Boolean) {
++internal enum class SoundSet(val folder: String, val hasDone: Boolean, val synth: Boolean = false) {
+     Classic("classic", false), Signature("signature", true), Click("click", true), Soft("soft", true),
+-    Wood("wood", true), Analog("analog", true), Thock("thock", false);
++    Wood("wood", true), Analog("analog", true), Thock("thock", false),
++    // Hex+ › more dictation sounds, made on the phone by HexSynth rather than packed as assets.
++    Chime("hexplus-chime", true, true), Bubble("hexplus-bubble", true, true), Glass("hexplus-glass", true, true),
++    Retro("hexplus-retro", true, true), Hexatonic("hexplus-hexatonic", true, true);
+ 
+     companion object {
+         /** Desktop Hex's default, Classic, for nothing saved or a name this build doesn't know. */
+@@ -25,6 +28,7 @@ internal enum class SoundCue(val file: String) { Start("start"), Stop("stop"), D
+ /** The asset [cue] plays in [set], or null when the set has none. Classic has no error of its own: like desktop Hex
+  * off macOS, it borrows Kalimba's. */
+ internal fun soundAsset(set: SoundSet, cue: SoundCue): String? = when {
++    set.synth -> null
+     cue == SoundCue.Done && !set.hasDone -> null
+     cue == SoundCue.Error && set == SoundSet.Classic -> "sounds/${SoundSet.Signature.folder}/error.wav"
+     else -> "sounds/${set.folder}/${cue.file}.wav"
+@@ -152,6 +156,21 @@ internal object DictationSounds {
+         }
+         pool = next; set = chosen
+         val assets = context.applicationContext.assets
++        if (chosen.synth) {
++            // Hex+ › rendered into the cache once (SoundPool loads from a path); a file of the wrong size is rendered again.
++            val dir = java.io.File(context.applicationContext.cacheDir, "hexplus-sounds/v1/${chosen.folder}")
++            for (cue in SoundCue.entries) {
++                val bytes = HexSynth.wav(chosen, cue) ?: continue
++                try {
++                    dir.mkdirs()
++                    val file = java.io.File(dir, "${cue.file}.wav")
++                    if (file.length() != bytes.size.toLong()) file.writeBytes(bytes)
++                    ids[cue] = next.load(file.path, 1)
++                    if (cue == SoundCue.Start) startGuardMs = wavDurationMs(bytes) ?: 0
++                } catch (_: Exception) {}
++            }
++            return
++        }
+         for (cue in SoundCue.entries) {
+             val path = soundAsset(chosen, cue) ?: continue
+             try {
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/HexSynth.kt b/android/app/src/main/java/ly/anoma/hex/speech/HexSynth.kt
+new file mode 100644
+index 0000000..46353c5
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/speech/HexSynth.kt
+@@ -0,0 +1,177 @@
++package ly.anoma.hex.speech
++
++import kotlin.math.PI
++import kotlin.math.abs
++import kotlin.math.exp
++import kotlin.math.roundToInt
++import kotlin.math.sin
++import kotlin.math.tanh
++
++/** Hex+ › Dictation sound sets made on the phone rather than shipped as files: each cue is a few short notes rendered
++ * to a 16-bit mono WAV, so the sets need no recordings and no licences. Pure Kotlin, so tests can listen too. */
++internal object HexSynth {
++    const val RATE = 44_100
++    /** Loudest sample, as a fraction of full scale: interface sounds should sit under the voice, not over it. */
++    private const val PEAK = 0.5f
++
++    internal enum class Wave { Sine, Triangle, Square, Bell, Glass }
++
++    /** One note: [from] Hz gliding to [to] Hz, starting [atMs] into the cue and ringing for [ms] (its decay included). */
++    internal class Note(val from: Float, val to: Float = from, val atMs: Int, val ms: Int, val wave: Wave,
++                        val gain: Float = 1f, val decay: Float = 6f)
++
++    /** The notes of [cue] in [set], or null for a set that plays recordings. */
++    fun notes(set: SoundSet, cue: SoundCue): List<Note>? = when (set) {
++        SoundSet.Chime -> chime(cue)
++        SoundSet.Bubble -> bubble(cue)
++        SoundSet.Glass -> glass(cue)
++        SoundSet.Retro -> retro(cue)
++        SoundSet.Hexatonic -> hexatonic(cue)
++        else -> null
++    }
++
++    /** [cue] of [set] as a complete RIFF WAVE file, or null for a set that plays recordings. */
++    fun wav(set: SoundSet, cue: SoundCue): ByteArray? = notes(set, cue)?.let { encodeWav(render(it)) }
++
++    // E major bells: up to start, down to stop, the whole chord when the text goes in.
++    private fun chime(cue: SoundCue) = when (cue) {
++        SoundCue.Start -> listOf(Note(E5, atMs = 0, ms = 110, wave = Wave.Bell), Note(B5, atMs = 55, ms = 140, wave = Wave.Bell))
++        SoundCue.Stop -> listOf(Note(B5, atMs = 0, ms = 110, wave = Wave.Bell), Note(E5, atMs = 55, ms = 160, wave = Wave.Bell))
++        SoundCue.Done -> listOf(E5, GS5, B5, E6).mapIndexed { i, f -> Note(f, atMs = i * 65, ms = 320 - i * 30, wave = Wave.Bell, gain = 0.8f) }
++        SoundCue.Cancel -> listOf(Note(B4, atMs = 0, ms = 120, wave = Wave.Bell, gain = 0.7f), Note(G4, atMs = 70, ms = 180, wave = Wave.Bell, gain = 0.7f))
++        SoundCue.Error -> listOf(Note(A3, atMs = 0, ms = 260, wave = Wave.Bell), Note(AS3, atMs = 0, ms = 260, wave = Wave.Bell))
++    }
++
++    // Sine bloops that glide up when listening starts and down when it stops.
++    private fun bubble(cue: SoundCue) = when (cue) {
++        SoundCue.Start -> listOf(Note(320f, 920f, atMs = 0, ms = 110, wave = Wave.Sine, decay = 3f))
++        SoundCue.Stop -> listOf(Note(920f, 320f, atMs = 0, ms = 110, wave = Wave.Sine, decay = 3f))
++        SoundCue.Done -> listOf(Note(420f, 1_050f, atMs = 0, ms = 90, wave = Wave.Sine, decay = 3f),
++            Note(620f, 1_450f, atMs = 95, ms = 120, wave = Wave.Sine, decay = 3f))
++        SoundCue.Cancel -> listOf(Note(640f, 210f, atMs = 0, ms = 150, wave = Wave.Sine, decay = 3f, gain = 0.8f))
++        SoundCue.Error -> (0..2).map { Note(240f, 150f, atMs = it * 90, ms = 80, wave = Wave.Sine, decay = 3f) }
++    }
++
++    // Bright struck glass: high, inharmonic partials that ring out.
++    private fun glass(cue: SoundCue) = when (cue) {
++        SoundCue.Start -> listOf(Note(G6, atMs = 0, ms = 170, wave = Wave.Glass, decay = 5f))
++        SoundCue.Stop -> listOf(Note(D6, atMs = 0, ms = 200, wave = Wave.Glass, decay = 5f))
++        SoundCue.Done -> listOf(Note(G6, atMs = 0, ms = 380, wave = Wave.Glass, decay = 5f, gain = 0.8f),
++            Note(D7, atMs = 60, ms = 360, wave = Wave.Glass, decay = 5f, gain = 0.6f))
++        SoundCue.Cancel -> listOf(Note(A5, atMs = 0, ms = 220, wave = Wave.Glass, decay = 6f, gain = 0.7f))
++        SoundCue.Error -> listOf(Note(FS5, atMs = 0, ms = 300, wave = Wave.Glass), Note(G5, atMs = 0, ms = 300, wave = Wave.Glass))
++    }
++
++    // 8-bit square-wave chirps, like an old console's menu.
++    private fun retro(cue: SoundCue) = when (cue) {
++        SoundCue.Start -> listOf(Note(C5, atMs = 0, ms = 45, wave = Wave.Square, decay = 1f, gain = 0.6f),
++            Note(G5, atMs = 50, ms = 60, wave = Wave.Square, decay = 1f, gain = 0.6f))
++        SoundCue.Stop -> listOf(Note(G5, atMs = 0, ms = 45, wave = Wave.Square, decay = 1f, gain = 0.6f),
++            Note(C5, atMs = 50, ms = 60, wave = Wave.Square, decay = 1f, gain = 0.6f))
++        SoundCue.Done -> listOf(C5, E5, G5, C6).mapIndexed { i, f ->
++            Note(f, atMs = i * 55, ms = if (i == 3) 120 else 50, wave = Wave.Square, decay = 1.5f, gain = 0.55f) }
++        SoundCue.Cancel -> listOf(Note(G4, atMs = 0, ms = 55, wave = Wave.Square, decay = 1f, gain = 0.5f),
++            Note(E4, atMs = 60, ms = 80, wave = Wave.Square, decay = 1f, gain = 0.5f))
++        SoundCue.Error -> listOf(Note(110f, atMs = 0, ms = 90, wave = Wave.Square, decay = 0.5f, gain = 0.6f),
++            Note(104f, atMs = 120, ms = 140, wave = Wave.Square, decay = 0.5f, gain = 0.6f))
++    }
++
++    // Hex's own: the six-note whole-tone (hexatonic) scale on soft triangle tones.
++    private fun hexatonic(cue: SoundCue): List<Note> {
++        val scale = listOf(C6, D6, E6, FS6, GS6, AS6, C7)
++        return when (cue) {
++            SoundCue.Start -> scale.take(3).mapIndexed { i, f -> Note(f, atMs = i * 35, ms = 90, wave = Wave.Triangle, decay = 5f) }
++            SoundCue.Stop -> scale.take(3).reversed().mapIndexed { i, f -> Note(f, atMs = i * 35, ms = 100, wave = Wave.Triangle, decay = 5f) }
++            SoundCue.Done -> scale.mapIndexed { i, f ->
++                Note(f, atMs = i * 40, ms = if (i == scale.lastIndex) 260 else 110, wave = Wave.Triangle, decay = 5f, gain = 0.75f) }
++            SoundCue.Cancel -> listOf(Note(E6, atMs = 0, ms = 90, wave = Wave.Triangle, gain = 0.7f),
++                Note(C6, atMs = 60, ms = 140, wave = Wave.Triangle, gain = 0.7f))
++            SoundCue.Error -> listOf(Note(C5, atMs = 0, ms = 260, wave = Wave.Triangle), Note(FS5, atMs = 0, ms = 260, wave = Wave.Triangle))
++        }
++    }
++
++    /** Mixes [notes] into samples in -1..1, softly limited and scaled so the loudest sample is [PEAK]. */
++    fun render(notes: List<Note>): FloatArray {
++        val totalMs = notes.maxOf { it.atMs + it.ms }
++        val out = FloatArray(totalMs * RATE / 1000)
++        for (note in notes) {
++            val start = note.atMs * RATE / 1000
++            val count = note.ms * RATE / 1000
++            var phase = 0.0
++            for (i in 0 until count) {
++                val at = start + i
++                if (at >= out.size) break
++                val progress = i.toFloat() / count
++                val freq = note.from + (note.to - note.from) * progress
++                phase += freq / RATE
++                out[at] += note.gain * envelope(i, count, note.decay) * wave(note.wave, phase)
++            }
++        }
++        var loudest = 0f
++        for (i in out.indices) {
++            out[i] = tanh(out[i].toDouble()).toFloat()
++            loudest = maxOf(loudest, abs(out[i]))
++        }
++        if (loudest > 0f) for (i in out.indices) out[i] = out[i] / loudest * PEAK
++        return out
++    }
++
++    /** A 3 ms attack, then an exponential fall of [decay] time-constants across the note, reaching silence at its end. */
++    private fun envelope(i: Int, count: Int, decay: Float): Float {
++        val attack = RATE * 3 / 1000
++        val rise = if (i < attack) i.toFloat() / attack else 1f
++        val t = i.toFloat() / count
++        val fall = exp(-decay * t)
++        // The last 10% fades to exactly 0 so no note ends in a click.
++        val tail = if (t > 0.9f) (1f - t) / 0.1f else 1f
++        return rise * fall * tail
++    }
++
++    private fun wave(kind: Wave, phase: Double): Float {
++        val p = phase % 1.0
++        val s = { mul: Double -> sin(2 * PI * phase * mul).toFloat() }
++        return when (kind) {
++            Wave.Sine -> s(1.0)
++            Wave.Triangle -> (4 * abs(p - 0.5) - 1).toFloat()
++            Wave.Square -> if (p < 0.5) 0.7f else -0.7f
++            Wave.Bell -> 0.62f * s(1.0) + 0.25f * s(2.0) + 0.13f * s(3.01)
++            Wave.Glass -> 0.55f * s(1.0) + 0.28f * s(2.76) + 0.17f * s(5.40)
++        }
++    }
++
++    /** Wraps [samples] (-1..1) as a 16-bit mono PCM RIFF WAVE file at [RATE]. */
++    fun encodeWav(samples: FloatArray): ByteArray {
++        val dataSize = samples.size * 2
++        val out = ByteArray(44 + dataSize)
++        fun ascii(at: Int, s: String) = s.forEachIndexed { i, c -> out[at + i] = c.code.toByte() }
++        fun u32(at: Int, v: Int) { for (i in 0..3) out[at + i] = (v ushr (8 * i)).toByte() }
++        fun u16(at: Int, v: Int) { out[at] = v.toByte(); out[at + 1] = (v ushr 8).toByte() }
++        ascii(0, "RIFF"); u32(4, 36 + dataSize); ascii(8, "WAVE")
++        ascii(12, "fmt "); u32(16, 16); u16(20, 1); u16(22, 1); u32(24, RATE); u32(28, RATE * 2); u16(32, 2); u16(34, 16)
++        ascii(36, "data"); u32(40, dataSize)
++        for (i in samples.indices) u16(44 + i * 2, (samples[i].coerceIn(-1f, 1f) * 32767f).roundToInt())
++        return out
++    }
++
++    private const val G4 = 392.00f
++    private const val A3 = 220.00f
++    private const val AS3 = 233.08f
++    private const val E4 = 329.63f
++    private const val B4 = 493.88f
++    private const val C5 = 523.25f
++    private const val E5 = 659.25f
++    private const val FS5 = 739.99f
++    private const val G5 = 783.99f
++    private const val GS5 = 830.61f
++    private const val A5 = 880.00f
++    private const val B5 = 987.77f
++    private const val C6 = 1_046.50f
++    private const val D6 = 1_174.66f
++    private const val E6 = 1_318.51f
++    private const val FS6 = 1_479.98f
++    private const val GS6 = 1_661.22f
++    private const val AS6 = 1_864.66f
++    private const val G6 = 1_567.98f
++    private const val C7 = 2_093.00f
++    private const val D7 = 2_349.32f
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+index e2faeb3..c28b3ac 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+@@ -228,6 +228,14 @@ internal class SpeechPreferences(private val context: Context) {
+     var hexDictationAnimation: Boolean
+         get() = prefs.getBoolean("hexPlusHexDictationAnimation", true)
+         set(value) { prefs.edit().putBoolean("hexPlusHexDictationAnimation", value).apply() }
++    /** Hex+ › Animation style and colors: which waveform the Hex animation draws (Honeycomb by default). */
++    var hexDictationStyle: ly.anoma.hex.keyboard.HexDictationStyle
++        get() = ly.anoma.hex.keyboard.HexDictationStyle.matching(prefs.getString("hexPlusDictationStyle", null))
++        set(value) { prefs.edit().putString("hexPlusDictationStyle", value.name).apply() }
++    /** Hex+ › Animation style and colors: the animation's colours (the keyboard's accent by default). */
++    var hexDictationPalette: ly.anoma.hex.keyboard.HexDictationPalette
++        get() = ly.anoma.hex.keyboard.HexDictationPalette.matching(prefs.getString("hexPlusDictationPalette", null))
++        set(value) { prefs.edit().putString("hexPlusDictationPalette", value.name).apply() }
+     // Say "first, second" or "bullet" for a list (English and Spanish).
+     var formatLists: Boolean
+         get() = prefs.getBoolean("formatLists", true)
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 999c518..47ba28f 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -166,7 +166,40 @@
+     <string name="hexplus_dictation_review" translatable="false">Review before inserting</string>
+     <string name="hexplus_dictation_review_detail" translatable="false">Show the completed transcript with Insert, Retry and Discard before inserting it</string>
+     <string name="hexplus_dictation_animation" translatable="false">Hex dictation animation</string>
+-    <string name="hexplus_dictation_animation_detail" translatable="false">Show pulsing hexagon emblem and honeycomb waveform while dictating; stays static when animations are off</string>
++    <string name="hexplus_dictation_animation_detail" translatable="false">Show the pulsing hexagon emblem and an animated waveform while dictating; stays still when animations are off</string>
++    <string name="hexplus_dictation_look" translatable="false">Animation style and colors</string>
++    <string name="hexplus_dictation_look_preview" translatable="false">Preview</string>
++    <string name="hexplus_dictation_look_style" translatable="false">Style</string>
++    <string name="hexplus_dictation_look_colors" translatable="false">Colors</string>
++    <string name="hexplus_dictation_style_honeycomb" translatable="false">Honeycomb</string>
++    <string name="hexplus_dictation_style_honeycomb_detail" translatable="false">Hex cells that light up with your voice</string>
++    <string name="hexplus_dictation_style_bars" translatable="false">Bars</string>
++    <string name="hexplus_dictation_style_bars_detail" translatable="false">Rounded equalizer bars that rise and fall</string>
++    <string name="hexplus_dictation_style_wave" translatable="false">Wave</string>
++    <string name="hexplus_dictation_style_wave_detail" translatable="false">Three soft ribbons that swell as you talk</string>
++    <string name="hexplus_dictation_style_ripple" translatable="false">Ripple</string>
++    <string name="hexplus_dictation_style_ripple_detail" translatable="false">Hexagon rings that travel out from the emblem</string>
++    <string name="hexplus_dictation_style_sparkle" translatable="false">Sparkle</string>
++    <string name="hexplus_dictation_style_sparkle_detail" translatable="false">Tiny spinning hexagons that twinkle brighter when you speak</string>
++    <string name="hexplus_dictation_palette_theme" translatable="false">Keyboard accent</string>
++    <string name="hexplus_dictation_palette_sunset" translatable="false">Sunset</string>
++    <string name="hexplus_dictation_palette_ocean" translatable="false">Ocean</string>
++    <string name="hexplus_dictation_palette_aurora" translatable="false">Aurora</string>
++    <string name="hexplus_dictation_palette_neon" translatable="false">Neon</string>
++    <string name="hexplus_dictation_palette_candy" translatable="false">Candy</string>
++    <string name="hexplus_dictation_palette_ember" translatable="false">Ember</string>
++    <string name="hexplus_dictation_palette_rainbow" translatable="false">Rainbow</string>
++    <string name="hexplus_dictation_palette_mono" translatable="false">Mono</string>
++    <string name="hexplus_sound_set_chime" translatable="false">Chime</string>
++    <string name="hexplus_sound_set_chime_detail" translatable="false">Warm bells, up to start and down to stop</string>
++    <string name="hexplus_sound_set_bubble" translatable="false">Bubble</string>
++    <string name="hexplus_sound_set_bubble_detail" translatable="false">Round bloops that glide up and down</string>
++    <string name="hexplus_sound_set_glass" translatable="false">Glass</string>
++    <string name="hexplus_sound_set_glass_detail" translatable="false">Bright struck glass that rings out</string>
++    <string name="hexplus_sound_set_retro" translatable="false">Retro</string>
++    <string name="hexplus_sound_set_retro_detail" translatable="false">8-bit chirps from an old game console</string>
++    <string name="hexplus_sound_set_hexatonic" translatable="false">Hexatonic</string>
++    <string name="hexplus_sound_set_hexatonic_detail" translatable="false">Hex\'s own six-note scale on soft tones</string>
+     <string name="hexplus_dictation_review_title" translatable="false">Review dictation</string>
+     <string name="hexplus_dictation_insert" translatable="false">Insert</string>
+     <string name="hexplus_dictation_retry" translatable="false">Retry</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationLookTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationLookTest.kt
+new file mode 100644
+index 0000000..4ef9e4f
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationLookTest.kt
+@@ -0,0 +1,88 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNotEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class HexDictationLookTest {
++    private val accent = 0xFF3366FF.toInt()
++    private val ink = 0xFF202020.toInt()
++
++    @Test fun unknownNamesFallBackToPatch44sLook() {
++        assertEquals(HexDictationStyle.Honeycomb, HexDictationStyle.matching(null))
++        assertEquals(HexDictationStyle.Honeycomb, HexDictationStyle.matching("Gone"))
++        assertEquals(HexDictationStyle.Wave, HexDictationStyle.matching("Wave"))
++        assertEquals(HexDictationPalette.Theme, HexDictationPalette.matching(null))
++        assertEquals(HexDictationPalette.Neon, HexDictationPalette.matching("Neon"))
++    }
++
++    @Test fun themeAndMonoFollowTheKeyboard() {
++        for (t in listOf(0f, 0.5f, 1f)) {
++            assertEquals(accent, HexDictationLook.color(HexDictationPalette.Theme, t, 3f, accent, ink))
++            assertEquals(ink, HexDictationLook.color(HexDictationPalette.Mono, t, 3f, accent, ink))
++        }
++    }
++
++    @Test fun gradientPalettesStartOnTheirFirstStopAndAreOpaque() {
++        for (palette in HexDictationPalette.entries.filter { it.stops.isNotEmpty() }) {
++            assertEquals(palette.name, palette.stops[0], HexDictationLook.color(palette, 0f, 0f, accent, ink))
++            for (step in 0..10) {
++                val c = HexDictationLook.color(palette, step / 10f, step * 0.7f, accent, ink)
++                assertEquals(palette.name, 0xFF, c ushr 24)
++            }
++            // Different colours along the row.
++            assertNotEquals(palette.name, HexDictationLook.color(palette, 0f, 0f, accent, ink),
++                HexDictationLook.color(palette, 1f, 0f, accent, ink))
++        }
++    }
++
++    @Test fun colorsDriftOnlyWhileAnimated() {
++        val still = HexDictationLook.color(HexDictationPalette.Rainbow, 0.3f, 0f, accent, ink)
++        val later = HexDictationLook.color(HexDictationPalette.Rainbow, 0.3f, 4f, accent, ink)
++        assertNotEquals(still, later)
++    }
++
++    @Test fun hsvHitsThePrimaries() {
++        assertEquals(0xFFFF0000.toInt(), HexDictationLook.hsv(0f, 1f, 1f))
++        assertEquals(0xFF00FF00.toInt(), HexDictationLook.hsv(120f, 1f, 1f))
++        assertEquals(0xFF0000FF.toInt(), HexDictationLook.hsv(240f, 1f, 1f))
++        assertEquals(0xFFFF0000.toInt(), HexDictationLook.hsv(360f, 1f, 1f))
++    }
++
++    @Test fun mirrorLoopsWithoutASeam() {
++        assertEquals(0f, HexDictationLook.mirror(0f), 0.0001f)
++        assertEquals(1f, HexDictationLook.mirror(1f), 0.0001f)
++        assertEquals(0.5f, HexDictationLook.mirror(1.5f), 0.0001f)
++        assertEquals(0f, HexDictationLook.mirror(2f), 0.0001f)
++        assertEquals(0.25f, HexDictationLook.mirror(-0.25f), 0.0001f)
++    }
++
++    @Test fun rippleSendsTheNewestSoundOutFromTheEmblem() {
++        val size = HexDictationMotion.HISTORY_SIZE
++        assertEquals(size - 1, HexDictationLook.historyIndex(0, 10, size, HexDictationStyle.Ripple))
++        assertEquals(0, HexDictationLook.historyIndex(0, 10, size, HexDictationStyle.Bars))
++        for (style in HexDictationStyle.entries) for (c in 0 until 10) {
++            assertTrue(HexDictationLook.historyIndex(c, 10, size, style) in 0 until size)
++        }
++    }
++
++    @Test fun louderMeansBiggerAndStillWhenAnimationsAreOff() {
++        assertTrue(HexDictationLook.barHeight(1f) > HexDictationLook.barHeight(0.2f))
++        assertTrue(HexDictationLook.barHeight(0f) > 0f)
++        assertTrue(HexDictationLook.waveAmplitude(1f, 0, 1f, listening = true, animated = true) >
++            HexDictationLook.waveAmplitude(0f, 0, 1f, listening = true, animated = true))
++        assertEquals(HexDictationLook.waveAmplitude(1f, 0, 1f, true, animated = false),
++            HexDictationLook.waveAmplitude(0f, 0, 9f, true, animated = false), 0.0001f)
++        assertEquals(HexDictationLook.sparkle(3, 1f, 1f, animated = false), HexDictationLook.sparkle(3, 0f, 7f, animated = false), 0.0001f)
++        assertTrue(HexDictationLook.sparkle(3, 1f, 1f, animated = true) > HexDictationLook.sparkle(3, 0f, 1f, animated = true))
++        assertEquals(0f, HexDictationLook.waveEnvelope(0f), 0.0001f)
++        assertEquals(1f, HexDictationLook.waveEnvelope(0.5f), 0.0001f)
++    }
++
++    @Test fun seedsAndDemoStayInRange() {
++        for (i in 0 until 500) assertTrue(HexDictationLook.seed(i) in 0f..1f)
++        for (i in 0 until 500) assertTrue(HexDictationLook.demoLevel(i * 0.05f) in 0f..1f)
++        assertTrue((0 until 200).map { HexDictationLook.demoLevel(it * 0.05f) }.max() > 0.5f)
++    }
++}
+diff --git a/android/app/src/test/java/ly/anoma/hex/speech/DictationSoundsTest.kt b/android/app/src/test/java/ly/anoma/hex/speech/DictationSoundsTest.kt
+index 7712400..f7a3f49 100644
+--- a/android/app/src/test/java/ly/anoma/hex/speech/DictationSoundsTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/speech/DictationSoundsTest.kt
+@@ -27,7 +27,7 @@ class DictationSoundsTest {
+         // Classic's is 44.1 kHz stereo, the others 48 kHz mono.
+         assertEquals(271L, wavDurationMs(File(sounds, "classic/start.wav").readBytes()))
+         assertEquals(116L, wavDurationMs(File(sounds, "signature/start.wav").readBytes()))
+-        for (set in SoundSet.entries) {
++        for (set in SoundSet.entries.filterNot { it.synth }) {
+             val ms = wavDurationMs(File(sounds, "${set.folder}/start.wav").readBytes())
+             assertTrue("$set $ms", ms != null && ms in 50..500)
+         }
+diff --git a/android/app/src/test/java/ly/anoma/hex/speech/HexSynthTest.kt b/android/app/src/test/java/ly/anoma/hex/speech/HexSynthTest.kt
+new file mode 100644
+index 0000000..6f4513f
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/speech/HexSynthTest.kt
+@@ -0,0 +1,66 @@
++package ly.anoma.hex.speech
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import kotlin.math.abs
++
++class HexSynthTest {
++    private val synthSets = SoundSet.entries.filter { it.synth }
++
++    @Test fun hexPlusSetsAreMadeOnThePhoneAndDesktopSetsAreNot() {
++        assertEquals(listOf(SoundSet.Chime, SoundSet.Bubble, SoundSet.Glass, SoundSet.Retro, SoundSet.Hexatonic), synthSets)
++        for (set in synthSets) for (cue in SoundCue.entries) {
++            assertNull("$set $cue has no asset", soundAsset(set, cue))
++            assertNotNull("$set $cue", HexSynth.wav(set, cue))
++        }
++        for (set in SoundSet.entries.filterNot { it.synth }) assertNull(HexSynth.wav(set, SoundCue.Start))
++    }
++
++    @Test fun everyCueIsAValidWavOfASensibleLength() {
++        for (set in synthSets) for (cue in SoundCue.entries) {
++            val ms = wavDurationMs(HexSynth.wav(set, cue)!!)
++            assertNotNull("$set $cue", ms)
++            assertTrue("$set $cue $ms", ms!! in 50..600)
++        }
++    }
++
++    @Test fun startSoundsStayShortSoLittleOfTheRecordingIsZeroed() {
++        // The recording is muted for the start sound's length: keep it as short as desktop's (Classic's is 271 ms).
++        for (set in synthSets) {
++            val ms = wavDurationMs(HexSynth.wav(set, SoundCue.Start)!!)!!
++            assertTrue("$set $ms", ms in 50..250)
++        }
++    }
++
++    @Test fun soundsPeakUnderFullScaleAndEndInSilence() {
++        for (set in synthSets) for (cue in SoundCue.entries) {
++            val samples = HexSynth.render(HexSynth.notes(set, cue)!!)
++            val peak = samples.maxOf { abs(it) }
++            assertEquals("$set $cue", 0.5f, peak, 0.001f)
++            assertTrue("$set $cue ends quiet", abs(samples.last()) < 0.02f)
++        }
++    }
++
++    @Test fun wavHeaderDescribesMono16BitPcm() {
++        val bytes = HexSynth.encodeWav(FloatArray(4410) { if (it % 2 == 0) 1f else -1f })
++        assertEquals("RIFF", String(bytes, 0, 4, Charsets.US_ASCII))
++        assertEquals("WAVE", String(bytes, 8, 4, Charsets.US_ASCII))
++        assertEquals(1, bytes[22].toInt()) // mono
++        assertEquals(16, bytes[34].toInt()) // 16-bit
++        assertEquals(100L, wavDurationMs(bytes))
++        // Full scale comes out as 32767 and -32767.
++        assertEquals(0x7FFF, (bytes[44].toInt() and 0xFF) or ((bytes[45].toInt() and 0xFF) shl 8))
++        assertEquals(-32767, ((bytes[46].toInt() and 0xFF) or (bytes[47].toInt() shl 8)))
++    }
++
++    @Test fun startAndStopGoOppositeWays() {
++        // Bubble glides up to start and down to stop.
++        val start = HexSynth.notes(SoundSet.Bubble, SoundCue.Start)!!.single()
++        val stop = HexSynth.notes(SoundSet.Bubble, SoundCue.Stop)!!.single()
++        assertTrue(start.to > start.from)
++        assertTrue(stop.to < stop.from)
++    }
++}
