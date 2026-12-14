@@ -1,0 +1,238 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index a6aa2a376..7d3887454 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -279,6 +279,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val soundSet = remember(revision) { speech.soundSet }
+     val keyColors = remember(revision) { typing.keyColors }
+     val keyColor = remember(revision) { typing.keyColor }
++    // Hex+ › Day and night key colors: whether Key colors' page chooses the dark mode theme.
++    var dayNight by remember(revision) { mutableStateOf(typing.dayNightColors) }
++    val keyColorDark = remember(revision) { typing.keyColorDark }
++    var keyColorsDark by rememberSaveable { mutableStateOf(false) }
+     val hardwareKeyboard = remember(revision) { typing.hardwareKeyboard }
+     val holdDelay = remember(revision) { typing.holdDelay }
+     val testOnHome = remember(revision) { typing.testKeyboardOnHome }
+@@ -546,8 +550,16 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 Rule(); Toggle(stringResource(R.string.hexplus_refined_spacing), stringResource(R.string.hexplus_refined_spacing_detail),
+                                     refinedSpacing) { typing.refinedSpacing = it }
+                                 // Hex+ › Keyboard settings sections: the themes, also under Labs › Keyboard, are part of the look.
+-                                Rule(); Entry(stringResource(R.string.key_color), value = stringResource(keyColor.label),
+-                                    action = { keyColorsFrom = Page.Keyboard; open(Page.KeyColors) })
++                                Rule(); Entry(stringResource(if (dayNight) R.string.hexplus_key_color_light else R.string.key_color),
++                                    value = stringResource(keyColor.label),
++                                    action = { keyColorsFrom = Page.Keyboard; keyColorsDark = false; open(Page.KeyColors) })
++                                // Hex+ › Day and night key colors: a second theme for dark mode, switching with the system.
++                                Rule(); Toggle(stringResource(R.string.hexplus_day_night_colors), stringResource(R.string.hexplus_day_night_colors_detail),
++                                    dayNight, noteLines = Int.MAX_VALUE) { typing.dayNightColors = it; dayNight = it }
++                                if (dayNight) {
++                                    Rule(); Entry(stringResource(R.string.hexplus_key_color_dark), value = stringResource(keyColorDark.label),
++                                        action = { keyColorsFrom = Page.Keyboard; keyColorsDark = true; open(Page.KeyColors) })
++                                }
+                             }
+                         }
+                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+@@ -1040,7 +1052,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 if (keyColors) {
+                                     Rule()
+                                     Entry(stringResource(R.string.key_color), value = stringResource(keyColor.label),
+-                                        action = { keyColorsFrom = Page.Labs; open(Page.KeyColors) })
++                                        action = { keyColorsFrom = Page.Labs; keyColorsDark = false; open(Page.KeyColors) })
+                                 }
+                                 Rule()
+                                 Toggle(stringResource(R.string.test_keyboard_on_home), stringResource(R.string.test_keyboard_on_home_detail),
+@@ -1108,7 +1120,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 else -> null
+                             }
+                             // Hex+ › Key color swatches: a miniature of each theme before its name.
+-                            KeyColorEntry(it, stringResource(it.label), note, it == keyColor) { typing.keyColor = it; open(keyColorsFrom) }
++                            val chosen = if (keyColorsDark) keyColorDark else keyColor
++                            KeyColorEntry(it, stringResource(it.label), note, it == chosen) {
++                                if (keyColorsDark) typing.keyColorDark = it else typing.keyColor = it
++                                open(keyColorsFrom)
++                            }
+                         }
+                     }
+                     Page.HoldDelays -> Card {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index c1b058d57..5d48401ec 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -125,6 +125,8 @@ class HexKeyboard : InputMethodService() {
+     internal var nextEnglish: Boolean? = null
+     /** The options the dictation in flight started with: its language decides mid-sentence case. */
+     internal val feedback by lazy { TypingPreferences(this) }
++    /** The theme the keys are drawn in now: Hex+ › Day and night key colors follows the system's dark mode. */
++    internal val drawnKeyColor get() = feedback.drawnKeyColor(DayNightColors.night(resources.configuration.uiMode))
+     /** The layout the keys draw: the pinned one, unless it is العربية's while Labs › Keyboard › Arabic layout is off
+      * (it stays pinned, so turning the lab back on restores it), else the dictation language's own, else English's. */
+     internal val layoutLanguage get() = feedback.layout?.takeIf { !it.labs || feedback.arabicLayout }
+@@ -249,7 +251,8 @@ class HexKeyboard : InputMethodService() {
+     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
+     private val typingChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+         if (key == TypingPreferences.SUGGEST_SWEAR_WORDS) engine.swearWordsChanged()
+-        if (key == TypingPreferences.KEY_COLORS || key == TypingPreferences.KEY_COLOR) recolor()
++        if (key == TypingPreferences.KEY_COLORS || key == TypingPreferences.KEY_COLOR ||
++            key == TypingPreferences.DAY_NIGHT_COLORS || key == TypingPreferences.KEY_COLOR_DARK) recolor()
+         if (key == TypingPreferences.NUMBER_ROW || key == TypingPreferences.UNFOLDED_NUMBER_ROW) engine.numberRowChanged()
+         if (key == TypingPreferences.FLICK_DOWN_SYMBOLS) engine.flickDownChanged()
+         if (key == TypingPreferences.LETTER_HOTKEYS) engine.letterHotkeysChanged()
+@@ -674,7 +677,7 @@ class HexKeyboard : InputMethodService() {
+         if (view?.wide != wideScreen) tabletopHeight = null
+         // A keyboard attached or folded away, Android's "Show on-screen keyboard" changed, display folded/unfolded,
+         // or wallpaper/night mode updated a Dynamic color palette: rebuild before matching the navigation bar.
+-        if (view != null && (compactShown != hardwareStrip() || view?.colored(feedback.drawnKeyColor) == false ||
++        if (view != null && (compactShown != hardwareStrip() || view?.colored(drawnKeyColor) == false ||
+                 view?.sized(activeHeight) == false || view?.wide != wideScreen)) rebuildView()
+         matchNavigationBar()
+     }
+@@ -695,7 +698,7 @@ class HexKeyboard : InputMethodService() {
+      * the keys follow a later switch, so the bar under them (Android's back and switcher) is set again to match. */
+     private fun matchNavigationBar() {
+         val w = window?.window ?: return
+-        val paints = view?.paints ?: KeyPaints(this, feedback.drawnKeyColor)
++        val paints = view?.paints ?: KeyPaints(this, drawnKeyColor)
+         @Suppress("DEPRECATION") // Still the colour Android draws under the IME's back and switcher buttons.
+         w.navigationBarColor = paints.background
+         w.isNavigationBarContrastEnforced = false
+@@ -809,7 +812,7 @@ class HexKeyboard : InputMethodService() {
+      * built again in the new colours, at once unless a dictation is running; then the next showing has them. */
+     private fun recolor() {
+         val old = view ?: return
+-        if (old.colored(feedback.drawnKeyColor) || capture.phase != SpeechPhase.Idle) return
++        if (old.colored(drawnKeyColor) || capture.phase != SpeechPhase.Idle) return
+         old.cancelGestures(); old.reset()
+         setInputView(inputView())
+         matchNavigationBar()
+@@ -866,7 +869,7 @@ class HexKeyboard : InputMethodService() {
+         }
+         // Settings › Keyboard › Height or Labs › Keyboard › Key colors changed while a dictation ran: the new keys
+         // now, before they show. Labs › Keyboard › Hardware keyboard's lab may have changed too: the strip or the keys.
+-        if (view?.sized(activeHeight) == false || view?.wide != wideScreen || view?.colored(feedback.drawnKeyColor) == false ||
++        if (view?.sized(activeHeight) == false || view?.wide != wideScreen || view?.colored(drawnKeyColor) == false ||
+             view?.shaped(feedback.expressiveShapes) == false || view?.spaced(feedback.refinedSpacing) == false ||
+             (view != null && (view?.unfolded != activeUnfoldedWidth || view?.splitHalfDp != feedback.splitHalfDp)) ||
+             (view != null && view?.compact != hardwareStrip())) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index 15a0323b2..d2ea19b39 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -454,3 +454,18 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+         }
+     }
+ }
++
++/** Hex+ › Day and night key colors (Settings › Keyboard › Look): with it on, the Key colors choice is for light mode and
++ * a second choice for dark mode, switching with the system setting. Off, one theme as before. */
++internal object DayNightColors {
++    /** The theme the keys are drawn in: Automatic while Key colors is off; [dark] in dark mode ([night]) while
++     * [dayNight] is on; otherwise [day], the usual choice. */
++    fun drawn(keyColors: Boolean, dayNight: Boolean, night: Boolean, day: KeyColor, dark: KeyColor): KeyColor = when {
++        !keyColors -> KeyColor.Automatic
++        dayNight && night -> dark
++        else -> day
++    }
++
++    /** Whether the system is in dark mode, from a Configuration's uiMode. */
++    fun night(uiMode: Int) = uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index b993a42d4..fdd9aa347 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -36,7 +36,7 @@ import ly.anoma.hex.useInter
+  * Hardware keyboard: the strip alone, the keys left out, while a Bluetooth or USB keyboard is attached. */
+ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val compact: Boolean = false) : LinearLayout(context), KeyboardSurface {
+     /** Labs › Keyboard › Key colors as these keys were built: another choice builds a new view. */
+-    val paints = KeyPaints(context, ime.feedback.drawnKeyColor)
++    val paints = KeyPaints(context, ime.drawnKeyColor)
+     /** Hex+ › Keyboard › Expressive key shapes as these keys were built: another choice builds a new view. */
+     val expressiveShapes = ime.feedback.expressiveShapes
+     /** Hex+ › Keyboard › Refined key spacing as these keys were built: another choice builds a new view. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 2ab341843..7727876f5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -398,8 +398,18 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var keyColor: KeyColor
+         get() = KeyColor.of(prefs.getString(KEY_COLOR, null))
+         set(value) { prefs.edit().putString(KEY_COLOR, value.key).apply() }
+-    /** The colours the keys are drawn in: [keyColor] while the lab is on, else Automatic. */
+-    val drawnKeyColor get() = if (keyColors) keyColor else KeyColor.Automatic
++    /** Hex+ › Day and night key colors: [keyColor] in light mode and [keyColorDark] in dark mode. Off by default. */
++    var dayNightColors: Boolean
++        get() = prefs.getBoolean(DAY_NIGHT_COLORS, false)
++        set(value) { prefs.edit().putBoolean(DAY_NIGHT_COLORS, value).apply() }
++    /** The dark mode theme; never chosen, it is [keyColor], so turning Day and night on alone changes nothing. */
++    var keyColorDark: KeyColor
++        get() = KeyColor.of(prefs.getString(KEY_COLOR_DARK, null) ?: prefs.getString(KEY_COLOR, null))
++        set(value) { prefs.edit().putString(KEY_COLOR_DARK, value.key).apply() }
++    /** The colours the keys are drawn in: [keyColor] while the lab is on (or [keyColorDark] at [night] with Day and
++     * night key colors on), else Automatic. */
++    fun drawnKeyColor(night: Boolean) =
++        ly.anoma.hex.keyboard.DayNightColors.drawn(keyColors, dayNightColors, night, keyColor, keyColorDark)
+     /** Labs › Keyboard › Hardware keyboard: with a Bluetooth or USB keyboard attached, Hex keeps a strip with the mic
+      * and the suggestions instead of letting Android hide the whole input view, and reads the physical keys' typing
+      * through its own autocorrect ([ly.anoma.hex.keyboard.HardwareKeyboard]). Off by default; off, no physical key is
+@@ -501,6 +511,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val KEY_VIBRATION_PERCENT = "keyVibrationPercent"
+         const val KEY_COLORS = "keyColors"
+         const val KEY_COLOR = "keyColor"
++        const val DAY_NIGHT_COLORS = "hexPlusDayNightColors"
++        const val KEY_COLOR_DARK = "hexPlusKeyColorDark"
+         const val HARDWARE_KEYBOARD = "hardwareKeyboard"
+         const val TEST_KEYBOARD_ON_HOME = "testKeyboardOnHome"
+     }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 4a739f787..545b22d2f 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -727,4 +727,8 @@
+     <string name="hexplus_tool_redo" translatable="false">Redo</string>
+     <string name="hexplus_action_redo" translatable="false">Redo</string>
+     <string name="hexplus_action_redo_detail" translatable="false">Put back what Undo took away (needs Undo history)</string>
++    <string name="hexplus_day_night_colors" translatable="false">Separate dark mode colors</string>
++    <string name="hexplus_day_night_colors_detail" translatable="false">Pick one Key colors theme for light mode and another for dark mode; the keys switch with the system setting. Needs Labs › Keyboard › Key colors on.</string>
++    <string name="hexplus_key_color_light" translatable="false">Light mode colors</string>
++    <string name="hexplus_key_color_dark" translatable="false">Dark mode colors</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DayNightColorsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DayNightColorsTest.kt
+new file mode 100644
+index 000000000..7f87c07d4
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DayNightColorsTest.kt
+@@ -0,0 +1,34 @@
++package ly.anoma.hex.keyboard
++
++import android.content.res.Configuration
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/** Hex+ › Day and night key colors (KeyColors.kt): which theme the keys are drawn in. */
++class DayNightColorsTest {
++    private fun drawn(keyColors: Boolean = true, dayNight: Boolean = true, night: Boolean) =
++        DayNightColors.drawn(keyColors, dayNight, night, day = KeyColor.WarmSand, dark = KeyColor.OledBlack)
++
++    @Test fun offDrawsTheOneThemeInBothModes() {
++        assertEquals(KeyColor.WarmSand, drawn(dayNight = false, night = false))
++        assertEquals(KeyColor.WarmSand, drawn(dayNight = false, night = true))
++    }
++
++    @Test fun onDrawsTheDarkThemeOnlyInDarkMode() {
++        assertEquals(KeyColor.WarmSand, drawn(night = false))
++        assertEquals(KeyColor.OledBlack, drawn(night = true))
++    }
++
++    @Test fun keyColorsOffIsAutomaticWhatever() {
++        assertEquals(KeyColor.Automatic, drawn(keyColors = false, night = true))
++        assertEquals(KeyColor.Automatic, drawn(keyColors = false, dayNight = false, night = false))
++    }
++
++    @Test fun nightReadsTheNightBitsOfUiMode() {
++        assertTrue(DayNightColors.night(Configuration.UI_MODE_TYPE_NORMAL or Configuration.UI_MODE_NIGHT_YES))
++        assertFalse(DayNightColors.night(Configuration.UI_MODE_TYPE_NORMAL or Configuration.UI_MODE_NIGHT_NO))
++        assertFalse(DayNightColors.night(Configuration.UI_MODE_NIGHT_UNDEFINED))
++    }
++}
