@@ -1,0 +1,1575 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index d8cb319..8c8cde5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -307,6 +307,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val splitDictationStage = remember(revision) { typing.splitDictationStage }
+     var autoProfiles by remember(revision) { mutableStateOf(typing.autoProfiles) }
+     var voiceModeButton by remember(revision) { mutableStateOf(typing.voiceModeButton) }
++    val startInVoiceMode = remember(revision) { typing.startInVoiceMode }
+     val typingSound = remember(revision) { typing.typingSound }
+     // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
+     LaunchedEffect(page, signature) { if (page != Page.Labs || !signature) signatureDraft = speech.signatureText }
+@@ -542,6 +543,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             // Hex+ › Split dictation stage: idle mic button and live visualizer in the split gap.
+                             Rule(); Toggle(stringResource(R.string.hexplus_split_dictation_stage), stringResource(R.string.hexplus_split_dictation_stage_detail),
+                                 splitDictationStage) { typing.splitDictationStage = it }
++                            // Hex+ › Start in voice mode: open directly in voice mode for text fields.
++                            Rule(); Toggle(stringResource(R.string.hexplus_start_in_voice_mode), stringResource(R.string.hexplus_start_in_voice_mode_detail),
++                                startInVoiceMode) { typing.startInVoiceMode = it }
+                             Rule(); Entry(stringResource(R.string.settings_dictation_language),
+                                 if (selectedLanguage == null) languageList else null,
+                                 selectedLanguage?.label ?: stringResource(R.string.settings_automatic), { open(Page.Language) })
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/DeleteKeyController.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/DeleteKeyController.kt
+new file mode 100644
+index 0000000..2db63cd
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/DeleteKeyController.kt
+@@ -0,0 +1,137 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import android.view.MotionEvent
++import android.view.View
++import android.view.ViewConfiguration
++
++/** Hex+ › Shared Delete key touch handler: tap deletes once, hold repeats (with Labs › Delete words when held
++ * acceleration), and sliding left selects words to delete on release. Used by both [KeyPlaneView] and [VoiceBarView]
++ * so voice mode's backspace behaves identically to the main keyboard's. */
++internal class DeleteKeyController(
++    private val host: View,
++    private val context: Context,
++    private val ime: HexKeyboard,
++    private val roll: Rollover? = null,
++    private val onPress: () -> Unit = {},
++    private val onTap: (View) -> Unit = { it.performClick() },
++    private val onTypedOnLift: (View) -> Unit = {},
++) {
++    private val density = context.resources.displayMetrics.density
++    private val slop = ViewConfiguration.get(context).scaledTouchSlop
++    private val deleteGesture = DeleteGesture(
++        KeyboardMetrics.DELETE_START * density,
++        KeyboardMetrics.DELETE_STEP * density,
++        KeyboardMetrics.DELETE_CANCEL * density,
++        slop.toFloat(),
++    )
++    private var deleteSlide: DeleteSlide? = null
++    private var deleting = false
++    private var repeated = false
++    private var wordGap = 0L
++
++    private fun slideTick() {
++        if (ime.feedback.slideTicks && ime.feedback.haptics) {
++            tap(context, true, Tap.Release, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics)
++        }
++    }
++
++    private val repeatDelete = object : Runnable {
++        override fun run() {
++            if (!deleting) return
++            val first = !repeated
++            repeated = true
++            if (first || wordGap > 0) {
++                val removed = ime.engine.deleteWord()
++                if (removed >= 0) {
++                    if (removed > 0) tap(context, ime.feedback.haptics, Tap.Word)
++                    val gap = if (first) ime.feedback.deleteWordsDelay.toLong() else wordGap
++                    wordGap = HeldDeleteWords.next(gap, ime.feedback.deleteWordsSpeedup)
++                    host.postDelayed(this, gap)
++                    return
++                }
++                wordGap = 0L
++            }
++            ime.engine.delete()
++            host.postDelayed(this, KeyboardMetrics.DELETE_REPEAT_EVERY)
++        }
++    }
++
++    fun attach(target: View) {
++        var deletePointer = MotionEvent.INVALID_POINTER_ID
++        fun lift(typing: Boolean) {
++            host.removeCallbacks(repeatDelete)
++            val pressed = target.isPressed
++            target.isPressed = false
++            val slide = deleteSlide
++            when {
++                slide != null -> if (slide.words > 0) ime.engine.deleteSelection()
++                typing && deleting && !repeated && deleteGesture.tap -> onTap(target)
++            }
++            if (typing && pressed && slide == null) onTypedOnLift(target)
++            deleting = false
++            deleteSlide = null
++        }
++        target.setOnTouchListener { v, e ->
++            when (e.actionMasked) {
++                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
++                    if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN && (roll == null || roll.up(v))) lift(typing = true)
++                    val idx = e.actionIndex
++                    deletePointer = e.getPointerId(idx)
++                    roll?.down(v) { lift(typing = true) }
++                    repeated = false
++                    deleting = true
++                    v.isPressed = true
++                    deleteSlide = null
++                    onPress()
++                    deleteGesture.down(e.getX(idx))
++                    host.postDelayed(repeatDelete, KeyboardMetrics.DELETE_REPEAT_DELAY)
++                }
++                MotionEvent.ACTION_MOVE -> {
++                    val idx = e.findPointerIndex(deletePointer)
++                    if (deleting && idx >= 0) {
++                        val words = deleteGesture.move(e.getX(idx))
++                        if (words > 0 && deleteSlide == null && !repeated) {
++                            host.removeCallbacks(repeatDelete)
++                            deleteSlide = ime.engine.deleteSlide()
++                        }
++                        if (!repeated && !deleteGesture.still) host.removeCallbacks(repeatDelete)
++                        if (deleteSlide?.select(words) == true) slideTick()
++                    }
++                }
++                MotionEvent.ACTION_POINTER_UP -> {
++                    if (e.getPointerId(e.actionIndex) == deletePointer) {
++                        deletePointer = MotionEvent.INVALID_POINTER_ID
++                        if (roll == null || roll.up(v)) lift(typing = true)
++                    }
++                }
++                MotionEvent.ACTION_UP -> {
++                    if (deletePointer != MotionEvent.INVALID_POINTER_ID) {
++                        deletePointer = MotionEvent.INVALID_POINTER_ID
++                        if (roll == null || roll.up(v)) lift(typing = true)
++                    }
++                }
++                MotionEvent.ACTION_CANCEL -> {
++                    deletePointer = MotionEvent.INVALID_POINTER_ID
++                    roll?.up(v)
++                    host.removeCallbacks(repeatDelete)
++                    deleting = false
++                    v.isPressed = false
++                    deleteSlide?.select(0)
++                    deleteSlide = null
++                }
++            }
++            true
++        }
++    }
++
++    fun cancel(target: View? = null) {
++        host.removeCallbacks(repeatDelete)
++        deleting = false
++        repeated = false
++        wordGap = 0L
++        target?.isPressed = false
++        deleteSlide?.select(0)
++        deleteSlide = null
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index f77530b..dc9fbeb 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -104,15 +104,29 @@ class HexKeyboard : InputMethodService() {
+         feedback.voiceOnly && VoiceOnly.shows(true, subtype?.mode ?: subtypeMode())
+     /** Labs › Keyboard › Voice bar from the Hex menu: the menu's Voice only collapsed the keys for this showing. */
+     private var collapsed = false
++    /** True when [collapsed] came from Hex+ › Start in voice mode rather than a manual tap. */
++    private var collapsedByAuto = false
+     /** What the input view should be: null for the keys, false for the voice subtype's bar, true for the collapsed bar.
+-     * The voice subtype's bar wins, and a password field always gets its keys. */
++     * The voice subtype's bar wins; a password field always gets its keys, and Start in voice mode never auto-opens
++     * in password, no-learning or non-text fields. */
+     private fun barKind(subtype: InputMethodSubtype? = null): Boolean? = when {
+         voiceOnly(subtype) -> false
+-        VoiceOnly.collapses(feedback.voiceBarFromMenu || feedback.voiceModeButton, collapsed, engine.secure) -> true
++        collapsed && collapsedByAuto -> if (VoiceModeMath.shouldAutoOpen(
++            feedback.startInVoiceMode,
++            engine.secure,
++            engine.learnsTyping,
++            currentInputEditorInfo?.inputType ?: 0,
++        )) true else null
++        VoiceOnly.collapses(feedback.voiceBarFromMenu || feedback.voiceModeButton || feedback.startInVoiceMode, collapsed, engine.secure) -> true
+         else -> null
+     }
+-    /** Whether a new showing starts as the collapsed bar (Labs › Keyboard › Open as the voice bar). */
+-    private fun opensCollapsed() = VoiceOnly.opensCollapsed(feedback.voiceBarFromMenu, feedback.voiceBarFirst)
++    /** Whether a new showing starts as the collapsed bar (Labs › Keyboard › Open as the voice bar or Start in voice mode). */
++    private fun opensCollapsed() = VoiceOnly.opensCollapsed(feedback.voiceBarFromMenu, feedback.voiceBarFirst) || feedback.startInVoiceMode
++    private fun resetCollapsedForNextShow() {
++        val labsFirst = VoiceOnly.opensCollapsed(feedback.voiceBarFromMenu, feedback.voiceBarFirst)
++        collapsed = labsFirst || feedback.startInVoiceMode
++        collapsedByAuto = !labsFirst && feedback.startInVoiceMode
++    }
+     private lateinit var capture: MicCapture
+     /** The field dictations are spoken in, so a text only ever goes back into its own. */
+     private val field = DictationField()
+@@ -303,9 +317,11 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.KEYBOARD_TOOLS) { engine.keyboardToolsChanged(); watchClipboard() }
+         if (key == TypingPreferences.TOOLS_BETWEEN_WORDS) engine.keyboardToolsChanged()
+         if (key == TypingPreferences.VOICE_ONLY) modeChanged()
+-        if (key == TypingPreferences.VOICE_BAR_FROM_MENU || key == TypingPreferences.VOICE_BAR_FIRST) {
+-            collapsed = opensCollapsed(); modeChanged(keepDictation = true)
++        if (key == TypingPreferences.VOICE_BAR_FROM_MENU || key == TypingPreferences.VOICE_BAR_FIRST ||
++            key == TypingPreferences.START_IN_VOICE_MODE) {
++            resetCollapsedForNextShow(); modeChanged(keepDictation = true)
+         }
++        if (key == TypingPreferences.VOICE_MODE_BUTTON) view?.toolsChanged()
+         if (key == TypingPreferences.PASSWORD_MANAGER_SUGGESTIONS) clearInline()
+         if (key == TypingPreferences.HEIGHT || key == TypingPreferences.UNFOLDED_HEIGHT) resize()
+         if (key == TypingPreferences.UNFOLDED_WIDTH || key == TypingPreferences.SPLIT_HALF_DP) relayout()
+@@ -702,7 +718,7 @@ class HexKeyboard : InputMethodService() {
+             insert = ::commitSpeech)
+         // The lab off is the keyboard it always was: never touch the system's subtype list for it.
+         if (feedback.voiceOnly) VoiceOnly.setEnabled(this, true)
+-        collapsed = opensCollapsed()
++        resetCollapsedForNextShow()
+         clipKeeper.sync()
+         ClipboardHistory.changed = { expiry.post(expire) }
+         expireClips()
+@@ -736,12 +752,13 @@ class HexKeyboard : InputMethodService() {
+      * the keys follow a later switch, so the bar under them (Android's back and switcher) is set again to match. */
+     private fun matchNavigationBar() {
+         val w = window?.window ?: return
++        val voiceDark = bar != null
+         val paints = view?.paints ?: KeyPaints(this, drawnKeyColor)
+         @Suppress("DEPRECATION") // Still the colour Android draws under the IME's back and switcher buttons.
+-        w.navigationBarColor = paints.background
++        w.navigationBarColor = if (voiceDark) VoiceBarView.PANEL_BG else paints.background
+         w.isNavigationBarContrastEnforced = false
+         val light = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+-        val lightBars = KeyPaints.lightNavigationBar(paints.background, resources.getBoolean(R.bool.light_bars), paints.hasCustomBackground)
++        val lightBars = !voiceDark && KeyPaints.lightNavigationBar(paints.background, resources.getBoolean(R.bool.light_bars), paints.hasCustomBackground)
+         w.insetsController?.setSystemBarsAppearance(if (lightBars) light else 0, light)
+     }
+     override fun onCreateInputView(): View = inputView()
+@@ -777,7 +794,8 @@ class HexKeyboard : InputMethodService() {
+         val kind = barKind()
+         if (kind != null) {
+             view = null; engine.surface = null
+-            return VoiceBarView(this, ::tapVoice, ::cancelVoiceOnly, collapsed = kind, paints = KeyPaints(this, drawnKeyColor)).also { bar = it; left = false }
++            return VoiceBarView(this, ::tapVoice, ::cancelVoiceRecording, collapsed = kind,
++                paints = KeyPaints(this, drawnKeyColor), ime = this, showKeyboard = ::showKeyboardFromVoice).also { bar = it; left = false }
+         }
+         bar = null
+         val compact = hardwareStrip()
+@@ -795,12 +813,13 @@ class HexKeyboard : InputMethodService() {
+      * [keepDictation]: collapsing or expanding the keys in the same field, so a dictation going on carries over. */
+     private fun modeChanged(subtype: InputMethodSubtype? = null, keepDictation: Boolean = false) {
+         // The voice subtype's bar takes over: coming back to Hex's keyboard subtype shows the keys, not the collapsed bar.
+-        if (voiceOnly(subtype)) collapsed = false
++        if (voiceOnly(subtype)) { collapsed = false; collapsedByAuto = false }
+         if (barKind(subtype) == bar?.collapsed) return
+         if (view == null && bar == null) return // Nothing shown yet: onCreateInputView picks the mode.
+         // Neither mode inherits a dictation started in the other, except the keys and their collapsed bar.
+         if (!keepDictation) capture.cancel() else { view?.cancelGestures(); view?.reset() }
+         setInputView(inputView())
++        matchNavigationBar()
+         if (!isInputViewShown) return
+         val voice = bar
+         if (voice != null) {
+@@ -888,16 +907,23 @@ class HexKeyboard : InputMethodService() {
+         matchNavigationBar()
+         expireClips()
+         // A subtype or lab change may have arrived while no view existed: it shows the right one.
+-        if (voiceOnly()) collapsed = false
++        if (voiceOnly()) { collapsed = false; collapsedByAuto = false }
+         val kind = barKind()
+-        if (kind != bar?.collapsed || (kind == null && view == null)) setInputView(inputView())
++        if (kind != bar?.collapsed || (kind == null && view == null)) {
++            setInputView(inputView())
++            matchNavigationBar()
++        }
+         bar?.takeIf { it.collapsed }?.let {
+-            // The collapsed bar stays idle in a new field until its Hex key is tapped.
++            // The collapsed bar stays idle in a new field until its dictation bar is tapped.
++            it.refreshProfile()
++            it.refreshEnter(info)
+             it.status(capture.phase, barText(capture.phase))
+             viewing = true; watchClipboard()
+             return
+         }
+         if (bar != null) {
++            bar?.refreshProfile()
++            bar?.refreshEnter(info)
+             // A restart after the bar asked to leave (text inserted, or Android's picker standing in for a
+             // switch) keeps it idle instead of recording the same field again.
+             if (VoiceOnly.startsOnShow(restarting, left)) beginVoice()
+@@ -1128,8 +1154,9 @@ class HexKeyboard : InputMethodService() {
+     /** Labs › Keyboard › Voice bar from the Hex menu: the menu's Voice only collapses the keys into the bar in this
+      * field; the text, the cursor and the field stay, as does a dictation still transcribing. */
+     internal fun collapseKeys() {
+-        if (!(feedback.voiceBarFromMenu || feedback.voiceModeButton) || engine.secure) return
++        if (!(feedback.voiceBarFromMenu || feedback.voiceModeButton || feedback.startInVoiceMode) || engine.secure) return
+         collapsed = true
++        collapsedByAuto = false
+         modeChanged(keepDictation = true)
+     }
+     /** The collapsed bar's Show keyboard: the keys again in the same field. A recording finishes as with ✓, so what
+@@ -1137,16 +1164,24 @@ class HexKeyboard : InputMethodService() {
+     private fun expandKeys() {
+         finishSpeech()
+         collapsed = false
++        collapsedByAuto = false
+         modeChanged(keepDictation = true)
+     }
+-    /** The bar's ✕: always leaves, even when an automatic leave only opened Android's picker. The collapsed bar's
+-     * first key is Show keyboard instead. */
+-    private fun cancelVoiceOnly() {
++    /** The voice panel's Keyboard key: returns to the letter keyboard (or leaves the voice-only subtype). */
++    private fun showKeyboardFromVoice() {
+         if (bar?.collapsed == true) { expandKeys(); return }
+         cancelSpeech()
+         left = false
+         leaveVoiceOnly()
+     }
++    /** The voice panel's recording X button: cancels and discards dictation, staying idle in collapsed mode or
++     * leaving the voice-only subtype. */
++    private fun cancelVoiceRecording() {
++        cancelSpeech()
++        if (bar?.collapsed == true) return
++        left = false
++        leaveVoiceOnly()
++    }
+     /** The bar is done: back to the keyboard that opened it, or Android's picker when there is none. A picker
+      * is not a leave (Hex is still up), so only ✕ asks again; its note never does. */
+     private fun leaveVoiceOnly() {
+@@ -1162,7 +1197,7 @@ class HexKeyboard : InputMethodService() {
+         val spoken = speechNote(note)
+         val voice = bar
+         if (voice != null) {
+-            voice.status(phase, spoken ?: barText(phase))
++            voice.status(phase, spoken ?: barText(phase), note = spoken != null)
+             if (voice.collapsed) return
+             // A failed dictation says so for a moment before the keyboard comes back, unless its text
+             // already went back: the 1-minute stop inserts and then adds that note.
+@@ -1351,7 +1386,7 @@ class HexKeyboard : InputMethodService() {
+     }
+     // The keyboard dismissed: the next showing has its keys again (Labs › Keyboard › Voice bar from the Hex menu), or
+     // the bar with Labs › Keyboard › Open as the voice bar on.
+-    override fun onWindowHidden() { leaveEditor(fieldGone = false); collapsed = opensCollapsed(); super.onWindowHidden() }
++    override fun onWindowHidden() { leaveEditor(fieldGone = false); resetCollapsedForNextShow(); super.onWindowHidden() }
+     // The speech model is a few hundred MB while loaded; give it back on memory pressure or background/hidden trim
+     // (Android 14+ delivers TRIM_MEMORY_UI_HIDDEN and TRIM_MEMORY_BACKGROUND rather than RUNNING_*).
+     override fun onTrimMemory(level: Int) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 0a64ebd..5caaf21 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -215,9 +215,15 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private var slidOnto: KeyCap? = null
+     private val onScreen = IntArray(2)
+     private val hostAt = IntArray(2)
+-    private var deleting = false
+-    private var repeated = false
+     private val slop = ViewConfiguration.get(context).scaledTouchSlop
++    private val deleteController = DeleteKeyController(
++        host = this,
++        context = context,
++        ime = ime,
++        roll = roll,
++        onTap = { it.performClick() },
++        onTypedOnLift = { (it as? KeyCap)?.typedOnLift() },
++    )
+     private val spaceGesture = SpaceGesture(KeyboardMetrics.CURSOR_START * density, KeyboardMetrics.CURSOR_STEP * density, slop.toFloat())
+     private var cursorSlide: CursorSlide? = null
+     private var spacePoint: KeyPoint? = null
+@@ -252,9 +258,6 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             HoldSpace.Hold.Dictation -> if (ime.beginSpeech()) { talkingSpace = true; talkingSpaceKey = key; roll.up(key); clearCallout() }
+         }
+     }
+-    private val deleteGesture = DeleteGesture(KeyboardMetrics.DELETE_START * density, KeyboardMetrics.DELETE_STEP * density,
+-        KeyboardMetrics.DELETE_CANCEL * density, slop.toFloat())
+-    private var deleteSlide: DeleteSlide? = null
+     /** Labs › Keyboard › Tick while sliding: a release tick for each step of a space bar or Delete slide, with Haptics on. */
+     private fun slideTick() {
+         if (ime.feedback.slideTicks && ime.feedback.haptics) tap(context, true, Tap.Release, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics)
+@@ -267,27 +270,6 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     // Hex+ › Swipe trail: its look is read as each swipe begins; the defaults draw upstream's trail (ink, 6 dp, 450 ms).
+     private val trail = SwipeTrail(this, ink, host.paints.hexAccent.fill, host.paints.popup, host.paints.popupRim)
+     private val preview = SwipePreview { post(it) }
+-    // Labs › Keyboard › Delete words when held: the gap before the next word, or 0 while the held key repeats letters
+-    // (the lab off, or a field whose words can't be read, from the first repeat to the lift).
+-    private var wordGap = 0L
+-    private val repeatDelete = object : Runnable {
+-        override fun run() {
+-            if (!deleting) return
+-            val first = !repeated
+-            repeated = true
+-            if (first || wordGap > 0) {
+-                val removed = ime.engine.deleteWord()
+-                if (removed >= 0) {
+-                    if (removed > 0) tap(context, ime.feedback.haptics, Tap.Word)
+-                    val gap = if (first) ime.feedback.deleteWordsDelay.toLong() else wordGap
+-                    wordGap = HeldDeleteWords.next(gap, ime.feedback.deleteWordsSpeedup)
+-                    postDelayed(this, gap); return
+-                }
+-                wordGap = 0L
+-            }
+-            ime.engine.delete(); postDelayed(this, KeyboardMetrics.DELETE_REPEAT_EVERY)
+-        }
+-    }
+ 
+     init {
+         orientation = VERTICAL
+@@ -975,62 +957,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     /** Delete: a lifted press deletes once; held still it repeats, slid left it selects words to delete. */
+     private fun newDeleteKey(): KeyCap = caps.icon(R.drawable.ic_delete, context.getString(R.string.keyboard_delete), modifier, ime.engine::delete, shape = KeyShape.Modifier).also { k ->
+         k.sound = AudioManager.FX_KEYPRESS_DELETE
+-        var deletePointer = MotionEvent.INVALID_POINTER_ID
+-        fun lift(typing: Boolean) {
+-            removeCallbacks(repeatDelete); val pressed = k.isPressed; k.isPressed = false
+-            val slide = deleteSlide
+-            when {
+-                slide != null -> if (slide.words > 0) ime.engine.deleteSelection()
+-                typing && deleting && !repeated && deleteGesture.tap -> k.performClick()
+-            }
+-            if (typing && pressed && slide == null) k.typedOnLift()
+-            deleting = false; deleteSlide = null
+-        }
+-        k.setOnTouchListener { v, e ->
+-            when (e.actionMasked) {
+-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+-                    if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN && roll.up(v)) lift(typing = true)
+-                    val idx = e.actionIndex
+-                    deletePointer = e.getPointerId(idx)
+-                    roll.down(v) { lift(typing = true) }
+-                    repeated = false; deleting = true; v.isPressed = true; deleteSlide = null
+-                    deleteGesture.down(e.getX(idx))
+-                    postDelayed(repeatDelete, KeyboardMetrics.DELETE_REPEAT_DELAY)
+-                }
+-                MotionEvent.ACTION_MOVE -> {
+-                    val idx = e.findPointerIndex(deletePointer)
+-                    if (deleting && idx >= 0) {
+-                        val words = deleteGesture.move(e.getX(idx))
+-                        if (words > 0 && deleteSlide == null && !repeated) {
+-                            removeCallbacks(repeatDelete)
+-                            deleteSlide = ime.engine.deleteSlide()
+-                        }
+-                        // A thumb that drifted off the key stops the repeat before it starts; once it repeats, only the
+-                        // lift or the cancel does (a finger held on a key moves a little).
+-                        if (!repeated && !deleteGesture.still) removeCallbacks(repeatDelete)
+-                        if (deleteSlide?.select(words) == true) slideTick()
+-                    }
+-                }
+-                MotionEvent.ACTION_POINTER_UP -> {
+-                    if (e.getPointerId(e.actionIndex) == deletePointer) {
+-                        deletePointer = MotionEvent.INVALID_POINTER_ID
+-                        if (roll.up(v)) lift(typing = true)
+-                    }
+-                }
+-                MotionEvent.ACTION_UP -> {
+-                    if (deletePointer != MotionEvent.INVALID_POINTER_ID) {
+-                        deletePointer = MotionEvent.INVALID_POINTER_ID
+-                        if (roll.up(v)) lift(typing = true)
+-                    }
+-                }
+-                MotionEvent.ACTION_CANCEL -> {
+-                    deletePointer = MotionEvent.INVALID_POINTER_ID
+-                    roll.up(v); removeCallbacks(repeatDelete); deleting = false; v.isPressed = false
+-                    deleteSlide?.select(0); deleteSlide = null
+-                }
+-            }
+-            true
+-        }
++        deleteController.attach(k)
+     }
+ 
+     /** The emoji panel opens in place of the letter rows and the strip above them ([extra]), and grows as
+@@ -1728,8 +1655,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     fun cancelGestures() {
+         cancelSwipe()
+         clearCallout(); endSlide(); roll.clear()
+-        removeCallbacks(repeatDelete); removeCallbacks(holdSpace)
+-        deleteSlide?.select(0); deleteSlide = null
++        deleteController.cancel(deleteKey); removeCallbacks(holdSpace)
+         cursorSlide = null; spacePoint = null; activeSpaceKey = null
+         shiftDown = false; shiftSelecting = false
+         clearPressed(rows)
+@@ -1739,7 +1665,6 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         // As the Hex key's: a dictation a held comma or held space started goes on, and ✓ finishes it.
+         talkingKey?.isPressed = false; talkingKey = null
+         talkingSpace = false; talkingSpaceKey = null
+-        deleting = false
+         deleteKey?.isPressed = false
+         ime.engine.cancelShift()
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 5085c52..eb49f12 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -168,6 +168,11 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                 // Labs › Keyboard › Volume in the Hex menu: Android's own volume panel, as a volume key shows it. The
+                 // volume stays as it is until the person moves a slider; the keyboard and its field stay open.
+                 if (ime.feedback.volumeInMenu) row(s(R.string.keyboard_menu_volume), "") { close(); showVolumePanel() }
++                // Hex+ › Start in voice mode: open directly in voice mode for text fields (never passwords).
++                row(s(R.string.hexplus_start_in_voice_mode), onOff(ime.feedback.startInVoiceMode)) {
++                    ime.feedback.startInVoiceMode = !ime.feedback.startInVoiceMode
++                    if (!ime.feedback.startInVoiceMode) home()
++                }
+                 // Labs › Keyboard › Voice bar from the Hex menu: the keys collapse into a dictation bar in this field.
+                 if (ime.feedback.voiceBarFromMenu && !ime.engine.secure)
+                     row(s(R.string.voice_only), "") { close(); ime.collapseKeys() }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 1047f12..0e3cb06 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -89,6 +89,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val snippetsKey = toolButton(R.drawable.ic_snippets, R.string.hexplus_snippets) { host.openSnippets() }
+     // Hex+ › Literal next word: standalone strip button when Keyboard tools is off or hidden.
+     private val literalKey = toolButton(R.drawable.ic_literal, R.string.hexplus_literal_next_word) { ime.engine.toggleLiteralNextWord() }
++    // Hex+ › Voice mode: standalone toolbar button whenever the tonal tools group is not showing StripTool.Voice.
++    private val voiceKey = toolButton(R.drawable.ic_waveform, R.string.hexplus_tool_voice) { ime.collapseKeys() }
+     private val menuKey = TextView(context)
+     // The tools in the hint's place while the strip has nothing else to show (Labs › Keyboard ›
+     // Keyboard tools): emoji, paste, Hex's Keyboard settings and undo of the last autocorrection,
+@@ -402,6 +404,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolsHost.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         aiKey.visibility = GONE
+         toolsHost.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
++        voiceKey.visibility = GONE
++        toolsHost.addView(voiceKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         menuKey.apply {
+             useInter(HexWeights.FUNCTION); gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
+             setOnClickListener { host.flushRollover(); if (choosing) host.closeMenu() else host.openMenu() }
+@@ -508,6 +512,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                 otherRow.removeAllViews()
+                 if (left) {
+                     otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
++                    otherRow.addView(voiceKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(literalKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+@@ -517,6 +522,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                     otherRow.addView(literalKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
++                    otherRow.addView(voiceKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+                 }
+             }
+@@ -781,6 +787,16 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         literalKey.visibility = if (idle && !choosing && !reviewActive && !literalActive && !show && !chips && !undo && !noted && !compact && !hideLiteralForActionRow && ime.feedback.literalInStrip && ime.engine.literalEligible && StripTool.Literal !in tools) VISIBLE else GONE
+         snippetsKey.visibility = if (idle && !choosing && !reviewActive && !show && !chips && !undo && !noted && !compact && !hideSnippetsForActionRow && !ime.engine.secure && ime.hasSnippets() && StripTool.Snippets !in tools) VISIBLE else GONE
+         aiKey.visibility = if (idle && !choosing && !reviewActive && !chips && !compact && !hideAiForActionRow && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
++        voiceKey.visibility = if (VoiceModeMath.showsStandaloneToolbarButton(
++            idle = idle,
++            choosing = choosing,
++            reviewActive = reviewActive,
++            chips = chips,
++            compact = compact,
++            secure = ime.engine.secure,
++            voiceModeButton = ime.feedback.voiceModeButton,
++            inToolsGroup = StripTool.Voice in tools,
++        )) VISIBLE else GONE
+         menuKey.visibility = if (compact || reviewActive) GONE else VISIBLE
+         menuKey.text = context.getString(when {
+             choosing -> R.string.keyboard_menu_done
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index 3f3e234..b594f07 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -1,145 +1,607 @@
+ package ly.anoma.hex.keyboard
+ 
++import android.animation.ValueAnimator
+ import android.content.Context
+ import android.content.res.ColorStateList
++import android.graphics.Canvas
++import android.graphics.Paint
++import android.graphics.RectF
+ import android.graphics.drawable.GradientDrawable
++import android.graphics.drawable.StateListDrawable
++import android.media.AudioManager
++import android.os.SystemClock
+ import android.text.TextUtils
++import android.util.TypedValue
+ import android.view.Gravity
+ import android.view.View
+ import android.view.WindowInsets
++import android.view.inputmethod.EditorInfo
+ import android.widget.FrameLayout
++import android.widget.HorizontalScrollView
+ import android.widget.ImageView
+ import android.widget.LinearLayout
+ import android.widget.ProgressBar
+ import android.widget.TextView
+ import ly.anoma.hex.R
+ import ly.anoma.hex.speech.SpeechPhase
+-import ly.anoma.hex.speech.SpeechPreferences
+ import ly.anoma.hex.useInter
+ import kotlin.math.roundToInt
+ 
+-/** Labs › Keyboard › Voice-only mode: the whole keyboard while its voice subtype is current. The well,
+- * waveform and round keys are the strip's, so dictating from another keyboard's voice key looks the same:
+- * the status and level while it records, ✓ to finish (or to start again), ✕ to go back without it.
+- * [collapsed]: Labs › Keyboard › Voice bar from the Hex menu's bar in the full keyboard's place instead. It waits
+- * idle with the Hex mark to start, and its first key is Show keyboard, which brings the keys back in the same field. */
+-internal class VoiceBarView(context: Context, private val tap: () -> Unit, private val cancel: () -> Unit,
+-                            val collapsed: Boolean = false, paints: KeyPaints? = null) : LinearLayout(context) {
++/** Hex+ › Voice mode redesign: compact dark rounded-top voice panel.
++ * Idle: scrollable row of app profile chips (active chip outlined) above a bottom row of Globe, Keyboard, a wide
++ * light dictation bar with a waveform glyph, Backspace (sharing [DeleteKeyController] with the main keyboard) and Enter.
++ * Recording: a round dark X (cancel), a full-width live waveform of thin white bars driven by mic level, and a round
++ * white check button (stop and insert). Respects navigation bar insets and works folded, unfolded and split. */
++internal class VoiceBarView(
++    context: Context,
++    private val tap: () -> Unit,
++    private val cancel: () -> Unit,
++    val collapsed: Boolean = false,
++    @Suppress("UNUSED_PARAMETER") paints: KeyPaints? = null,
++    private val ime: HexKeyboard? = null,
++    private val showKeyboard: () -> Unit = cancel,
++) : LinearLayout(context) {
+     private val density = resources.displayMetrics.density
+     private fun dp(value: Int) = (value * density).roundToInt()
+-    private fun px(value: Float) = (value * density).roundToInt()
+-    // Hex+ › Voice mode: the panel takes the keyboard's theme (Graphite and the rest), not only the system colours.
+-    private val ink = paints?.stripInk ?: context.getColor(R.color.ink)
+-    private val quiet = paints?.stripQuiet ?: context.getColor(R.color.quiet)
+-    private val accent = paints?.hexAccent ?: DynamicKeyColors.resolveAccent(context)
+-    private val tonal = paints?.stripTonal ?: context.getColor(R.color.modifier)
+-    private val pressedFill = paints?.stripPressed ?: context.getColor(R.color.pressed)
+-    private val pill = px(KeyboardMetrics.PILL)
+-    private val big = dp(BIG_DP)
+-    private val speechPrefs = SpeechPreferences(context)
+-    private val scope = HexScopeView(context, ink, accent.fill) { speechPrefs.hexDictationAnimation }
+-    private val statusText = TextView(context)
+-    private val check = ImageView(context)
++    private fun px(value: Float) = value * density
++
++    private val audio = context.getSystemService(AudioManager::class.java)
++    private val waveform = VoiceWaveformView(context)
++    private val statusLine = TextView(context)
++    private val idleContainer = LinearLayout(context)
++    private val recordingContainer = LinearLayout(context)
++    private val chipRow = LinearLayout(context)
++    private val chipViews = LinkedHashMap<ProfileKind, LinearLayout>()
++    private val bottomRow = LinearLayout(context)
++    private val enterIcon = ImageView(context)
++    private val enterKey = FrameLayout(context)
++    private val deleteKey = FrameLayout(context)
++    private val checkIcon = ImageView(context)
+     private val spinner = ProgressBar(context, null, 0, android.R.style.Widget_Material_ProgressBar_Small)
+-    private val idleIcon = DictationIcon.of(context.getSharedPreferences("typing", Context.MODE_PRIVATE)
+-        .getString("hexPlusDictationIcon", null)).drawable
+-    private val cancelKey = FrameLayout(context).apply {
+-        contentDescription = context.getString(if (collapsed) R.string.voice_bar_show_keyboard else R.string.voice_only_back)
+-        isFocusable = true
+-        addView(View(context).apply { isDuplicateParentStateEnabled = true; background = pressable(tonal, pressedFill) },
+-            FrameLayout.LayoutParams(pill, pill, Gravity.CENTER))
+-        addView(icon(if (collapsed) R.drawable.ic_keyboard else R.drawable.ic_cancel, ink),
+-            FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER))
+-        setOnClickListener { cancel() }
+-    }
+-    /** The big round button: starts a dictation, finishes it (✓), and spins while it is written out. */
+-    private val doneKey = FrameLayout(context).apply {
+-        contentDescription = context.getString(R.string.keyboard_finish_dictation); isFocusable = true
+-        addView(View(context).apply { isDuplicateParentStateEnabled = true; background = pressable(accent.fill, accent.pressed) },
+-            FrameLayout.LayoutParams(big, big, Gravity.CENTER))
+-        check.setImageResource(R.drawable.ic_check); check.imageTintList = ColorStateList.valueOf(accent.ink)
+-        addView(check, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
+-        spinner.indeterminateTintList = ColorStateList.valueOf(accent.ink)
+-        spinner.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+-        spinner.visibility = GONE
+-        addView(spinner, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+-        setOnClickListener { tap() }
++    private val doneKey = FrameLayout(context)
++    private val deleteController = ime?.let { hostIme ->
++        DeleteKeyController(
++            host = this,
++            context = context,
++            ime = hostIme,
++            onPress = { playFeedback(AudioManager.FX_KEYPRESS_DELETE, HapticRole.Typing) },
++            onTap = { hostIme.engine.delete() },
++        )
+     }
+ 
++    private var phase = SpeechPhase.Idle
++
+     init {
+         orientation = VERTICAL
+         layoutDirection = View.LAYOUT_DIRECTION_LTR
+         gravity = Gravity.CENTER_HORIZONTAL
+-        setBackgroundColor(paints?.background ?: context.getColor(R.color.keyboard))
+-        setPadding(dp(12), dp(10), dp(12), dp(14))
+-        // The system's back and switcher buttons and gesture handle sit at the bottom of the IME window. Insets can
+-        // arrive inside the layout pass that sized the window without them: measure again, or the bottom is cut off.
++        background = GradientDrawable().apply {
++            setColor(PANEL_BG)
++            val r = px(18f)
++            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
++        }
++        setPadding(dp(12), dp(12), dp(12), dp(14))
++
++        // Respect navigation bar and cutout insets; re-measure when insets arrive mid-pass so bottom keys are never cut off.
+         setOnApplyWindowInsetsListener { _, insets ->
+             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
++            val left = dp(12) + bars.left
++            val right = dp(12) + bars.right
+             val bottom = dp(14) + bars.bottom
+-            if (paddingBottom != bottom || paddingLeft != dp(12) + bars.left || paddingRight != dp(12) + bars.right) {
+-                setPadding(dp(12) + bars.left, dp(10), dp(12) + bars.right, bottom)
++            if (paddingBottom != bottom || paddingLeft != left || paddingRight != right) {
++                setPadding(left, dp(12), right, bottom)
+                 post { requestLayout() }
+             }
+             insets
+         }
+-        statusText.apply {
+-            useInter(500); setTextColor(quiet); textSize = 15f
+-            maxLines = 1; ellipsize = TextUtils.TruncateAt.END; includeFontPadding = false
+-            gravity = Gravity.CENTER; setPadding(dp(8), 0, dp(8), 0)
++
++        val wide = KeySize.isWide(resources.configuration.smallestScreenWidthDp)
++        val body = CappedColumn(context, wide).apply {
++            orientation = VERTICAL
++            gravity = Gravity.CENTER_HORIZONTAL
++        }
++
++        // Compact optional note line (only visible for dictation errors/notes or kept dictation status).
++        statusLine.apply {
++            useInter(500)
++            setTextColor(NOTE_INK)
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
++            maxLines = 1
++            ellipsize = TextUtils.TruncateAt.END
++            includeFontPadding = false
++            gravity = Gravity.CENTER
++            setPadding(dp(8), 0, dp(8), dp(6))
+             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
++            visibility = GONE
++        }
++        body.addView(statusLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
++
++        // Idle container: profile chip row + bottom key row.
++        idleContainer.apply {
++            orientation = VERTICAL
++            gravity = Gravity.CENTER_HORIZONTAL
++        }
++        val chipScroll = HorizontalScrollView(context).apply {
++            isHorizontalScrollBarEnabled = false
++            overScrollMode = OVER_SCROLL_NEVER
++            isFillViewport = true
++        }
++        chipRow.apply {
++            orientation = HORIZONTAL
++            gravity = Gravity.CENTER
++        }
++        for ((index, kind) in VoiceModeMath.chipOrder.withIndex()) {
++            val chip = buildProfileChip(kind)
++            chipViews[kind] = chip
++            chipRow.addView(chip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(CHIP_HEIGHT_DP)).apply {
++                if (index > 0) marginStart = dp(8)
++            })
++        }
++        chipScroll.addView(chipRow, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
++        if (ime == null) chipScroll.visibility = GONE
++        idleContainer.addView(chipScroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(CHIP_HEIGHT_DP)))
++
++        // Bottom row: Globe, Keyboard, wide light dictation bar, Backspace, Enter.
++        bottomRow.apply {
++            orientation = HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++        }
++        val keySize = dp(KEY_WIDTH_DP)
++        val keyHeight = dp(KEY_HEIGHT_DP)
++        val gap = dp(KEY_GAP_DP)
++
++        val globeKey = squareKey(R.drawable.ic_globe, R.string.keyboard_next) {
++            playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Layout)
++            ime?.nextIme()
++        }
++        val keyboardKey = squareKey(
++            if (collapsed) R.drawable.ic_keyboard else R.drawable.ic_cancel,
++            if (collapsed) R.string.voice_bar_show_keyboard else R.string.voice_only_back,
++        ) {
++            playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Layout)
++            showKeyboard()
++        }.apply {
++            setOnLongClickListener {
++                ime?.requestHideSelf(0)
++                ime != null
++            }
++        }
++        val dictateBar = FrameLayout(context).apply {
++            isFocusable = true
++            contentDescription = context.getString(R.string.hexplus_voice_tap_to_talk)
++            background = roundedPressable(BAR_FILL, BAR_PRESSED, px(14f))
++            addView(
++                ImageView(context).apply {
++                    setImageResource(R.drawable.ic_waveform)
++                    imageTintList = ColorStateList.valueOf(BAR_INK)
++                },
++                FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER),
++            )
++            setOnClickListener {
++                playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Typing)
++                tap()
++            }
++        }
++        deleteKey.apply {
++            isFocusable = true
++            contentDescription = context.getString(R.string.keyboard_delete)
++            background = roundedPressable(KEY_FILL, KEY_PRESSED, px(KEY_RADIUS_DP))
++            addView(
++                ImageView(context).apply {
++                    setImageResource(R.drawable.ic_delete)
++                    imageTintList = ColorStateList.valueOf(KEY_INK)
++                },
++                FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER),
++            )
++            deleteController?.attach(this)
+         }
+-        scope.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+-        scope.contentDescription = context.getString(R.string.keyboard_recording)
+-        val top = LinearLayout(context).apply {
++        enterKey.apply {
++            isFocusable = true
++            contentDescription = context.getString(R.string.keyboard_return)
++            background = roundedPressable(KEY_FILL, KEY_PRESSED, px(KEY_RADIUS_DP))
++            enterIcon.setImageResource(R.drawable.ic_enter)
++            enterIcon.imageTintList = ColorStateList.valueOf(KEY_INK)
++            addView(enterIcon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
++            setOnClickListener {
++                playFeedback(AudioManager.FX_KEYPRESS_RETURN, HapticRole.Enter)
++                ime?.engine?.enter()
++            }
++        }
++        if (ime == null) {
++            globeKey.visibility = GONE
++            deleteKey.visibility = GONE
++            enterKey.visibility = GONE
++        }
++
++        bottomRow.addView(globeKey, LayoutParams(keySize, keyHeight))
++        bottomRow.addView(keyboardKey, LayoutParams(keySize, keyHeight).apply { if (ime != null) marginStart = gap })
++        bottomRow.addView(dictateBar, LayoutParams(0, keyHeight, 1f).apply {
++            marginStart = gap
++            marginEnd = if (ime != null) gap else 0
++        })
++        bottomRow.addView(deleteKey, LayoutParams(keySize, keyHeight))
++        bottomRow.addView(enterKey, LayoutParams(keySize, keyHeight).apply { marginStart = gap })
++        idleContainer.addView(bottomRow, LayoutParams(LayoutParams.MATCH_PARENT, keyHeight).apply {
++            if (ime != null) topMargin = dp(12)
++        })
++
++        // Recording container: dark round X (left), full-width live white bar waveform (middle), white round check (right).
++        recordingContainer.apply {
+             orientation = HORIZONTAL
+             gravity = Gravity.CENTER_VERTICAL
+-            addView(cancelKey, LayoutParams(dp(44), pill))
+-            addView(statusText, LayoutParams(0, pill, 1f))
+-            addView(View(context), LayoutParams(dp(44), pill))
+-        }
+-        addView(top, LayoutParams(LayoutParams.MATCH_PARENT, pill))
+-        val short = resources.configuration.screenHeightDp < 480
+-        val stage = FrameLayout(context).apply {
+-            background = GradientDrawable().apply { setColor(tonal); cornerRadius = dp(24).toFloat(); alpha = 110 }
+-            clipToOutline = true
+-            addView(scope, FrameLayout.LayoutParams(-1, -1))
+-        }
+-        addView(stage, LayoutParams(LayoutParams.MATCH_PARENT, dp(if (short) 72 else STAGE_DP)).apply { topMargin = dp(8) })
+-        addView(doneKey, LayoutParams(big + dp(8), big + dp(8)).apply { topMargin = dp(10) })
+-        status(SpeechPhase.Idle, context.getString(if (collapsed) R.string.voice_bar_hint else R.string.voice_only_hint))
++            minimumHeight = dp(if (ime != null) CHIP_HEIGHT_DP + 12 + KEY_HEIGHT_DP else KEY_HEIGHT_DP)
++            visibility = GONE
++        }
++        val circle = dp(CIRCLE_DP)
++        val cancelBtn = FrameLayout(context).apply {
++            isFocusable = true
++            contentDescription = context.getString(R.string.keyboard_cancel_dictation)
++            background = ovalPressable(CANCEL_FILL, CANCEL_PRESSED)
++            addView(
++                ImageView(context).apply {
++                    setImageResource(R.drawable.ic_cancel)
++                    imageTintList = ColorStateList.valueOf(KEY_INK)
++                },
++                FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER),
++            )
++            setOnClickListener {
++                playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Typing)
++                cancel()
++            }
++        }
++        waveform.apply {
++            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
++            contentDescription = context.getString(R.string.keyboard_recording)
++        }
++        doneKey.apply {
++            isFocusable = true
++            contentDescription = context.getString(R.string.keyboard_finish_dictation)
++            background = ovalPressable(CHECK_FILL, CHECK_PRESSED)
++            checkIcon.setImageResource(R.drawable.ic_check)
++            checkIcon.imageTintList = ColorStateList.valueOf(CHECK_INK)
++            addView(checkIcon, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
++            spinner.indeterminateTintList = ColorStateList.valueOf(CHECK_INK)
++            spinner.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
++            spinner.visibility = GONE
++            addView(spinner, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
++            setOnClickListener {
++                playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Typing)
++                tap()
++            }
++        }
++        recordingContainer.addView(cancelBtn, LayoutParams(circle, circle))
++        recordingContainer.addView(waveform, LayoutParams(0, dp(WAVEFORM_HEIGHT_DP), 1f).apply {
++            marginStart = dp(12)
++            marginEnd = dp(12)
++        })
++        recordingContainer.addView(doneKey, LayoutParams(circle, circle))
++
++        body.addView(idleContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
++        body.addView(recordingContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
++        addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
++
++        refreshProfile()
++        refreshEnter(ime?.currentInputEditorInfo)
++        status(SpeechPhase.Idle, "")
++    }
++
++    /** Updates the panel for [phase] and an optional status/error [message]. */
++    fun status(phase: SpeechPhase, message: String, note: Boolean = false) {
++        this.phase = phase
++        val active = phase != SpeechPhase.Idle
++        val transcribing = phase == SpeechPhase.Transcribing
++        idleContainer.visibility = if (active) GONE else VISIBLE
++        recordingContainer.visibility = if (active) VISIBLE else GONE
++
++        val showNote = !active && (note || (message.isNotEmpty() && !isDefaultHint(message)))
++        statusLine.visibility = if (showNote) VISIBLE else GONE
++        if (showNote) {
++            statusLine.text = message
++            statusLine.contentDescription = message
++        }
++
++        if (!active) {
++            waveform.clear()
++            refreshProfile()
++        }
++        waveform.setPhase(phase)
++        waveform.contentDescription = context.getString(
++            if (transcribing) R.string.keyboard_transcribing else R.string.keyboard_recording,
++        )
++        checkIcon.visibility = if (transcribing) GONE else VISIBLE
++        spinner.visibility = if (transcribing) VISIBLE else GONE
++        doneKey.contentDescription = context.getString(
++            if (transcribing) R.string.keyboard_transcribing else R.string.keyboard_finish_dictation,
++        )
++    }
++
++    fun setLevel(value: Float) = waveform.push(value)
++
++    /** Syncs the profile chip outlines with the current app's active [ProfileKind]. */
++    fun refreshProfile() {
++        val active = ime?.activeProfileKind ?: return
++        for ((kind, chip) in chipViews) {
++            val selected = kind == active
++            chip.background = chipBackground(selected)
++            chip.isSelected = selected
++        }
+     }
+ 
+-    /** [message] over the stage, the animation while [phase] records and a spinner while it transcribes.
+-     * ✓ waits only while transcribing: idle it starts a dictation, so a blocked or failed start can retry. */
+-    fun status(phase: SpeechPhase, message: String) {
+-        statusText.text = message
+-        statusText.contentDescription = message
+-        val recording = phase == SpeechPhase.Opening || phase == SpeechPhase.Listening
+-        scope.alpha = if (recording) 1f else 0.35f
+-        if (!recording) scope.clear()
+-        scope.setPhase(if (recording) phase else SpeechPhase.Idle)
+-        check.visibility = if (phase == SpeechPhase.Transcribing) GONE else VISIBLE
+-        // Idle, the big button is the dictation button (with the chosen icon) that starts a dictation.
+-        check.setImageResource(if (phase == SpeechPhase.Idle) idleIcon else R.drawable.ic_check)
+-        doneKey.contentDescription = context.getString(when {
+-            recording -> R.string.keyboard_finish_dictation
+-            phase == SpeechPhase.Transcribing -> R.string.keyboard_transcribing
+-            else -> R.string.keyboard_hex
++    /** Syncs the idle Enter key icon and TalkBack label with the active editor's IME action. */
++    fun refreshEnter(info: EditorInfo?) {
++        val action = if (info == null) EditorInfo.IME_ACTION_UNSPECIFIED
++        else if ((info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) EditorInfo.IME_ACTION_NONE
++        else info.imeOptions and EditorInfo.IME_MASK_ACTION
++        val iconRes = when (action) {
++            EditorInfo.IME_ACTION_DONE -> R.drawable.ic_action_done
++            EditorInfo.IME_ACTION_GO -> R.drawable.ic_action_go
++            EditorInfo.IME_ACTION_NEXT -> R.drawable.ic_action_next
++            EditorInfo.IME_ACTION_PREVIOUS -> R.drawable.ic_action_previous
++            EditorInfo.IME_ACTION_SEARCH -> R.drawable.ic_action_search
++            EditorInfo.IME_ACTION_SEND -> R.drawable.ic_action_send
++            else -> R.drawable.ic_enter
++        }
++        enterIcon.setImageResource(iconRes)
++        val descRes = when (action) {
++            EditorInfo.IME_ACTION_DONE -> R.string.keyboard_action_done
++            EditorInfo.IME_ACTION_GO -> R.string.keyboard_action_go
++            EditorInfo.IME_ACTION_NEXT -> R.string.keyboard_action_next
++            EditorInfo.IME_ACTION_PREVIOUS -> R.string.keyboard_action_previous
++            EditorInfo.IME_ACTION_SEARCH -> R.string.keyboard_action_search
++            EditorInfo.IME_ACTION_SEND -> R.string.keyboard_action_send
++            else -> R.string.keyboard_return
++        }
++        enterKey.contentDescription = context.getString(descRes)
++    }
++
++    override fun onDetachedFromWindow() {
++        deleteController?.cancel(deleteKey)
++        waveform.stopAnimation()
++        super.onDetachedFromWindow()
++    }
++
++    private fun isDefaultHint(message: String): Boolean =
++        message == context.getString(R.string.voice_bar_hint) ||
++            message == context.getString(R.string.voice_only_hint)
++
++    private fun buildProfileChip(kind: ProfileKind): LinearLayout = LinearLayout(context).apply {
++        orientation = HORIZONTAL
++        gravity = Gravity.CENTER_VERTICAL
++        isFocusable = true
++        setPadding(dp(11), 0, dp(13), 0)
++        val iconView = ImageView(context).apply {
++            setImageResource(profileIconRes(kind))
++            imageTintList = ColorStateList.valueOf(VoiceModeMath.chipIconTint(kind))
++        }
++        val labelView = TextView(context).apply {
++            text = context.getString(kind.label)
++            useInter(500)
++            setTextColor(CHIP_INK)
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
++            includeFontPadding = false
++            maxLines = 1
++        }
++        addView(iconView, LayoutParams(dp(15), dp(15)))
++        addView(labelView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
++            marginStart = dp(6)
+         })
+-        spinner.visibility = if (phase == SpeechPhase.Transcribing) VISIBLE else GONE
++        setOnClickListener {
++            playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Typing)
++            if (ime?.activePackage != null) {
++                ime.updateCurrentAppProfile { it.copy(kind = kind) }
++            }
++            refreshProfile()
++        }
++    }
++
++    private fun profileIconRes(kind: ProfileKind): Int = when (kind) {
++        ProfileKind.None -> R.drawable.ic_profile_none
++        ProfileKind.Email -> R.drawable.ic_profile_email
++        ProfileKind.Messaging -> R.drawable.ic_profile_messaging
++        ProfileKind.Work -> R.drawable.ic_profile_work
++        ProfileKind.Coding -> R.drawable.ic_profile_coding
++        ProfileKind.Browser -> R.drawable.ic_profile_browser
+     }
+ 
+-    fun setLevel(value: Float) = scope.push(value)
++    private fun squareKey(iconRes: Int, labelRes: Int, onClick: () -> Unit): FrameLayout = FrameLayout(context).apply {
++        isFocusable = true
++        contentDescription = context.getString(labelRes)
++        background = roundedPressable(KEY_FILL, KEY_PRESSED, px(KEY_RADIUS_DP))
++        addView(
++            ImageView(context).apply {
++                setImageResource(iconRes)
++                imageTintList = ColorStateList.valueOf(KEY_INK)
++            },
++            FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER),
++        )
++        setOnClickListener { onClick() }
++    }
+ 
+-    private fun icon(res: Int, tint: Int) = ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(tint) }
+-    private fun pressable(fill: Int, pressed: Int) = android.graphics.drawable.StateListDrawable().apply {
++    private fun playFeedback(soundEffect: Int, role: HapticRole) {
++        val fb = ime?.feedback ?: return
++        tap(context, fb.haptics, Tap.Press, fb.vibrationPercent, fb.subtleHaptics, role)
++        val click = fb.clickPercent
++        if (click != null) audio?.playSoundEffect(soundEffect, click / 100f)
++        else audio?.playSoundEffect(soundEffect)
++    }
++
++    private fun chipBackground(selected: Boolean): StateListDrawable {
++        val stroke = if (selected) maxOf(1, px(1.5f).roundToInt()) else 0
++        val fill = if (selected) CHIP_ACTIVE_FILL else CHIP_FILL
++        val radius = px(17f)
++        fun pill(color: Int) = GradientDrawable().apply {
++            setColor(color)
++            cornerRadius = radius
++            if (stroke > 0) setStroke(stroke, CHIP_OUTLINE)
++        }
++        return StateListDrawable().apply {
++            addState(intArrayOf(android.R.attr.state_pressed), pill(CHIP_PRESSED))
++            addState(intArrayOf(), pill(fill))
++        }
++    }
++
++    private fun roundedPressable(fill: Int, pressed: Int, radius: Float) = StateListDrawable().apply {
++        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { setColor(pressed); cornerRadius = radius })
++        addState(intArrayOf(), GradientDrawable().apply { setColor(fill); cornerRadius = radius })
++    }
++
++    private fun ovalPressable(fill: Int, pressed: Int) = StateListDrawable().apply {
+         addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pressed) })
+         addState(intArrayOf(), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) })
+     }
+ 
+-    private companion object {
+-        const val BIG_DP = 68
+-        const val STAGE_DP = 128
++    /** Full-width thin white vertical bar waveform driven by mic level. Zero per-frame allocations. */
++    private class VoiceWaveformView(context: Context) : View(context) {
++        private val rawLevels = FloatArray(VoiceModeMath.HISTORY_SIZE)
++        private val smoothLevels = FloatArray(VoiceModeMath.HISTORY_SIZE)
++        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++            style = Paint.Style.FILL
++            color = WAVE_WHITE
++        }
++        private val barRect = RectF()
++        private var phase = SpeechPhase.Idle
++        private var phaseSec = 0f
++        private var lastFrameMs = 0L
++        private var ticker: ValueAnimator? = null
++
++        fun clear() {
++            rawLevels.fill(0f)
++            smoothLevels.fill(0f)
++            invalidate()
++        }
++
++        fun setPhase(next: SpeechPhase) {
++            if (phase == next) {
++                syncTicker()
++                return
++            }
++            phase = next
++            if (phase == SpeechPhase.Idle) {
++                phaseSec = 0f
++                rawLevels.fill(0f)
++                smoothLevels.fill(0f)
++            }
++            syncTicker()
++            invalidate()
++        }
++
++        fun push(rms: Float) {
++            val level = HexDictationMotion.normalizeLevel(rms)
++            rawLevels.copyInto(rawLevels, 0, 1, rawLevels.size)
++            rawLevels[rawLevels.lastIndex] = level
++            if (ticker == null) {
++                syncTicker()
++                if (ticker == null && KeyMotion.animationsEnabled()) {
++                    rawLevels.copyInto(smoothLevels)
++                    invalidate()
++                }
++            }
++        }
++
++        fun stopAnimation() {
++            ticker?.cancel()
++            ticker = null
++            lastFrameMs = 0L
++        }
++
++        override fun onAttachedToWindow() {
++            super.onAttachedToWindow()
++            syncTicker()
++        }
++
++        override fun onDetachedFromWindow() {
++            stopAnimation()
++            super.onDetachedFromWindow()
++        }
++
++        override fun onVisibilityChanged(changedView: View, visibility: Int) {
++            super.onVisibilityChanged(changedView, visibility)
++            if (visibility == VISIBLE) syncTicker() else stopAnimation()
++        }
++
++        private fun syncTicker() {
++            val animate = isAttachedToWindow &&
++                visibility == VISIBLE &&
++                HexDictationMotion.shouldAnimate(KeyMotion.animationsEnabled(), phase)
++            if (!animate) {
++                stopAnimation()
++                return
++            }
++            if (ticker != null) return
++            lastFrameMs = SystemClock.uptimeMillis()
++            ticker = ValueAnimator.ofFloat(0f, 1f).apply {
++                duration = 1000L
++                repeatCount = ValueAnimator.INFINITE
++                addUpdateListener {
++                    if (!KeyMotion.animationsEnabled() || phase == SpeechPhase.Idle) {
++                        stopAnimation()
++                        invalidate()
++                        return@addUpdateListener
++                    }
++                    val now = SystemClock.uptimeMillis()
++                    val dt = ((now - lastFrameMs).coerceIn(0L, 100L)) / 1000f
++                    lastFrameMs = now
++                    phaseSec += dt
++                    for (i in smoothLevels.indices) {
++                        val goal = if (phase == SpeechPhase.Listening) rawLevels[i] else 0f
++                        smoothLevels[i] = HexDictationMotion.smoothLevel(smoothLevels[i], goal, dt)
++                    }
++                    invalidate()
++                }
++                start()
++            }
++        }
++
++        override fun onDraw(canvas: Canvas) {
++            if (width <= 0 || height <= 0) return
++            val density = resources.displayMetrics.density
++            val animated = HexDictationMotion.shouldAnimate(KeyMotion.animationsEnabled(), phase)
++            if (!animated && ticker != null) stopAnimation()
++            val transcribing = phase == SpeechPhase.Transcribing
++            val count = VoiceModeMath.barCount(width / density)
++            val barW = VoiceModeMath.BAR_WIDTH_DP * density
++            val step = width.toFloat() / count
++            val maxHalf = height * 0.44f
++            val cy = height / 2f
++            val radius = barW / 2f
++
++            for (i in 0 until count) {
++                val frac = VoiceModeMath.barHeight(i, count, smoothLevels, animated, phaseSec, transcribing)
++                val half = maxOf(maxHalf * frac, barW * 0.65f)
++                val cx = (i + 0.5f) * step
++                barRect.set(cx - barW / 2f, cy - half, cx + barW / 2f, cy + half)
++                paint.alpha = (165 + (90 * frac).roundToInt()).coerceIn(150, 255)
++                canvas.drawRoundRect(barRect, radius, radius, paint)
++            }
++        }
++    }
++
++    companion object {
++        const val PANEL_BG = 0xFF141416.toInt()
++        private const val CHIP_FILL = 0xFF232327.toInt()
++        private const val CHIP_ACTIVE_FILL = 0xFF2C2C32.toInt()
++        private const val CHIP_PRESSED = 0xFF36363D.toInt()
++        private const val CHIP_OUTLINE = 0xFFFFFFFF.toInt()
++        private const val CHIP_INK = 0xFFF2F2F5.toInt()
++        private const val NOTE_INK = 0xFFB8B8C0.toInt()
++        private const val KEY_FILL = 0xFF26262A.toInt()
++        private const val KEY_PRESSED = 0xFF3A3A40.toInt()
++        private const val KEY_INK = 0xFFF5F5F7.toInt()
++        private const val BAR_FILL = 0xFFECECEF.toInt()
++        private const val BAR_PRESSED = 0xFFD4D4DA.toInt()
++        private const val BAR_INK = 0xFF141416.toInt()
++        private const val CANCEL_FILL = 0xFF2C2C30.toInt()
++        private const val CANCEL_PRESSED = 0xFF404046.toInt()
++        private const val CHECK_FILL = 0xFFFFFFFF.toInt()
++        private const val CHECK_PRESSED = 0xFFDCDCE2.toInt()
++        private const val CHECK_INK = 0xFF141416.toInt()
++        private const val WAVE_WHITE = 0xFFFFFFFF.toInt()
++        private const val CHIP_HEIGHT_DP = 34
++        private const val KEY_WIDTH_DP = 46
++        private const val KEY_HEIGHT_DP = 48
++        private const val KEY_GAP_DP = 6
++        private const val KEY_RADIUS_DP = 12f
++        private const val CIRCLE_DP = 48
++        private const val WAVEFORM_HEIGHT_DP = 52
+     }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt
+new file mode 100644
+index 0000000..9ce3b05
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt
+@@ -0,0 +1,111 @@
++package ly.anoma.hex.keyboard
++
++import kotlin.math.PI
++import kotlin.math.abs
++import kotlin.math.sin
++
++/** Hex+ › Voice mode redesign: pure math for the live bar waveform, profile chip ordering/selection and
++ * Start-in-voice-mode auto-open gating. No Android dependencies so unit tests run directly on the JVM. */
++internal object VoiceModeMath {
++    const val HISTORY_SIZE = 48
++    const val BAR_WIDTH_DP = 2.5f
++    const val BAR_GAP_DP = 3.5f
++    const val MIN_BARS = 12
++    const val MAX_BARS = 64
++
++    // Android InputType bit masks, kept as pure constants for JVM unit tests.
++    private const val TYPE_MASK_CLASS = 0x0000000f
++    private const val TYPE_CLASS_TEXT = 0x00000001
++
++    /** Profile chips in the voice panel's top row: None, Email and Messaging lead, followed by the rest. */
++    val chipOrder: List<ProfileKind> = listOf(
++        ProfileKind.None,
++        ProfileKind.Email,
++        ProfileKind.Messaging,
++        ProfileKind.Work,
++        ProfileKind.Coding,
++        ProfileKind.Browser,
++    )
++
++    /** Number of vertical white bars that fit inside [widthDp] at the reference pitch. */
++    fun barCount(widthDp: Float): Int {
++        if (widthDp <= 0f) return MIN_BARS
++        val pitch = BAR_WIDTH_DP + BAR_GAP_DP
++        return (widthDp / pitch).toInt().coerceIn(MIN_BARS, MAX_BARS)
++    }
++
++    /** Centre-weighted bell curve in [0.30..1.0], taller in the middle and tapering gently toward both buttons. */
++    fun centerEnvelope(u: Float): Float {
++        val clamped = u.coerceIn(0f, 1f)
++        return 0.30f + 0.70f * sin(clamped * PI).toFloat().coerceIn(0f, 1f)
++    }
++
++    /** Normalized height fraction in [0.10..1.0] for bar [index] of [count] given smoothed [levels] (0..1, newest last).
++     * When [animated] is false, returns a calm static symmetric motif independent of [levels] and [phaseSec]. */
++    fun barHeight(
++        index: Int,
++        count: Int,
++        levels: FloatArray,
++        animated: Boolean,
++        phaseSec: Float,
++        transcribing: Boolean,
++    ): Float {
++        if (count <= 0) return 0.12f
++        val u = if (count == 1) 0.5f else index.toFloat() / (count - 1).toFloat()
++        val env = centerEnvelope(u)
++        if (!animated) {
++            return (0.12f + 0.44f * env).coerceIn(0.10f, 1.0f)
++        }
++        if (transcribing) {
++            val pos = (phaseSec * 1.15f) % 1f
++            val dist = minOf(abs(u - pos), 1f - abs(u - pos))
++            val crest = (1f - dist / 0.25f).coerceIn(0f, 1f)
++            return (0.14f + (0.22f + 0.54f * crest) * env).coerceIn(0.10f, 1.0f)
++        }
++        val level = if (levels.isEmpty()) 0f else sampleSymmetric(u, levels)
++        val ripple = 0.86f + 0.14f * sin(phaseSec * 6.0f + index * 0.55f)
++        val energy = (level * ripple).coerceIn(0f, 1f)
++        return (0.10f + 0.90f * energy * env).coerceIn(0.10f, 1.0f)
++    }
++
++    /** Maps bar position [u] (0..1) into [levels] so newest sound sits at the centre and flows outward symmetrically. */
++    private fun sampleSymmetric(u: Float, levels: FloatArray): Float {
++        val distFromCenter = abs(u - 0.5f) * 2f // 0 at center, 1 at edges
++        val idx = ((1f - distFromCenter) * (levels.size - 1)).toInt().coerceIn(0, levels.lastIndex)
++        return levels[idx].coerceIn(0f, 1f)
++    }
++
++    /** Accent tint for each profile chip icon on the dark voice panel. */
++    fun chipIconTint(kind: ProfileKind): Int = when (kind) {
++        ProfileKind.None -> 0xFFA0A0A8.toInt()
++        ProfileKind.Email -> 0xFF4DA3FF.toInt()
++        ProfileKind.Messaging -> 0xFF4DA3FF.toInt()
++        ProfileKind.Work -> 0xFFFFB74D.toInt()
++        ProfileKind.Coding -> 0xFF66BB6A.toInt()
++        ProfileKind.Browser -> 0xFF64B5F6.toInt()
++    }
++
++    /** True when the editor's [inputType] is a standard text field (not number/phone/date pad or TYPE_NULL). */
++    fun acceptsText(inputType: Int): Boolean = (inputType and TYPE_MASK_CLASS) == TYPE_CLASS_TEXT
++
++    /** Hex+ › Start in voice mode: auto-opens only in text fields that are neither password nor no-learning. */
++    fun shouldAutoOpen(
++        startInVoiceMode: Boolean,
++        secure: Boolean,
++        learnsTyping: Boolean,
++        inputType: Int,
++    ): Boolean = startInVoiceMode && !secure && learnsTyping && acceptsText(inputType)
++
++    /** Whether the standalone toolbar Voice button should show: always reachable when voice mode button is enabled
++     * and the tonal tools group is not already displaying StripTool.Voice. */
++    fun showsStandaloneToolbarButton(
++        idle: Boolean,
++        choosing: Boolean,
++        reviewActive: Boolean,
++        chips: Boolean,
++        compact: Boolean,
++        secure: Boolean,
++        voiceModeButton: Boolean,
++        inToolsGroup: Boolean,
++    ): Boolean = idle && !choosing && !reviewActive && !chips && !compact && !secure && voiceModeButton && !inToolsGroup
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index b3d8d07..4247d3a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -398,8 +398,12 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         set(value) { prefs.edit().putBoolean("hexPlusAutoProfiles", value).apply() }
+     /** Hex+ › Voice mode button: a toolbar button that swaps the keys for the voice panel. On by default. */
+     var voiceModeButton: Boolean
+-        get() = prefs.getBoolean("hexPlusVoiceModeButton", true)
+-        set(value) { prefs.edit().putBoolean("hexPlusVoiceModeButton", value).apply() }
++        get() = prefs.getBoolean(VOICE_MODE_BUTTON, true)
++        set(value) { prefs.edit().putBoolean(VOICE_MODE_BUTTON, value).apply() }
++    /** Hex+ › Start in voice mode: open the keyboard in voice mode for text fields (never password or no-learning). Off by default. */
++    var startInVoiceMode: Boolean
++        get() = prefs.getBoolean(START_IN_VOICE_MODE, false)
++        set(value) { prefs.edit().putBoolean(START_IN_VOICE_MODE, value).apply() }
+     /** Hex+ › Typing sounds. */
+     var typingSound: ly.anoma.hex.keyboard.TypingSound
+         get() = ly.anoma.hex.keyboard.TypingSound.of(prefs.getString(ly.anoma.hex.keyboard.TypingSound.PREF, null))
+@@ -564,6 +568,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val VOICE_ONLY = "voiceOnly"
+         const val VOICE_BAR_FROM_MENU = "voiceBarFromMenu"
+         const val VOICE_BAR_FIRST = "voiceBarFirst"
++        const val VOICE_MODE_BUTTON = "hexPlusVoiceModeButton"
++        const val START_IN_VOICE_MODE = "hexPlusStartInVoiceMode"
+         const val HEIGHT = "keyboardHeight"
+         const val HOLD_DELAY = "holdDelay"
+         const val HEX_KEY_LEFT = "hexKeyLeft"
+diff --git a/android/app/src/main/res/drawable/ic_globe.xml b/android/app/src/main/res/drawable/ic_globe.xml
+new file mode 100644
+index 0000000..b591e74
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_globe.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M12,3 A9,9 0 1,0 12,21 A9,9 0 1,0 12,3 Z M3.5,12 L20.5,12 M12,3 C9.2,6.2 9.2,17.8 12,21 M12,3 C14.8,6.2 14.8,17.8 12,21 M5.2,7.5 L18.8,7.5 M5.2,16.5 L18.8,16.5" android:strokeColor="#FFFFFF" android:strokeWidth="1.6" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_profile_browser.xml b/android/app/src/main/res/drawable/ic_profile_browser.xml
+new file mode 100644
+index 0000000..dd77e45
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_profile_browser.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M12,3.5 A8.5,8.5 0 1,0 12,20.5 A8.5,8.5 0 1,0 12,3.5 Z M15.5,8.5 L13.5,13.5 L8.5,15.5 L10.5,10.5 Z" android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_profile_coding.xml b/android/app/src/main/res/drawable/ic_profile_coding.xml
+new file mode 100644
+index 0000000..680d9e6
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_profile_coding.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M8.5,7 L3.5,12 L8.5,17 M15.5,7 L20.5,12 L15.5,17 M13.5,5.5 L10.5,18.5" android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_profile_email.xml b/android/app/src/main/res/drawable/ic_profile_email.xml
+new file mode 100644
+index 0000000..91e6f81
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_profile_email.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M3.5,6.5 L20.5,6.5 C21,6.5 21.5,7 21.5,7.5 L21.5,16.5 C21.5,17 21,17.5 20.5,17.5 L3.5,17.5 C3,17.5 2.5,17 2.5,16.5 L2.5,7.5 C2.5,7 3,6.5 3.5,6.5 Z M3,7.2 L12,13.2 L21,7.2" android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_profile_messaging.xml b/android/app/src/main/res/drawable/ic_profile_messaging.xml
+new file mode 100644
+index 0000000..a0d33f1
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_profile_messaging.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M4,5.5 L20,5.5 C20.8,5.5 21.5,6.2 21.5,7 L21.5,15.5 C21.5,16.3 20.8,17 20,17 L9,17 L4.5,20.5 L4.5,17 L4,17 C3.2,17 2.5,16.3 2.5,15.5 L2.5,7 C2.5,6.2 3.2,5.5 4,5.5 Z" android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_profile_none.xml b/android/app/src/main/res/drawable/ic_profile_none.xml
+new file mode 100644
+index 0000000..ceabdc6
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_profile_none.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M12,3.5 A8.5,8.5 0 1,0 12,20.5 A8.5,8.5 0 1,0 12,3.5 Z M8,12 L16,12" android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/drawable/ic_profile_work.xml b/android/app/src/main/res/drawable/ic_profile_work.xml
+new file mode 100644
+index 0000000..7a57abd
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_profile_work.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M3.5,8 L20.5,8 C21,8 21.5,8.5 21.5,9 L21.5,18.5 C21.5,19 21,19.5 20.5,19.5 L3.5,19.5 C3,19.5 2.5,19 2.5,18.5 L2.5,9 C2.5,8.5 3,8 3.5,8 Z M8.5,8 L8.5,5.5 C8.5,5 9,4.5 9.5,4.5 L14.5,4.5 C15,4.5 15.5,5 15.5,5.5 L15.5,8" android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 1241154..9f5f1dd 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -580,6 +580,9 @@
+     <string name="hexplus_tool_voice" translatable="false">Voice mode</string>
+     <string name="hexplus_voice_mode_button" translatable="false">Voice mode button</string>
+     <string name="hexplus_voice_mode_button_detail" translatable="false">A waveform button in the toolbar swaps the keys for a voice panel; its keyboard button brings them back</string>
++    <string name="hexplus_start_in_voice_mode" translatable="false">Start in voice mode</string>
++    <string name="hexplus_start_in_voice_mode_detail" translatable="false">Open directly in voice mode for text fields (never in password or incognito fields)</string>
++    <string name="hexplus_voice_tap_to_talk" translatable="false">Start dictation</string>
+     <string name="hexplus_profile_auto" translatable="false">Automatic (%1$s)</string>
+     <string name="hexplus_profile_none" translatable="false">None</string>
+     <string name="hexplus_profile_messaging" translatable="false">Messaging</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceModeMathTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceModeMathTest.kt
+new file mode 100644
+index 0000000..5bfcb95
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceModeMathTest.kt
+@@ -0,0 +1,77 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class VoiceModeMathTest {
++    @Test
++    fun barCountClampsAndScalesWithWidth() {
++        assertEquals(VoiceModeMath.MIN_BARS, VoiceModeMath.barCount(0f))
++        assertEquals(VoiceModeMath.MIN_BARS, VoiceModeMath.barCount(40f))
++        assertTrue(VoiceModeMath.barCount(240f) > VoiceModeMath.MIN_BARS)
++        assertEquals(VoiceModeMath.MAX_BARS, VoiceModeMath.barCount(1000f))
++    }
++
++    @Test
++    fun centerEnvelopeIsTallestInMiddle() {
++        val left = VoiceModeMath.centerEnvelope(0f)
++        val mid = VoiceModeMath.centerEnvelope(0.5f)
++        val right = VoiceModeMath.centerEnvelope(1f)
++        assertTrue(mid > left)
++        assertTrue(mid > right)
++        assertEquals(left, right, 0.001f)
++        assertEquals(1.0f, mid, 0.001f)
++    }
++
++    @Test
++    fun waveformReactsToLevelAndIsStaticWhenAnimationsOff() {
++        val quiet = FloatArray(VoiceModeMath.HISTORY_SIZE) { 0f }
++        val loud = FloatArray(VoiceModeMath.HISTORY_SIZE) { 0.9f }
++        val midQuiet = VoiceModeMath.barHeight(16, 32, quiet, animated = true, phaseSec = 1f, transcribing = false)
++        val midLoud = VoiceModeMath.barHeight(16, 32, loud, animated = true, phaseSec = 1f, transcribing = false)
++        assertTrue(midLoud > midQuiet)
++        assertTrue(midLoud in 0.10f..1.0f)
++
++        val staticA = VoiceModeMath.barHeight(16, 32, quiet, animated = false, phaseSec = 0f, transcribing = false)
++        val staticB = VoiceModeMath.barHeight(16, 32, loud, animated = false, phaseSec = 5f, transcribing = true)
++        assertEquals(staticA, staticB, 0.0001f)
++    }
++
++    @Test
++    fun chipOrderStartsWithNoneEmailMessagingAndCoversAllProfiles() {
++        assertEquals(ProfileKind.None, VoiceModeMath.chipOrder[0])
++        assertEquals(ProfileKind.Email, VoiceModeMath.chipOrder[1])
++        assertEquals(ProfileKind.Messaging, VoiceModeMath.chipOrder[2])
++        assertEquals(ProfileKind.entries.toSet(), VoiceModeMath.chipOrder.toSet())
++    }
++
++    @Test
++    fun startInVoiceModeSkipsSecureNoLearningAndNonTextFields() {
++        val textInput = 0x00000001 // TYPE_CLASS_TEXT
++        val numberInput = 0x00000002 // TYPE_CLASS_NUMBER
++        assertTrue(VoiceModeMath.shouldAutoOpen(true, secure = false, learnsTyping = true, inputType = textInput))
++        assertFalse(VoiceModeMath.shouldAutoOpen(false, secure = false, learnsTyping = true, inputType = textInput))
++        assertFalse(VoiceModeMath.shouldAutoOpen(true, secure = true, learnsTyping = true, inputType = textInput))
++        assertFalse(VoiceModeMath.shouldAutoOpen(true, secure = false, learnsTyping = false, inputType = textInput))
++        assertFalse(VoiceModeMath.shouldAutoOpen(true, secure = false, learnsTyping = true, inputType = numberInput))
++        assertFalse(VoiceModeMath.shouldAutoOpen(true, secure = false, learnsTyping = true, inputType = 0))
++    }
++
++    @Test
++    fun standaloneToolbarVoiceButtonShowsWheneverNotInToolsGroup() {
++        assertTrue(VoiceModeMath.showsStandaloneToolbarButton(
++            idle = true, choosing = false, reviewActive = false, chips = false, compact = false,
++            secure = false, voiceModeButton = true, inToolsGroup = false,
++        ))
++        assertFalse(VoiceModeMath.showsStandaloneToolbarButton(
++            idle = true, choosing = false, reviewActive = false, chips = false, compact = false,
++            secure = false, voiceModeButton = true, inToolsGroup = true,
++        ))
++        assertFalse(VoiceModeMath.showsStandaloneToolbarButton(
++            idle = true, choosing = false, reviewActive = false, chips = false, compact = false,
++            secure = true, voiceModeButton = true, inToolsGroup = false,
++        ))
++    }
++}
