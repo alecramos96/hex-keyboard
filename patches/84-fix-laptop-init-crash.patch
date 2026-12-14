@@ -1,0 +1,44 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index d9bce21..559dbce 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -84,6 +84,12 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     private var emojiStrip = 0
+     private var emojiAboveFold = false
+     private val placeTabletop = Runnable { placeTabletop() }
++    // Hex+ › Laptop mode (declared before init, which uses it): Hold to talk below the fold while the phone sits half open like a laptop.
++    private val laptop = LaptopPad(context, ime, paints.stripInk, paints.stripQuiet, paints.hexAccent, paints.background) {
++        laptopDismissed = true; updateLaptop(false)
++    }.apply { visibility = GONE }
++    private var laptopDismissed = false
++    private var laptopPosture = false
+ 
+     init {
+         orientation = VERTICAL
+@@ -116,6 +122,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         addView(menu, indexOfChild(keys), LayoutParams(-1, keys.menuHeight))
+         buildReviewPanel()
+         addView(reviewPanel, LayoutParams(-1, keys.menuHeight))
++        if (!compact) addView(laptop, indexOfChild(keys), LayoutParams(-1, keys.menuHeight))
+         status(SpeechPhase.Idle, context.getString(if (compact) R.string.keyboard_hint_hardware else R.string.keyboard_hint_hold))
+     }
+ 
+@@ -419,18 +426,11 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         val r2 = r.hinge
+         updateLaptop(r.enabled && r2 != null && r2.halfOpened && r2.horizontal)
+     }
+-    // Hex+ › Laptop mode: Hold to talk below the fold while the phone sits half open like a laptop.
+-    private val laptop = LaptopPad(context, ime, paints.stripInk, paints.stripQuiet, paints.hexAccent, paints.background) {
+-        laptopDismissed = true; updateLaptop(false)
+-    }.apply { visibility = GONE }
+-    private var laptopDismissed = false
+-    private var laptopPosture = false
+     private fun updateLaptop(tabletop: Boolean) {
+         if (compact) return
+         if (!tabletop) laptopDismissed = false
+         laptopPosture = tabletop
+         val want = tabletop && ime.feedback.laptopMode && !laptopDismissed && !ime.engine.secure
+-        if (laptop.parent == null) addView(laptop, indexOfChild(keys), LayoutParams(-1, keys.menuHeight))
+         if (want) {
+             if (menu.visibility == VISIBLE || laptop.visibility == VISIBLE) return
+             laptop.layoutParams = (laptop.layoutParams as LayoutParams).apply { height = keys.menuHeight }
