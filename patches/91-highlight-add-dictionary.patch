@@ -1,0 +1,317 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 5860b1d..595b8f9 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 14, 2026", listOf(
++            Item("Highlight any word or words to add them to your personal dictionary from the strip", "Highlight text in any field"),
+             Item("Five more dictation animations (DNA helix, Sonar radar, Spirograph, Sound rain, Gravity orbit) and ten new color palettes", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Eight new dictation animations: Glyph matrix, OP-1 tape, Retro VU, Oscilloscope, Circuit pulse, Braun bars, Liquid metal and Hex pulse", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Return opens the top result in Pixel search (and other search boxes)", "Keyboard › Return key"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 665945e..e8ff458 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -1027,12 +1027,21 @@ class HexKeyboard : InputMethodService() {
+         offerKept()
+         // Hex+ › Undo history: a new field starts with none, and its text is read once the keyboard has shown.
+         resetUndo()
++        clearSelectionDictionary()
+         if (feedback.undoHistory) undoHandler.post(undoIdle)
+     }
+     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
+                                    candidatesStart: Int, candidatesEnd: Int) {
+         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+         engine.updateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd)
++        // Hex+ › Highlight to add to dictionary: offer to add highlighted unknown words after selection settles.
++        main.removeCallbacks(checkSelectionDict)
++        if (newSelStart == newSelEnd) {
++            clearSelectionDictionary()
++        } else if (viewing && capture.phase == SpeechPhase.Idle && !engine.secure &&
++            PrivateSession.allowsLearning(true, privateSession)) {
++            main.postDelayed(checkSelectionDict, SELECTION_DICT_DELAY_MS)
++        }
+         // Hex+ › Undo history: the field changed or its cursor moved; the step ends after a pause (no reading now).
+         if (viewing && feedback.undoHistory) {
+             undoHandler.removeCallbacks(undoIdle)
+@@ -1146,6 +1155,96 @@ class HexKeyboard : InputMethodService() {
+     })
+     // Labs › Keyboard › Learn new words: what this process added, touched only on the words thread.
+     private val added = HashSet<String>()
++    // Hex+ › Highlight to add to dictionary: debounced prompt in the strip when unknown words are highlighted.
++    private var selectionDictNotice: StripNotice? = null
++    private var dismissedSelection: String? = null
++    private val checkSelectionDict = Runnable { offerSelectionDictionary() }
++
++    private fun clearSelectionDictionary() {
++        main.removeCallbacks(checkSelectionDict)
++        dismissedSelection = null
++        val current = selectionDictNotice ?: return
++        selectionDictNotice = null
++        if (view?.shownNotice === current) view?.notice(null)
++    }
++
++    private fun offerSelectionDictionary() {
++        if (!viewing || capture.phase != SpeechPhase.Idle || engine.secure ||
++            !PrivateSession.allowsLearning(true, privateSession)) {
++            clearSelectionDictionary()
++            return
++        }
++        val selected = runCatching { currentInputConnection?.getSelectedText(0)?.toString() }.getOrNull()
++        if (selected.isNullOrBlank() || selected == dismissedSelection) {
++            val current = selectionDictNotice
++            if (current != null && view?.shownNotice === current) view?.notice(null)
++            selectionDictNotice = null
++            return
++        }
++        val candidates = ly.anoma.hex.typing.SelectionDictionary.extract(
++            selected = selected,
++            spells = engine::spellsInDictionary,
++            knows = engine::knowsSelectedWord,
++        )
++        if (candidates.isEmpty()) {
++            val current = selectionDictNotice
++            if (current != null && view?.shownNotice === current) view?.notice(null)
++            selectionDictNotice = null
++            return
++        }
++        val strip = view ?: return
++        if (strip.shownNotice != null && strip.shownNotice !== selectionDictNotice) return
++        val prompt = if (candidates.size == 1) getString(R.string.hexplus_add_word_prompt, candidates[0])
++        else getString(R.string.hexplus_add_words_prompt, candidates.size, candidates.joinToString(", "))
++        val note = StripNotice(
++            text = prompt,
++            dismissLabel = getString(R.string.keyboard_note_dismiss),
++            tap = { addSelectedWords(candidates) },
++            dismiss = { dismissedSelection = selected; selectionDictNotice = null },
++        )
++        selectionDictNotice = note
++        strip.notice(note)
++    }
++
++    private fun addSelectedWords(candidates: List<String>) {
++        selectionDictNotice = null
++        if (!PrivateSession.allowsLearning(true, privateSession) || engine.secure) return
++        val language = engine.activeDictionaryLanguage()
++        words.execute {
++            val saved = ArrayList<Pair<String, String>>(candidates.size)
++            for (word in candidates) {
++                val key = "$language:${word.lowercase()}"
++                if (PersonalDictionary.add(this, word, language)) {
++                    added.add(key)
++                    saved.add(word to key)
++                }
++            }
++            if (saved.isEmpty()) return@execute
++            engine.personalWordsChanged()
++            main.post {
++                val strip = view ?: return@post
++                if (strip.shownNotice != null) return@post
++                val label = if (saved.size == 1) getString(R.string.keyboard_note_learned, saved[0].first)
++                else getString(R.string.hexplus_added_words_note, saved.size)
++                val note = StripNotice(
++                    text = label,
++                    dismissLabel = getString(R.string.keyboard_note_dismiss),
++                    tap = {
++                        words.execute {
++                            for ((word, key) in saved) {
++                                PersonalDictionary.remove(contentResolver, word, language)
++                                added.remove(key)
++                            }
++                            engine.personalWordsChanged()
++                        }
++                    },
++                    dismiss = {},
++                )
++                strip.notice(note)
++                main.postDelayed({ if (view?.shownNotice === note) view?.notice(null) }, LEARNED_NOTICE_MS)
++            }
++        }
++    }
+     /** Labs › Keyboard › Learn new words: [word] joins Android's personal dictionary off the main thread (the content
+      * observer then reads it back), and the strip says so until typing starts; a tap on the line takes it out again. */
+     private fun learnWord(word: String, language: String) {
+@@ -1467,8 +1566,9 @@ class HexKeyboard : InputMethodService() {
+     /** Whether Hex types a physical key into the editor itself: a field the model reads words and corrections for, and
+      * never under the voice bar, which has no text to type into. */
+     private fun typesHardwareKeys() = bar == null && engine.hardwareTyping
+-    override fun onFinishInputView(finishingInput: Boolean) { leaveEditor(finishingInput); super.onFinishInputView(finishingInput) }
++    override fun onFinishInputView(finishingInput: Boolean) { clearSelectionDictionary(); leaveEditor(finishingInput); super.onFinishInputView(finishingInput) }
+     override fun onFinishInput() {
++        clearSelectionDictionary()
+         field.finished(); fieldPackage = null; fieldId = 0
+         leaveEditor(fieldGone = true); inField = false; super.onFinishInput()
+     }
+@@ -1490,6 +1590,7 @@ class HexKeyboard : InputMethodService() {
+         viewing = false; watchClipboard()
+         clipKeeper.stop()
+         ClipboardHistory.changed = null; expiry.removeCallbacks(expire); awaitExpiry(false); undoHandler.removeCallbacks(undoIdle)
++        main.removeCallbacks(checkSelectionDict)
+         bar?.removeCallbacks(pendingLeave)
+         view?.stopPosture(); view?.cancelGestures(); view = null; bar = null; engine.surface = null; capture.close(); super.onDestroy()
+     }
+@@ -1501,6 +1602,8 @@ class HexKeyboard : InputMethodService() {
+         const val KEPT_MS = 120_000L
+         /** Labs › Keyboard › Learn new words' line gives the strip back after this long. */
+         const val LEARNED_NOTICE_MS = 4_000L
++        /** Hex+ › Highlight to add to dictionary: debounce delay while selection handles move. */
++        const val SELECTION_DICT_DELAY_MS = 150L
+         /** Hex+ › AI strip status and undo notice durations. */
+         const val AI_NOTE_MS = 3_500L
+         const val AI_LONG_NOTE_MS = 5_000L
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index bd28e49..d49a72a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -1147,6 +1147,24 @@ internal class KeyboardEngine(
+         add(spelling, w.decoder.model.language)
+     }
+ 
++    /** Hex+ › Highlight to add to dictionary: whether [c] is in the active typing model's alphabet. */
++    fun spellsInDictionary(c: Char): Boolean = word?.decoder?.model?.let { it.code(c) != 0 } ?: true
++
++    /** Hex+ › Highlight to add to dictionary: whether [spelling] is already known in its highlighted form.
++     * Words with internal capitals (e.g. "GitHub", "iOS") are only considered known once stored with that exact
++     * spelling in the personal dictionary. */
++    fun knowsSelectedWord(spelling: String): Boolean {
++        val w = word ?: return false
++        val personal = w.decoder.personal
++        val idx = personal?.index(spelling) ?: -1
++        if (idx >= 0) return personal!!.text(idx) == spelling
++        if (ly.anoma.hex.typing.SelectionDictionary.hasCustomCasing(spelling)) return false
++        return w.knows(spelling)
++    }
++
++    /** Hex+ › Highlight to add to dictionary: active language tag for Android's personal dictionary. */
++    fun activeDictionaryLanguage(): String = word?.decoder?.model?.language ?: typingLanguage() ?: layoutLanguage().layoutCode
++
+     /** A word a pick, autocorrection or swipe commits: with Labs › Keyboard › Smart quotes on, its
+      * straight apostrophes go in as ’ ("don't" becomes "don’t"). Off, it is exactly the text offered. */
+     private fun smartWord(text: String) = if (smartQuotesHere()) SmartQuotes.word(text) else text
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/SelectionDictionary.kt b/android/app/src/main/java/ly/anoma/hex/typing/SelectionDictionary.kt
+new file mode 100644
+index 0000000..3051fdf
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/typing/SelectionDictionary.kt
+@@ -0,0 +1,47 @@
++package ly.anoma.hex.typing
++
++/** Hex+ › Highlight to add to dictionary: extracts valid personal-dictionary words from highlighted text.
++ * Pure Kotlin so it is unit tested without Android. */
++internal object SelectionDictionary {
++    /** Selections longer than this are treated as passages (e.g. Select all), never as dictionary lookups. */
++    const val MAX_SELECTION_CHARS = 160
++    /** Selections with more unknown words than this are treated as passages rather than a dictionary add. */
++    const val MAX_WORDS = 6
++
++    /** True when [word] has uppercase letters after its first character (e.g. "GitHub", "iOS", "NASA"),
++     * which should still be addable to preserve custom casing even if the lowercase spelling is known. */
++    fun hasCustomCasing(word: String): Boolean =
++        word.length > 1 && word.drop(1).any { it.isUpperCase() }
++
++    /** Extracts distinct, valid dictionary words from [selected] that are not yet known by [knows].
++     * Trims surrounding whitespace/punctuation, normalizes smart apostrophes, checks [spells] against the
++     * active typing model's alphabet, and returns an empty list for blank or passage-sized selections. */
++    fun extract(
++        selected: String?,
++        spells: (Char) -> Boolean = { true },
++        knows: (String) -> Boolean = { false },
++    ): List<String> {
++        if (selected.isNullOrBlank() || selected.length > MAX_SELECTION_CHARS) return emptyList()
++        val normalized = selected.replace('\u2019', '\'')
++        val seen = HashSet<String>()
++        val result = ArrayList<String>()
++        var i = 0
++        val n = normalized.length
++        while (i < n) {
++            while (i < n && !normalized[i].isLetter() && normalized[i] != '\'') i++
++            if (i >= n) break
++            val start = i
++            while (i < n && (normalized[i].isLetter() || normalized[i] == '\'')) i++
++            val raw = normalized.substring(start, i).trim('\'')
++            if (raw.length !in 2..TypingWord.MAX_LENGTH) continue
++            if (!raw.first().isLetter() || !raw.last().isLetter()) continue
++            val lower = raw.lowercase()
++            if (lower.any { !spells(it) }) continue
++            if (!seen.add(lower)) continue
++            if (knows(raw)) continue
++            result.add(raw)
++            if (result.size > MAX_WORDS) return emptyList()
++        }
++        return result
++    }
++}
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index d6b22c3..78e4f73 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -944,4 +944,7 @@
+     <string name="hexplus_settings_search_none" translatable="false">No settings match</string>
+     <string name="hexplus_split_dictation_stage" translatable="false">Split dictation stage</string>
+     <string name="hexplus_split_dictation_stage_detail" translatable="false">Show a dictation button in the split keyboard’s centre gap that expands into the dictation animation while you speak</string>
++    <string name="hexplus_add_word_prompt" translatable="false">Add “%1$s” to dictionary</string>
++    <string name="hexplus_add_words_prompt" translatable="false">Add %1$d words to dictionary: %2$s</string>
++    <string name="hexplus_added_words_note" translatable="false">Added %1$d words to dictionary · Tap to undo</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/typing/SelectionDictionaryTest.kt b/android/app/src/test/java/ly/anoma/hex/typing/SelectionDictionaryTest.kt
+new file mode 100644
+index 0000000..ecb5efa
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/typing/SelectionDictionaryTest.kt
+@@ -0,0 +1,54 @@
++package ly.anoma.hex.typing
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class SelectionDictionaryTest {
++    @Test fun extractsSingleWordAndTrimsPunctuation() {
++        assertEquals(listOf("Tailscale"), SelectionDictionary.extract("  \"Tailscale,\" "))
++        assertEquals(listOf("O'Reilly"), SelectionDictionary.extract("O\u2019Reilly."))
++        assertEquals(listOf("don't"), SelectionDictionary.extract("'don't'"))
++    }
++
++    @Test fun extractsMultipleWordsAndDeduplicatesCaseInsensitively() {
++        assertEquals(
++            listOf("Tailscale", "Kubeadm"),
++            SelectionDictionary.extract("Tailscale, Kubeadm & tailscale!"),
++        )
++    }
++
++    @Test fun filtersKnownWordsAndRespectsAlphabet() {
++        val known = setOf("the", "hello")
++        val words = SelectionDictionary.extract(
++            "the Tailscale hello Kubeadm",
++            spells = { it in 'a'..'z' || it == '\'' },
++            knows = { it.lowercase() in known },
++        )
++        assertEquals(listOf("Tailscale", "Kubeadm"), words)
++
++        // Words with characters outside the model alphabet are skipped.
++        assertEquals(
++            listOf("Hex"),
++            SelectionDictionary.extract("café Hex", spells = { it in 'a'..'z' }),
++        )
++    }
++
++    @Test fun rejectsBlankSingleLettersNumbersAndLongPassages() {
++        assertTrue(SelectionDictionary.extract(null).isEmpty())
++        assertTrue(SelectionDictionary.extract("   ").isEmpty())
++        assertTrue(SelectionDictionary.extract("a 123 !@#").isEmpty())
++        assertTrue(SelectionDictionary.extract("one two three four five six seven").isEmpty())
++        assertTrue(SelectionDictionary.extract("a".repeat(SelectionDictionary.MAX_SELECTION_CHARS + 1)).isEmpty())
++    }
++
++    @Test fun detectsCustomCasing() {
++        assertTrue(SelectionDictionary.hasCustomCasing("GitHub"))
++        assertTrue(SelectionDictionary.hasCustomCasing("iOS"))
++        assertTrue(SelectionDictionary.hasCustomCasing("NASA"))
++        assertFalse(SelectionDictionary.hasCustomCasing("Tailscale"))
++        assertFalse(SelectionDictionary.hasCustomCasing("hello"))
++        assertFalse(SelectionDictionary.hasCustomCasing("A"))
++    }
++}
