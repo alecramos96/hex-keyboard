@@ -1,0 +1,2177 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 1cb2b07..16550ed 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -53,6 +53,7 @@ import androidx.compose.ui.text.TextStyle
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.input.KeyboardType
+ import androidx.compose.ui.text.input.PasswordVisualTransformation
++import androidx.compose.ui.text.input.VisualTransformation
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+@@ -371,6 +372,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val aiGeminiFallback = remember(revision) { typing.aiGeminiFallback }
+     var geminiKeyDraft by remember { mutableStateOf(typing.aiGeminiApiKey) }
+     LaunchedEffect(page, aiGeminiFallback) { if (page != Page.Keyboard || !aiGeminiFallback) geminiKeyDraft = typing.aiGeminiApiKey }
++    var klipyKeyDraft by remember { mutableStateOf(typing.klipyApiKey) }
++    var klipyKeyShown by remember { mutableStateOf(false) }
++    LaunchedEffect(page) { if (page != Page.Keyboard) { klipyKeyDraft = typing.klipyApiKey; klipyKeyShown = false } }
+     val localCurrency = remember(revision) { typing.localCurrency }
+     var copied by remember(transcript) { mutableStateOf(false) }
+     // Hex+ › Settings search: the query on Home, the index its results come from, and the row a result opened.
+@@ -734,6 +738,50 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     photoKey) { typing.photoKey = it; photoKey = it }
+                                 Rule(); Entry(stringResource(R.string.hexplus_typing_sound), value = stringResource(typingSound.label),
+                                     action = { open(Page.TypingSounds) })
++                                // Hex+ › KLIPY GIF search: free API key stored only in app preferences (never logged or backed up).
++                                val klipyTitle = stringResource(R.string.hexplus_klipy_api_key)
++                                val klipyDetail = stringResource(R.string.hexplus_klipy_api_key_detail)
++                                val klipyMod = searchable(klipyTitle, klipyDetail)
++                                if (klipyMod != null) {
++                                    Rule()
++                                    val ink = colorResource(R.color.ink)
++                                    Column(klipyMod.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
++                                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
++                                        Label(klipyTitle, size = 16)
++                                        Label(klipyDetail, muted = true, size = 13)
++                                        Row(Modifier.fillMaxWidth().padding(top = 4.dp),
++                                            verticalAlignment = Alignment.CenterVertically) {
++                                            BasicTextField(
++                                                value = klipyKeyDraft,
++                                                onValueChange = {
++                                                    klipyKeyDraft = it
++                                                    typing.klipyApiKey = it.trim()
++                                                },
++                                                singleLine = true,
++                                                visualTransformation = if (klipyKeyShown) VisualTransformation.None else PasswordVisualTransformation(),
++                                                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
++                                                modifier = Modifier.weight(1f),
++                                                textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 15.sp),
++                                                cursorBrush = SolidColor(ink),
++                                                decorationBox = { field ->
++                                                    Box {
++                                                        if (klipyKeyDraft.isEmpty()) Label(stringResource(R.string.hexplus_klipy_api_key_hint), muted = true)
++                                                        field()
++                                                    }
++                                                },
++                                            )
++                                            if (klipyKeyDraft.isNotEmpty()) {
++                                                Action(stringResource(if (klipyKeyShown) R.string.hexplus_klipy_api_key_hide else R.string.hexplus_klipy_api_key_show)) {
++                                                    klipyKeyShown = !klipyKeyShown
++                                                }
++                                                Action(stringResource(R.string.hexplus_gemini_key_clear)) {
++                                                    klipyKeyDraft = ""
++                                                    typing.klipyApiKey = ""
++                                                }
++                                            }
++                                        }
++                                    }
++                                }
+                             }
+                         }
+                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/GifPanelView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/GifPanelView.kt
+new file mode 100644
+index 0000000..8d666da
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/GifPanelView.kt
+@@ -0,0 +1,816 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import android.content.res.ColorStateList
++import android.graphics.Color
++import android.graphics.drawable.GradientDrawable
++import android.graphics.drawable.StateListDrawable
++import android.text.TextUtils
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.View
++import android.view.ViewGroup
++import android.widget.FrameLayout
++import android.widget.HorizontalScrollView
++import android.widget.ImageView
++import android.widget.LinearLayout
++import android.widget.ProgressBar
++import android.widget.ScrollView
++import android.widget.TextView
++import kotlin.math.roundToInt
++import ly.anoma.hex.HexWeights
++import ly.anoma.hex.R
++import ly.anoma.hex.useInter
++
++/** Hex+ › KLIPY GIF search panel: trending feed, search-as-you-type (sharing EmojiQuery key capture),
++ * long-press full-size animated preview overlay, and tap-to-insert (commitContent with link fallback). */
++internal class GifPanelView(
++    context: Context,
++    private val paints: KeyPaints,
++    private val loader: KlipyGifLoader,
++    private val apiKeyProvider: () -> String,
++    private val customerIdProvider: () -> String,
++    private val onBeginTyping: () -> Unit,
++    private val onEndTyping: () -> Unit,
++    private val onPick: (gif: KlipyGif, query: String, done: () -> Unit) -> Unit,
++    private val onCopyLink: (gif: KlipyGif) -> Unit,
++    private val onOpenSettings: () -> Unit,
++    private val onSwitchToEmoji: () -> Unit,
++    private val onClose: () -> Unit,
++    private val onDelete: () -> Unit,
++) : FrameLayout(context) {
++
++    private val density = resources.displayMetrics.density
++    private fun dp(value: Float) = (value * density).roundToInt()
++    private fun dp(value: Int) = (value * density).roundToInt()
++
++    private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
++    private val searchBar = LinearLayout(context)
++    private val queryView = TextView(context)
++    private val caret = View(context)
++    private val hintView = TextView(context)
++    private val clearBtn = FrameLayout(context)
++    private val collapseKeysBtn = FrameLayout(context)
++    private val brandBadge = TextView(context)
++
++    private val bodyHost = FrameLayout(context)
++    private val browseScroll = ScrollView(context)
++    private val browseColumns = LinearLayout(context)
++    private val stripScroll = HorizontalScrollView(context)
++    private val stripRow = LinearLayout(context)
++
++    private val stateOverlay = LinearLayout(context)
++    private val stateSpinner = ProgressBar(context, null, 0, android.R.style.Widget_Material_ProgressBar_Small)
++    private val stateMessage = TextView(context)
++    private val stateAction = TextView(context)
++
++    private val bottomBar = LinearLayout(context)
++
++    // Full-size long-press preview overlay (sits inside the panel — no extra window token issues).
++    private val previewScrim = FrameLayout(context)
++    private val previewImage = ImageView(context)
++    private val previewSpinner = ProgressBar(context, null, 0, android.R.style.Widget_Material_ProgressBar_Small)
++    private val previewTitle = TextView(context)
++    private var previewGif: KlipyGif? = null
++    private var previewPausedTyping = false
++
++    private var typing = false
++    private var currentQuery = ""
++    private var activeKey = ""
++    private var items: MutableList<KlipyGif> = mutableListOf()
++    private var currentPage = 0
++    private var hasNext = false
++    private var loading = false
++    private var generation = 0
++    private var busyPicking = false
++    private var browseColumnCount = 2
++    private val columnLayouts = ArrayList<LinearLayout>()
++    private val columnHeights = IntArray(4)
++
++    private val searchDebounce = Runnable { startFreshLoad(currentQuery) }
++
++    val previewOpen: Boolean get() = previewScrim.visibility == VISIBLE
++
++    init {
++        setBackgroundColor(paints.background)
++        buildSearchBar()
++        buildBody()
++        buildBottomBar()
++        buildPreviewOverlay()
++
++        content.addView(searchBar, LinearLayout.LayoutParams(-1, dp(SEARCH_BAR_DP)))
++        content.addView(bodyHost, LinearLayout.LayoutParams(-1, 0, 1f))
++        content.addView(bottomBar, LinearLayout.LayoutParams(-1, dp(BOTTOM_BAR_DP)))
++        addView(content, LayoutParams(-1, -1))
++        addView(previewScrim, LayoutParams(-1, -1))
++    }
++
++    private fun pillDrawable(fill: Int, pressed: Int, radius: Float) = StateListDrawable().apply {
++        addState(
++            intArrayOf(android.R.attr.state_pressed),
++            GradientDrawable().apply { setColor(pressed); cornerRadius = radius },
++        )
++        addState(
++            intArrayOf(),
++            GradientDrawable().apply { setColor(fill); cornerRadius = radius },
++        )
++    }
++
++    private fun buildSearchBar() {
++        searchBar.apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(8), dp(4), dp(8), dp(4))
++        }
++        val pill = LinearLayout(context).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(12), 0, dp(4), 0)
++            background = GradientDrawable().apply {
++                cornerRadius = dp(18f).toFloat()
++                setColor(paints.stripKey)
++            }
++            isFocusable = true
++            contentDescription = context.getString(R.string.hexplus_gif_search_hint)
++            setOnClickListener { if (!typing) onBeginTyping() }
++        }
++        pill.addView(
++            ImageView(context).apply {
++                setImageResource(R.drawable.ic_action_search)
++                imageTintList = ColorStateList.valueOf(paints.stripQuiet)
++                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
++            },
++            LinearLayout.LayoutParams(dp(18), dp(18)),
++        )
++        queryView.apply {
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f)
++            useInter(450)
++            setTextColor(paints.stripInk)
++            maxLines = 1
++            ellipsize = TextUtils.TruncateAt.START
++            includeFontPadding = false
++        }
++        caret.apply {
++            setBackgroundColor(paints.hexAccent.fill)
++            visibility = GONE
++        }
++        hintView.apply {
++            text = context.getString(R.string.hexplus_gif_search_hint)
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f)
++            useInter(450)
++            setTextColor(paints.stripQuiet)
++            maxLines = 1
++            includeFontPadding = false
++        }
++        pill.addView(queryView, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
++        pill.addView(caret, LinearLayout.LayoutParams(dp(1.5f), dp(18f)).apply { marginStart = dp(1) })
++        pill.addView(hintView, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(1) })
++        pill.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
++
++        clearBtn.apply {
++            contentDescription = context.getString(R.string.hexplus_menu_search_clear)
++            isFocusable = true
++            visibility = GONE
++            setOnClickListener { clearQuery() }
++            addView(
++                ImageView(context).apply {
++                    setImageResource(R.drawable.ic_cancel)
++                    imageTintList = ColorStateList.valueOf(paints.stripQuiet)
++                },
++                LayoutParams(dp(16), dp(16), Gravity.CENTER),
++            )
++        }
++        pill.addView(clearBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
++
++        collapseKeysBtn.apply {
++            contentDescription = context.getString(R.string.hexplus_gif_browse)
++            isFocusable = true
++            visibility = GONE
++            setOnClickListener { onEndTyping() }
++            addView(
++                ImageView(context).apply {
++                    setImageResource(R.drawable.ic_arrow_down)
++                    imageTintList = ColorStateList.valueOf(paints.stripQuiet)
++                },
++                LayoutParams(dp(18), dp(18), Gravity.CENTER),
++            )
++        }
++        pill.addView(collapseKeysBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
++
++        brandBadge.apply {
++            text = context.getString(R.string.hexplus_klipy_brand)
++            useInter(HexWeights.FUNCTION)
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
++            setTextColor(paints.stripQuiet)
++            includeFontPadding = false
++            setPadding(dp(8), dp(4), dp(8), dp(4))
++            background = GradientDrawable().apply {
++                cornerRadius = dp(10f).toFloat()
++                setColor(paints.stripTonal)
++            }
++        }
++        searchBar.addView(pill, LinearLayout.LayoutParams(0, dp(36), 1f))
++        searchBar.addView(brandBadge, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
++    }
++
++    private fun buildBody() {
++        browseColumns.apply {
++            orientation = LinearLayout.HORIZONTAL
++            setPadding(dp(6), dp(4), dp(6), dp(6))
++        }
++        browseScroll.apply {
++            isFillViewport = true
++            overScrollMode = OVER_SCROLL_NEVER
++            addView(browseColumns, LayoutParams(-1, -2))
++            setOnScrollChangeListener { v, _, scrollY, _, _ ->
++                val sv = v as ScrollView
++                val child = sv.getChildAt(0) ?: return@setOnScrollChangeListener
++                if (hasNext && !loading && scrollY + sv.height >= child.height - dp(240)) {
++                    loadNextPage()
++                }
++            }
++        }
++
++        stripRow.apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(6), dp(2), dp(6), dp(2))
++        }
++        stripScroll.apply {
++            isHorizontalScrollBarEnabled = false
++            overScrollMode = OVER_SCROLL_NEVER
++            visibility = GONE
++            addView(stripRow, LayoutParams(-2, -1))
++            setOnScrollChangeListener { v, scrollX, _, _, _ ->
++                val hsv = v as HorizontalScrollView
++                val child = hsv.getChildAt(0) ?: return@setOnScrollChangeListener
++                if (hasNext && !loading && scrollX + hsv.width >= child.width - dp(240)) {
++                    loadNextPage()
++                }
++            }
++        }
++
++        stateOverlay.apply {
++            orientation = LinearLayout.VERTICAL
++            gravity = Gravity.CENTER
++            setPadding(dp(20), dp(10), dp(20), dp(10))
++            visibility = GONE
++        }
++        stateMessage.apply {
++            useInter(450)
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
++            setTextColor(paints.stripQuiet)
++            gravity = Gravity.CENTER
++        }
++        stateAction.apply {
++            useInter(HexWeights.CORRECTION)
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
++            setTextColor(paints.hexAccent.ink)
++            gravity = Gravity.CENTER
++            includeFontPadding = false
++            isFocusable = true
++            setPadding(dp(16), dp(9), dp(16), dp(9))
++            background = pillDrawable(paints.hexAccent.fill, paints.hexAccent.pressed, dp(18f).toFloat())
++            visibility = GONE
++        }
++        stateOverlay.addView(stateSpinner, LinearLayout.LayoutParams(-2, -2))
++        stateOverlay.addView(stateMessage, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
++        stateOverlay.addView(stateAction, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10) })
++
++        bodyHost.addView(browseScroll, LayoutParams(-1, -1))
++        bodyHost.addView(stripScroll, LayoutParams(-1, -1))
++        bodyHost.addView(stateOverlay, LayoutParams(-1, -1))
++    }
++
++    private fun buildBottomBar() {
++        bottomBar.apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(6), dp(4), dp(6), dp(4))
++        }
++        fun navButton(label: String, desc: String, active: Boolean = false, onClick: () -> Unit): TextView =
++            TextView(context).apply {
++                text = label
++                contentDescription = desc
++                useInter(if (active) HexWeights.CORRECTION else HexWeights.FUNCTION)
++                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
++                setTextColor(if (active) paints.hexAccent.ink else paints.stripInk)
++                gravity = Gravity.CENTER
++                includeFontPadding = false
++                isFocusable = true
++                background = if (active) {
++                    pillDrawable(paints.hexAccent.fill, paints.hexAccent.pressed, dp(16f).toFloat())
++                } else {
++                    pillDrawable(paints.modifier, paints.pressed, dp(12f).toFloat())
++                }
++                setOnClickListener { onClick() }
++            }
++
++        val abcBtn = navButton(
++            context.getString(R.string.keyboard_letters_label),
++            context.getString(R.string.keyboard_letters),
++        ) { onClose() }
++        val emojiBtn = FrameLayout(context).apply {
++            isFocusable = true
++            contentDescription = context.getString(R.string.keyboard_emoji)
++            background = pillDrawable(paints.stripTonal, paints.stripPressed, dp(16f).toFloat())
++            setOnClickListener { onSwitchToEmoji() }
++            addView(
++                ImageView(context).apply {
++                    setImageResource(R.drawable.ic_emoji)
++                    imageTintList = ColorStateList.valueOf(paints.stripInk)
++                },
++                LayoutParams(dp(20), dp(20), Gravity.CENTER),
++            )
++        }
++        val gifActiveTab = navButton(
++            context.getString(R.string.hexplus_gif_tab),
++            context.getString(R.string.hexplus_gif_tab),
++            active = true,
++        ) {
++            if (currentQuery.isNotEmpty()) clearQuery() else browseScroll.smoothScrollTo(0, 0)
++        }
++        val deleteBtn = FrameLayout(context).apply {
++            isFocusable = true
++            contentDescription = context.getString(R.string.keyboard_delete)
++            background = pillDrawable(paints.modifier, paints.pressed, dp(12f).toFloat())
++            setOnClickListener { onDelete() }
++            addView(
++                ImageView(context).apply {
++                    setImageResource(R.drawable.ic_delete)
++                    imageTintList = ColorStateList.valueOf(paints.modifierInk)
++                },
++                LayoutParams(dp(20), dp(20), Gravity.CENTER),
++            )
++        }
++
++        bottomBar.addView(abcBtn, LinearLayout.LayoutParams(dp(56), dp(36)))
++        bottomBar.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
++        bottomBar.addView(emojiBtn, LinearLayout.LayoutParams(dp(56), dp(36)).apply { marginEnd = dp(8) })
++        bottomBar.addView(gifActiveTab, LinearLayout.LayoutParams(dp(56), dp(36)))
++        bottomBar.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
++        bottomBar.addView(deleteBtn, LinearLayout.LayoutParams(dp(56), dp(36)))
++    }
++
++    private fun buildPreviewOverlay() {
++        previewScrim.apply {
++            setBackgroundColor(Color.argb(185, 0, 0, 0))
++            visibility = GONE
++            isClickable = true
++            isFocusable = true
++            setOnClickListener { dismissPreview() }
++        }
++        val card = LinearLayout(context).apply {
++            orientation = LinearLayout.VERTICAL
++            gravity = Gravity.CENTER_HORIZONTAL
++            setPadding(dp(12), dp(10), dp(12), dp(10))
++            background = GradientDrawable().apply {
++                cornerRadius = dp(16f).toFloat()
++                setColor(paints.background)
++            }
++            isClickable = true
++        }
++        val mediaBox = FrameLayout(context).apply {
++            background = GradientDrawable().apply {
++                cornerRadius = dp(12f).toFloat()
++                setColor(paints.stripKey)
++            }
++            clipToOutline = true
++        }
++        previewImage.apply {
++            scaleType = ImageView.ScaleType.FIT_CENTER
++            adjustViewBounds = true
++        }
++        mediaBox.addView(previewImage, LayoutParams(-1, -1, Gravity.CENTER))
++        mediaBox.addView(previewSpinner, LayoutParams(-2, -2, Gravity.CENTER))
++
++        previewTitle.apply {
++            useInter(450)
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
++            setTextColor(paints.stripQuiet)
++            maxLines = 1
++            ellipsize = TextUtils.TruncateAt.END
++            gravity = Gravity.CENTER
++            visibility = GONE
++        }
++
++        val actions = LinearLayout(context).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER
++        }
++        fun actionPill(labelRes: Int, accent: Boolean, onClick: () -> Unit) = TextView(context).apply {
++            text = context.getString(labelRes)
++            useInter(if (accent) HexWeights.CORRECTION else HexWeights.FUNCTION)
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
++            setTextColor(if (accent) paints.hexAccent.ink else paints.stripInk)
++            gravity = Gravity.CENTER
++            includeFontPadding = false
++            isFocusable = true
++            setPadding(dp(14), dp(8), dp(14), dp(8))
++            background = if (accent) {
++                pillDrawable(paints.hexAccent.fill, paints.hexAccent.pressed, dp(18f).toFloat())
++            } else {
++                pillDrawable(paints.stripTonal, paints.stripPressed, dp(18f).toFloat())
++            }
++            setOnClickListener { onClick() }
++        }
++        actions.addView(
++            actionPill(R.string.hexplus_gif_preview_close, accent = false) { dismissPreview() },
++            LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(8) },
++        )
++        actions.addView(
++            actionPill(R.string.hexplus_gif_copy_link, accent = false) {
++                val g = previewGif ?: return@actionPill
++                dismissPreview()
++                onCopyLink(g)
++            },
++            LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(8) },
++        )
++        actions.addView(
++            actionPill(R.string.hexplus_gif_send, accent = true) {
++                val g = previewGif ?: return@actionPill
++                dismissPreview()
++                pickGif(g)
++            },
++            LinearLayout.LayoutParams(-2, dp(36)),
++        )
++
++        card.addView(mediaBox, LinearLayout.LayoutParams(-1, 0, 1f))
++        card.addView(previewTitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
++        card.addView(actions, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
++        previewScrim.addView(
++            card,
++            LayoutParams(-1, -1, Gravity.CENTER).apply {
++                val m = dp(12)
++                setMargins(m, m, m, m)
++            },
++        )
++    }
++
++    /** Called each time the GIF panel opens; refreshes immediately if the API key changed or list is empty. */
++    fun onOpened(browseHeightPx: Int, bottomHeightPx: Int) {
++        dismissPreview()
++        setTypingMode(false, browseHeightPx, bottomHeightPx)
++        val key = apiKeyProvider().trim()
++        if (key.isEmpty()) {
++            activeKey = ""
++            items.clear()
++            renderAll()
++            showNoKeyState()
++            return
++        }
++        if (key != activeKey || items.isEmpty()) {
++            activeKey = key
++            startFreshLoad(currentQuery)
++        } else {
++            renderAll()
++        }
++    }
++
++    /** Stops animations and cancels pending debounced searches when panel closes. */
++    fun onClosed() {
++        removeCallbacks(searchDebounce)
++        dismissPreview()
++        stopAllAnimations(browseColumns)
++        stopAllAnimations(stripRow)
++    }
++
++    /** Switches between full browse grid (keys hidden) and compact typing strip (keys visible underneath). */
++    fun setTypingMode(on: Boolean, panelHeightPx: Int, bottomHeightPx: Int) {
++        typing = on
++        caret.visibility = if (on) VISIBLE else GONE
++        collapseKeysBtn.visibility = if (on) VISIBLE else GONE
++        bottomBar.visibility = if (on) GONE else VISIBLE
++        bottomBar.layoutParams = (bottomBar.layoutParams as LinearLayout.LayoutParams).apply {
++            height = bottomHeightPx
++        }
++        browseScroll.visibility = if (on) GONE else VISIBLE
++        stripScroll.visibility = if (on) VISIBLE else GONE
++        layoutParams = (layoutParams ?: LayoutParams(-1, panelHeightPx)).also { it.height = panelHeightPx }
++        updateQueryChrome()
++        if (activeKey.isNotEmpty()) renderAll()
++    }
++
++    /** Updates the search query as the user types on the keyboard keys. */
++    fun onQueryChanged(text: String) {
++        if (text == currentQuery) return
++        currentQuery = text
++        updateQueryChrome()
++        removeCallbacks(searchDebounce)
++        if (apiKeyProvider().trim().isEmpty()) {
++            showNoKeyState()
++            return
++        }
++        val delay = if (text.isBlank()) 0L else SEARCH_DEBOUNCE_MS
++        postDelayed(searchDebounce, delay)
++    }
++
++    fun dismissPreview() {
++        if (previewScrim.visibility != VISIBLE) return
++        loader.stopDrawable(previewImage.drawable)
++        previewImage.setImageDrawable(null)
++        previewGif = null
++        previewScrim.visibility = GONE
++        if (previewPausedTyping) {
++            previewPausedTyping = false
++            onBeginTyping()
++        }
++    }
++
++    private fun clearQuery() {
++        if (currentQuery.isEmpty()) return
++        currentQuery = ""
++        updateQueryChrome()
++        removeCallbacks(searchDebounce)
++        if (typing) {
++            // Re-sync EmojiQuery by ending and re-starting typing if needed, or just clear search text.
++            onEndTyping()
++            onBeginTyping()
++        }
++        startFreshLoad("")
++    }
++
++    private fun updateQueryChrome() {
++        queryView.text = currentQuery
++        hintView.visibility = if (currentQuery.isEmpty()) VISIBLE else GONE
++        clearBtn.visibility = if (currentQuery.isNotEmpty()) VISIBLE else GONE
++    }
++
++    private fun startFreshLoad(query: String) {
++        val key = apiKeyProvider().trim()
++        if (key.isEmpty()) {
++            activeKey = ""
++            items.clear()
++            renderAll()
++            showNoKeyState()
++            return
++        }
++        activeKey = key
++        generation++
++        val token = generation
++        loading = true
++        currentPage = 0
++        hasNext = false
++        items.clear()
++        renderAll()
++        showLoadingState()
++        val cid = customerIdProvider()
++        loader.runApi {
++            val res = if (query.isBlank()) {
++                KlipyGifClient.fetchTrending(key, page = 1, customerId = cid)
++            } else {
++                KlipyGifClient.fetchSearch(key, query = query, page = 1, customerId = cid)
++            }
++            post { applyPageResult(token, reset = true, result = res) }
++        }
++    }
++
++    private fun loadNextPage() {
++        if (loading || !hasNext) return
++        val key = apiKeyProvider().trim()
++        if (key.isEmpty()) return
++        val nextPage = currentPage + 1
++        val token = generation
++        val query = currentQuery
++        loading = true
++        val cid = customerIdProvider()
++        loader.runApi {
++            val res = if (query.isBlank()) {
++                KlipyGifClient.fetchTrending(key, page = nextPage, customerId = cid)
++            } else {
++                KlipyGifClient.fetchSearch(key, query = query, page = nextPage, customerId = cid)
++            }
++            post { applyPageResult(token, reset = false, result = res) }
++        }
++    }
++
++    private fun applyPageResult(token: Int, reset: Boolean, result: KlipyResult) {
++        if (token != generation) return
++        loading = false
++        when (result) {
++            is KlipyResult.Ok -> {
++                currentPage = result.page.page
++                hasNext = result.page.hasNext
++                if (reset) {
++                    items.clear()
++                    items.addAll(result.page.items)
++                    renderAll()
++                    browseScroll.scrollTo(0, 0)
++                    stripScroll.scrollTo(0, 0)
++                } else {
++                    val startIndex = items.size
++                    val seen = items.mapTo(HashSet()) { it.id }
++                    val added = result.page.items.filter { seen.add(it.id) }
++                    items.addAll(added)
++                    if (added.isNotEmpty()) appendItems(added, startIndex)
++                }
++                if (items.isEmpty()) {
++                    showEmptyState()
++                } else {
++                    stateOverlay.visibility = GONE
++                }
++            }
++            is KlipyResult.Error -> {
++                if (items.isEmpty()) {
++                    when (result.code) {
++                        KlipyGifClient.ERROR_NO_KEY -> showNoKeyState()
++                        KlipyGifClient.ERROR_AUTH -> showErrorState(R.string.hexplus_gif_error_auth, openSettings = true)
++                        KlipyGifClient.ERROR_RATE_LIMIT -> showErrorState(R.string.hexplus_gif_error_rate, openSettings = false)
++                        else -> showErrorState(R.string.hexplus_gif_error_network, openSettings = false)
++                    }
++                }
++            }
++        }
++    }
++
++    private fun showNoKeyState() {
++        stateSpinner.visibility = GONE
++        stateMessage.text = context.getString(R.string.hexplus_gif_no_key)
++        stateAction.text = context.getString(R.string.hexplus_gif_open_settings)
++        stateAction.visibility = VISIBLE
++        stateAction.setOnClickListener { onOpenSettings() }
++        stateOverlay.visibility = VISIBLE
++    }
++
++    private fun showLoadingState() {
++        stateSpinner.visibility = VISIBLE
++        stateMessage.text = context.getString(R.string.hexplus_gif_loading)
++        stateAction.visibility = GONE
++        stateOverlay.visibility = VISIBLE
++    }
++
++    private fun showEmptyState() {
++        stateSpinner.visibility = GONE
++        stateMessage.text = context.getString(R.string.hexplus_gif_empty)
++        stateAction.visibility = GONE
++        stateOverlay.visibility = VISIBLE
++    }
++
++    private fun showErrorState(msgRes: Int, openSettings: Boolean) {
++        stateSpinner.visibility = GONE
++        stateMessage.text = context.getString(msgRes)
++        stateAction.visibility = VISIBLE
++        if (openSettings) {
++            stateAction.text = context.getString(R.string.hexplus_gif_open_settings)
++            stateAction.setOnClickListener { onOpenSettings() }
++        } else {
++            stateAction.text = context.getString(R.string.hexplus_gif_retry)
++            stateAction.setOnClickListener { startFreshLoad(currentQuery) }
++        }
++        stateOverlay.visibility = VISIBLE
++    }
++
++    private fun renderAll() {
++        stopAllAnimations(browseColumns)
++        stopAllAnimations(stripRow)
++        browseColumns.removeAllViews()
++        stripRow.removeAllViews()
++        columnLayouts.clear()
++        if (items.isEmpty()) return
++
++        if (typing) {
++            appendToStrip(items)
++        } else {
++            val widthDp = resources.displayMetrics.widthPixels / density
++            browseColumnCount = if (widthDp >= 560f) 3 else 2
++            for (i in 0 until browseColumnCount) {
++                columnHeights[i] = 0
++                val col = LinearLayout(context).apply {
++                    orientation = LinearLayout.VERTICAL
++                    setPadding(dp(3), 0, dp(3), 0)
++                }
++                columnLayouts.add(col)
++                browseColumns.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
++            }
++            appendToBrowse(items)
++        }
++    }
++
++    private fun appendItems(added: List<KlipyGif>, @Suppress("UNUSED_PARAMETER") startIndex: Int) {
++        if (typing) appendToStrip(added) else appendToBrowse(added)
++    }
++
++    private fun appendToBrowse(list: List<KlipyGif>) {
++        if (columnLayouts.isEmpty()) return
++        val colWidthPx = ((resources.displayMetrics.widthPixels - dp(12)) / browseColumnCount - dp(6))
++            .coerceAtLeast(dp(110))
++        for (gif in list) {
++            var targetCol = 0
++            for (i in 1 until browseColumnCount) {
++                if (columnHeights[i] < columnHeights[targetCol]) targetCol = i
++            }
++            val ratio = if (gif.thumbWidth > 0 && gif.thumbHeight > 0) {
++                (gif.thumbHeight.toFloat() / gif.thumbWidth.toFloat()).coerceIn(0.55f, 1.45f)
++            } else {
++                0.75f
++            }
++            val tileHeight = (colWidthPx * ratio).roundToInt().coerceIn(dp(72), dp(190))
++            columnHeights[targetCol] += tileHeight + dp(6)
++            val tile = buildTile(gif, widthPx = LinearLayout.LayoutParams.MATCH_PARENT, heightPx = tileHeight, maxDecodePx = colWidthPx)
++            columnLayouts[targetCol].addView(
++                tile,
++                LinearLayout.LayoutParams(-1, tileHeight).apply { bottomMargin = dp(6) },
++            )
++        }
++    }
++
++    private fun appendToStrip(list: List<KlipyGif>) {
++        val tileHeight = (bodyHost.height.takeIf { it > dp(48) } ?: dp(92)) - dp(6)
++        for (gif in list) {
++            val ratio = if (gif.thumbWidth > 0 && gif.thumbHeight > 0) {
++                (gif.thumbWidth.toFloat() / gif.thumbHeight.toFloat()).coerceIn(0.75f, 1.75f)
++            } else {
++                1.25f
++            }
++            val tileWidth = (tileHeight * ratio).roundToInt().coerceIn(dp(76), dp(170))
++            val tile = buildTile(gif, widthPx = tileWidth, heightPx = tileHeight, maxDecodePx = tileWidth)
++            stripRow.addView(
++                tile,
++                LinearLayout.LayoutParams(tileWidth, tileHeight).apply { marginEnd = dp(6) },
++            )
++        }
++    }
++
++    private fun buildTile(gif: KlipyGif, widthPx: Int, heightPx: Int, maxDecodePx: Int): FrameLayout {
++        val tile = FrameLayout(context).apply {
++            background = GradientDrawable().apply {
++                cornerRadius = dp(10f).toFloat()
++                setColor(paints.stripKey)
++            }
++            clipToOutline = true
++            isFocusable = true
++            contentDescription = gif.title.ifBlank { context.getString(R.string.hexplus_gif_tab) }
++        }
++        val image = ImageView(context).apply {
++            scaleType = ImageView.ScaleType.CENTER_CROP
++        }
++        val busySpinner = ProgressBar(context, null, 0, android.R.style.Widget_Material_ProgressBar_Small).apply {
++            visibility = GONE
++        }
++        tile.addView(image, LayoutParams(if (widthPx > 0) widthPx else -1, heightPx))
++        tile.addView(busySpinner, LayoutParams(-2, -2, Gravity.CENTER))
++        loader.loadInto(image, gif.thumbUrl, blurPreview = gif.blurPreview, maxWidthPx = maxDecodePx)
++
++        tile.setOnClickListener {
++            if (busyPicking) return@setOnClickListener
++            busySpinner.visibility = VISIBLE
++            pickGif(gif) { busySpinner.visibility = GONE }
++        }
++        tile.setOnLongClickListener {
++            showPreview(gif, image.drawable)
++            true
++        }
++        return tile
++    }
++
++    private fun pickGif(gif: KlipyGif, done: (() -> Unit)? = null) {
++        if (busyPicking) return
++        busyPicking = true
++        onPick(gif, currentQuery) {
++            busyPicking = false
++            done?.invoke()
++        }
++    }
++
++    private fun showPreview(gif: KlipyGif, existingDrawable: android.graphics.drawable.Drawable?) {
++        if (typing) {
++            previewPausedTyping = true
++            onEndTyping()
++        } else {
++            previewPausedTyping = false
++        }
++        previewGif = gif
++        previewTitle.text = gif.title
++        previewTitle.visibility = if (gif.title.isNotBlank()) VISIBLE else GONE
++        previewScrim.visibility = VISIBLE
++        previewSpinner.visibility = VISIBLE
++        if (existingDrawable != null) {
++            previewImage.setImageDrawable(existingDrawable.constantState?.newDrawable(resources) ?: existingDrawable)
++        } else {
++            previewImage.setImageBitmap(loader.decodeBlurPreview(gif.blurPreview))
++        }
++        loader.loadInto(
++            target = previewImage,
++            url = gif.fullUrl,
++            blurPreview = gif.blurPreview,
++            keepExistingWhileLoading = existingDrawable != null,
++        ) {
++            previewSpinner.visibility = GONE
++        }
++    }
++
++    private fun stopAllAnimations(group: ViewGroup) {
++        for (i in 0 until group.childCount) {
++            when (val child = group.getChildAt(i)) {
++                is ImageView -> loader.stopDrawable(child.drawable)
++                is ViewGroup -> stopAllAnimations(child)
++            }
++        }
++    }
++
++    companion object {
++        const val SEARCH_BAR_DP = 46f
++        const val BOTTOM_BAR_DP = 48f
++        private const val SEARCH_DEBOUNCE_MS = 280L
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 6b949bf..665945e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -266,6 +266,43 @@ class HexKeyboard : InputMethodService() {
+     /** Hex+ › Photo button in toolbar: the strip's tools group carries the photo picker (on by default). */
+     internal fun showsPhotoTool(): Boolean =
+         PhotoKey.shows(enabled = feedback.photoTool, secure = engine.secure)
++    /** Hex+ › KLIPY GIF search: available on every non-password field. */
++    internal fun showsGifTool(): Boolean = !engine.secure
++    private var gifLoaderInstance: KlipyGifLoader? = null
++    internal fun klipyGifLoader(): KlipyGifLoader =
++        gifLoaderInstance ?: KlipyGifLoader(this).also { gifLoaderInstance = it }
++    /** Hex+ › KLIPY GIF search: inserts via commitContent (image/gif), falling back to copying the GIF link. */
++    internal fun insertGif(gif: KlipyGif, query: String, onDone: () -> Unit) {
++        if (engine.secure) { onDone(); return }
++        klipyGifLoader().insertOrCopy(
++            gif = gif,
++            editor = currentInputEditorInfo,
++            connection = currentInputConnection,
++            apiKey = feedback.klipyApiKey,
++            customerId = feedback.klipyCustomerId(),
++            query = query,
++        ) { outcome ->
++            onDone()
++            when (outcome) {
++                GifInsertOutcome.Committed -> {
++                    view?.closeGif()
++                    engine.letters()
++                }
++                GifInsertOutcome.CopiedLink -> {
++                    android.widget.Toast.makeText(this, R.string.hexplus_gif_link_copied, android.widget.Toast.LENGTH_SHORT).show()
++                }
++                GifInsertOutcome.Failed -> Unit
++            }
++        }
++    }
++    /** Hex+ › KLIPY GIF search: copies a GIF's direct link to the clipboard. */
++    internal fun copyGifLink(gif: KlipyGif) {
++        if (engine.secure) return
++        if (klipyGifLoader().copyLink(gif.shareUrl)) {
++            klipyGifLoader().fireShare(feedback.klipyApiKey, gif.slug, feedback.klipyCustomerId(), "")
++            android.widget.Toast.makeText(this, R.string.hexplus_gif_link_copied, android.widget.Toast.LENGTH_SHORT).show()
++        }
++    }
+     /** Hex+ › Photo picker: Android's photo picker, then the picked photo goes into the field like a screenshot. */
+     internal fun pickPhoto() {
+         if (engine.secure) return
+@@ -1366,10 +1403,15 @@ class HexKeyboard : InputMethodService() {
+         if (fieldGone) capture.leave() else finishSpeech()
+         if (kept?.offered == true) { dropKept(); view?.notice(null) }
+     }
+-    // Labs › Keyboard › Emoji search: Back while it is open leaves the search and the panel for the letters, typing into
+-    // the field again, instead of hiding the keyboard. Android 13 and later deliver Back to the keyboard's window as a
+-    // back callback, held only while the search is open; Android 12 sends the key.
+-    private fun leaveEmojiSearch() { view?.closeEmoji(); engine.letters() }
++    // Labs › Keyboard › Emoji search & Hex+ › GIF search: Back dismisses preview, ends search typing, or closes panel.
++    private fun leaveEmojiSearch() {
++        val v = view
++        when {
++            v?.gifPreviewOpen == true -> v.dismissGifPreview()
++            v?.searchingGif == true -> v.endGifSearch()
++            else -> { v?.closeEmoji(); v?.closeGif(); engine.letters() }
++        }
++    }
+     private val searchBack: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+         android.window.OnBackInvokedCallback { leaveEmojiSearch() } else null
+     internal fun emojiSearchOpen(open: Boolean) {
+@@ -1379,8 +1421,10 @@ class HexKeyboard : InputMethodService() {
+         if (open) dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
+         else dispatcher.unregisterOnBackInvokedCallback(callback)
+     }
++    private fun interceptsPanelBack(): Boolean =
++        view?.searchingEmoji == true || view?.searchingGif == true || view?.gifPreviewOpen == true
+     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+-        if (keyCode == KeyEvent.KEYCODE_BACK && view?.searchingEmoji == true) { event.startTracking(); return true }
++        if (keyCode == KeyEvent.KEYCODE_BACK && interceptsPanelBack()) { event.startTracking(); return true }
+         // Labs › Keyboard › Hardware keyboard: Ctrl+Space dictates and, in a field Hex can correct, letters, spaces and
+         // marks are typed through its own model; every other key stays the app's. The lab off, no key is looked at.
+         if (keysOfHardwareKeyboard()) {
+@@ -1410,7 +1454,7 @@ class HexKeyboard : InputMethodService() {
+         return super.onKeyDown(keyCode, event)
+     }
+     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+-        if (keyCode == KeyEvent.KEYCODE_BACK && view?.searchingEmoji == true) {
++        if (keyCode == KeyEvent.KEYCODE_BACK && interceptsPanelBack()) {
+             if (event.isTracking && !event.isCanceled) leaveEmojiSearch()
+             return true
+         }
+@@ -1442,6 +1486,7 @@ class HexKeyboard : InputMethodService() {
+         getSharedPreferences("typing", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(typingChanged)
+         contentResolver.unregisterContentObserver(dictionaryChanged); words.shutdownNow()
+         cancelAi(); nanoAi.close(); aiWorker.shutdownNow()
++        gifLoaderInstance?.shutdown(); gifLoaderInstance = null
+         viewing = false; watchClipboard()
+         clipKeeper.stop()
+         ClipboardHistory.changed = null; expiry.removeCallbacks(expire); awaitExpiry(false); undoHandler.removeCallbacks(undoIdle)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 653f542..4254766 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -149,7 +149,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                 bottomInsetPx = bottomExtra,
+                 density = density,
+                 hasPad = current?.pad != null,
+-                emojiOpen = emojiOpen,
++                emojiOpen = emojiOpen || gifOpen,
+                 searching = searching,
+                 cells = cols,
+             )
+@@ -203,6 +203,14 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private val emojiBottom = KeyRowLayout(context, 10f, side, gap, insetTop, insetBottom + bottomExtra)
+     var emojiOpen = false
+         private set
++    // Hex+ › KLIPY GIF search panel: trending feed, search-as-you-type and long-press full preview.
++    private var gifPanel: GifPanelView? = null
++    var gifOpen = false
++        private set
++    val gifPreviewOpen get() = gifOpen && (gifPanel?.previewOpen == true)
++    private var gifBrowseHeight = 0
++    private var gifTypingHeight = 0
++    private var gifBottomHeight = 0
+     // Labs › Keyboard › Emoji search: the bar atop the panel that opens it, and the search itself (results and field
+     // above the keys, which type into it) while it is open.
+     private var searchBar: EmojiSearchBar? = null
+@@ -377,8 +385,14 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         val emojiSpace = caps.cap("", context.getString(R.string.keyboard_space), caps.key, 14f, KeyShape.Pill) { ime.engine.space() }
+         emojiSpace.sound = AudioManager.FX_KEYPRESS_SPACEBAR
+         typesOnLift(emojiSpace, preview = { null }, holds = { emptyList() }, type = { emojiSpace.performClick() })
++        val gifTab = caps.cap(context.getString(R.string.hexplus_gif_tab), context.getString(R.string.hexplus_tool_gif),
++            modifier, 15f, KeyShape.Modifier) { host.openGif() }
++        gifTab.textEntry = false
++        gifTab.hapticRole = HapticRole.Layout
++        typesOnLift(gifTab, preview = { null }, holds = { emptyList() }, type = { gifTab.performClick() })
+         emojiBottom.add(letters, 0f, KeyboardMetrics.MODE)
+-        emojiBottom.add(emojiSpace, KeyboardMetrics.MODE, 10f - 2 * KeyboardMetrics.MODE)
++        emojiBottom.add(gifTab, KeyboardMetrics.MODE, KeyboardMetrics.MODE)
++        emojiBottom.add(emojiSpace, 2 * KeyboardMetrics.MODE, 10f - 3 * KeyboardMetrics.MODE)
+         emojiBottom.add(newDeleteKey(), 10f - KeyboardMetrics.MODE, KeyboardMetrics.MODE)
+         emojiBottom.visibility = GONE
+         addView(emojiBottom, LayoutParams(LayoutParams.MATCH_PARENT, rowHeight + bottomExtra))
+@@ -625,8 +639,9 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             (!page.symbols && ime.showsPhotoKey()) == photoKeyDrawn) {
+             current = page; if (!page.symbols) relabel(page); return
+         }
+-        // Another kind of field in the same box (the app changed its type): the keys, not the emoji panel over them.
++        // Another kind of field in the same box (the app changed its type): the keys, not the emoji/GIF panel over them.
+         if (emojiOpen && !searching) host.closeEmoji()
++        if (gifOpen && !searching) host.closeGif()
+         current = page; letterSymbolsDrawn = letterSymbols; flickDownDrawn = flickDown; hotkeysDrawn = hotkeys
+         clearCallout(); endSlide(); cancelSwipe(); grid = null; letters.clear(); caseKeys.clear(); slides.clear(); shiftIcon = null
+         shiftDown = false; shiftSelecting = false
+@@ -1065,6 +1080,91 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         keyArea.visibility = VISIBLE; rows.visibility = VISIBLE; bottom.visibility = if (current?.pad == null) VISIBLE else GONE
+         keyArea.requestLayout()
+     }
++
++    /** Hex+ › KLIPY GIF search: opens the GIF panel (trending + search-as-you-type + long-press full preview)
++     * in place of the strip and keys, respecting the same 60%/67% screen cap and tabletop crease limit as Emoji. */
++    fun openGif(extra: Int, limit: Int = Int.MAX_VALUE) {
++        if (gifOpen && searching) { endGifSearch(); return }
++        cancelGestures()
++        val keyboard = height + extra
++        val share = if (landscape) 0.67f else 0.6f
++        val grow = minOf(px(KeyboardMetrics.EMOJI_GROW), (resources.displayMetrics.heightPixels * share).toInt() - keyboard,
++            limit - keyboard).coerceAtLeast(0)
++        val totalHeight = upperHeight(current) + reach + rowHeight + bottomExtra + extra + grow
++        val compactRoom = maxOf(grow + extra, px(136f))
++        val maxAboveKeys = ((resources.displayMetrics.heightPixels * share).toInt() - height).coerceAtLeast(px(120f))
++        gifBrowseHeight = totalHeight
++        gifTypingHeight = minOf(compactRoom, maxAboveKeys).coerceAtLeast(px(120f))
++        gifBottomHeight = rowHeight + bottomExtra
++        val panel = gifPanel ?: GifPanelView(
++            context = context,
++            paints = host.paints,
++            loader = ime.klipyGifLoader(),
++            apiKeyProvider = { ime.feedback.klipyApiKey },
++            customerIdProvider = { ime.feedback.klipyCustomerId() },
++            onBeginTyping = ::beginGifSearch,
++            onEndTyping = ::endGifSearch,
++            onPick = { gif, query, done ->
++                tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics)
++                ime.insertGif(gif, query, done)
++            },
++            onCopyLink = { gif ->
++                tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics)
++                ime.copyGifLink(gif)
++            },
++            onOpenSettings = {
++                host.closeGif()
++                ime.openKeyboardSettings()
++            },
++            onSwitchToEmoji = { host.openEmoji() },
++            onClose = { host.closeGif(); ime.engine.letters() },
++            onDelete = { ime.engine.delete() },
++        ).also {
++            gifPanel = it
++            addView(it, 0, LayoutParams(LayoutParams.MATCH_PARENT, gifBrowseHeight))
++        }
++        keyArea.visibility = GONE; rows.visibility = GONE; bottom.visibility = GONE
++        panel.visibility = VISIBLE
++        gifOpen = true
++        panel.onOpened(gifBrowseHeight, gifBottomHeight)
++        keyArea.requestLayout()
++    }
++
++    fun closeGif() {
++        if (!gifOpen) return
++        if (searching) endGifSearch()
++        cancelGestures()
++        gifPanel?.onClosed()
++        gifPanel?.visibility = GONE
++        gifOpen = false
++        keyArea.visibility = VISIBLE; rows.visibility = VISIBLE; bottom.visibility = if (current?.pad == null) VISIBLE else GONE
++        keyArea.requestLayout()
++    }
++
++    fun dismissGifPreview() {
++        gifPanel?.dismissPreview()
++    }
++
++    private fun beginGifSearch() {
++        if (!gifOpen || searching) return
++        cancelGestures()
++        val panel = gifPanel ?: return
++        panel.setTypingMode(true, gifTypingHeight, gifBottomHeight)
++        ime.engine.searchEmoji(EmojiQuery(changed = { text -> panel.onQueryChanged(text) }, done = ::endGifSearch))
++        ime.emojiSearchOpen(true)
++        keyArea.visibility = VISIBLE; rows.visibility = VISIBLE; bottom.visibility = if (current?.pad == null) VISIBLE else GONE
++        keyArea.requestLayout()
++    }
++
++    fun endGifSearch() {
++        if (!gifOpen || !searching) return
++        cancelGestures()
++        ime.engine.searchEmoji(null)
++        ime.emojiSearchOpen(false)
++        gifPanel?.setTypingMode(false, gifBrowseHeight, gifBottomHeight)
++        keyArea.visibility = GONE; rows.visibility = GONE; bottom.visibility = GONE
++        keyArea.requestLayout()
++    }
+     private val recents by lazy { RecentEmoji(context) { ime.engine.learnsTyping } }
+ 
+     /** Where the grid goes: after the search bar and the favourites row, the ones that are there. They are always the
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+index 9054b7b..b44aebc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+@@ -4,7 +4,7 @@ import ly.anoma.hex.typing.TypingWord
+ import ly.anoma.hex.typing.UnfoldedWidth
+ 
+ /** A button the strip shows in its empty line (Labs › Keyboard › Keyboard tools), left to right. */
+-internal enum class StripTool { Emoji, Photo, Paste, Clipboard, Edit, Snippets, Literal, Settings, Undo, Redo, Voice }
++internal enum class StripTool { Emoji, Gif, Photo, Paste, Clipboard, Edit, Snippets, Literal, Settings, Undo, Redo, Voice }
+ 
+ /** Which tools the strip shows: none in a password field, while it has suggestions, Undo dictation, a
+  * notice, the menu or a dictation to show instead, or with the lab off. Emoji needs the letters page,
+@@ -16,7 +16,8 @@ internal object KeyboardTools {
+               canUndo: () -> Boolean, clipboard: () -> Boolean, history: () -> Boolean,
+               literal: (() -> Boolean)? = null, snippets: (() -> Boolean)? = null,
+               canRedo: () -> Boolean = { false }, voice: () -> Boolean = { false },
+-              photo: () -> Boolean = { false }, edit: () -> Boolean = { false }): List<StripTool> {
++              photo: () -> Boolean = { false }, edit: () -> Boolean = { false },
++              gif: () -> Boolean = { false }): List<StripTool> {
+         if (!enabled || busy || secure()) return emptyList()
+         val letters = emoji()
+         val clip = clipboard()
+@@ -27,7 +28,8 @@ internal object KeyboardTools {
+         // Hex+ › Undo history: Redo only once something was undone.
+         val redo = canRedo()
+         return StripTool.entries.filter {
+-            (it != StripTool.Emoji || letters) && (it != StripTool.Paste || clip) && (it != StripTool.Clipboard || kept) &&
++            (it != StripTool.Emoji || letters) && (it != StripTool.Gif || (letters && gif())) &&
++                (it != StripTool.Paste || clip) && (it != StripTool.Clipboard || kept) &&
+                 (it != StripTool.Snippets || hasSnippets) && (it != StripTool.Literal || lit) && (it != StripTool.Undo || undo) &&
+                 (it != StripTool.Redo || redo) && (it != StripTool.Voice || voice()) &&
+                 // Hex+ › Photo button: in the toolbar, next to Emoji, instead of narrowing the space bar.
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index d9bce21..95086df 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -217,7 +217,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+      * replaces its toolbar too); ABC brings both back. Never in the strip without keys, which has no page for it. */
+     fun openEmoji() {
+         if (compact || strip.recording) return
+-        closeMenu(); ime.engine.clearForDictation()
++        closeMenu(); closeGif(); ime.engine.clearForDictation()
+         val extra = strip.stripHeight + actionRow.currentHeight
+         strip.visibility = GONE; actionRow.setSuppressed(true)
+         // Hex+ › Tabletop posture: with the strip above the fold, the panel takes only the keys' place below it.
+@@ -233,6 +233,27 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         emojiStrip = 0
+         if (emojiAboveFold) { emojiAboveFold = false; applyGap() }
+     }
++    /** Hex+ › KLIPY GIF search: opens the GIF panel (trending + search-as-you-type + full preview). */
++    fun openGif() {
++        if (compact || strip.recording || ime.engine.secure) return
++        closeMenu(); closeEmoji(); ime.engine.clearForDictation()
++        val extra = strip.stripHeight + actionRow.currentHeight
++        strip.visibility = GONE; actionRow.setSuppressed(true)
++        emojiStrip = extra; emojiAboveFold = gapPx > 0
++        if (emojiAboveFold) applyGap()
++        keys.openGif(if (emojiAboveFold) 0 else extra, emojiRoom ?: Int.MAX_VALUE)
++    }
++    val gifOpen get() = keys.gifOpen
++    val gifPreviewOpen get() = keys.gifPreviewOpen
++    val searchingGif get() = keys.gifOpen && keys.searching
++    fun dismissGifPreview() = keys.dismissGifPreview()
++    fun endGifSearch() = keys.endGifSearch()
++    fun closeGif() {
++        if (!keys.gifOpen) return
++        keys.closeGif(); strip.visibility = VISIBLE; actionRow.setSuppressed(false); strip.update()
++        emojiStrip = 0
++        if (emojiAboveFold) { emojiAboveFold = false; applyGap() }
++    }
+ 
+     override fun onAttachedToWindow() {
+         super.onAttachedToWindow()
+@@ -392,7 +413,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         val windowTop = maxOf(runCatching { WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(metricsCtx).bounds.top }.getOrDefault(0), 0) + statusBar
+         val margin = (TabletopPosture.CREASE_MARGIN_DP * resources.displayMetrics.density).roundToInt()
+         val keysHeight = keys.menuHeight
+-        val stripHeight = if (keys.emojiOpen) emojiStrip else strip.stripHeight + actionRow.currentHeight
++        val stripHeight = if (keys.emojiOpen || keys.gifOpen) emojiStrip else strip.stripHeight + actionRow.currentHeight
+         val fixed = keys.fixedHeight
+         val minKeys = fixed + ((keysHeight - fixed) * KeyboardHeight.entries.first().share / size.height.share).roundToInt()
+         val placed = TabletopPosture.place(active, windowTop, contentBottom, keysHeight, stripHeight, margin, minKeys)
+@@ -444,8 +465,9 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun laptopSaid(text: String) { if (laptop.visibility == VISIBLE) laptop.said(text) }
+     private fun setTabletop(gap: Int, room: Int?) {
+         if (gap == gapPx && room == emojiRoom) return
+-        // A posture change under the emoji panel: back to the keys, which fit the new place.
++        // A posture change under the emoji/GIF panel: back to the keys, which fit the new place.
+         if (keys.emojiOpen) closeEmoji()
++        if (keys.gifOpen) closeGif()
+         gapPx = gap; emojiRoom = room
+         applyGap()
+     }
+@@ -487,6 +509,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         if (strip.recording) return
+         closeMenu(configure = false)
+         closeEmoji()
++        closeGif()
+         if (!compact) {
+             resizeMenu()
+             reviewText.text = transcript
+@@ -507,6 +530,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         if (compact || strip.recording) return
+         ime.discardDictationReview()
+         closeEmoji()
++        closeGif()
+         resizeMenu()
+         keys.visibility = GONE; menu.visibility = VISIBLE
+         strip.choosing = true; strip.menuOpened(); menu.home(); strip.update()
+@@ -609,5 +633,5 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun flushRollover() = keys.flushRollover()
+     fun cancelGestures() { strip.cancelGestures(); keys.cancelGestures() }
+     /** The editor went away: the next one starts on the letters. */
+-    fun reset() { heldAt = null; hideDictationReview(); closeMenu(); closeEmoji() }
++    fun reset() { heldAt = null; hideDictationReview(); closeMenu(); closeEmoji(); closeGif() }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KlipyGifClient.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KlipyGifClient.kt
+new file mode 100644
+index 0000000..472c88a
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KlipyGifClient.kt
+@@ -0,0 +1,375 @@
++package ly.anoma.hex.keyboard
++
++import java.io.ByteArrayOutputStream
++import java.io.InputStream
++import java.net.HttpURLConnection
++import java.net.URL
++import java.net.URLEncoder
++import java.util.Locale
++import ly.anoma.hex.words.Json
++import ly.anoma.hex.words.StrictJson
++
++/** Hex+ › KLIPY GIF search: one variant URL and dimensions returned by KLIPY v1. */
++internal data class KlipyGifVariant(
++    val url: String,
++    val width: Int,
++    val height: Int,
++    val size: Long,
++)
++
++/** Hex+ › KLIPY GIF search: one parsed GIF entry preserving KLIPY's result ordering. */
++internal data class KlipyGif(
++    val id: String,
++    val slug: String,
++    val title: String,
++    val thumbUrl: String,
++    val thumbWidth: Int,
++    val thumbHeight: Int,
++    val fullUrl: String,
++    val fullWidth: Int,
++    val fullHeight: Int,
++    val shareUrl: String,
++    val blurPreview: String?,
++)
++
++/** Hex+ › KLIPY GIF search: one page of trending or search results. */
++internal data class KlipyPage(
++    val items: List<KlipyGif>,
++    val page: Int,
++    val hasNext: Boolean,
++)
++
++internal sealed interface KlipyResult {
++    data class Ok(val page: KlipyPage) : KlipyResult
++    data class Error(val code: String) : KlipyResult
++}
++
++/** Hex+ › KLIPY GIF search: verified KLIPY v1 GIF endpoints (docs.klipy.com/gifs-api):
++ * - GET https://api.klipy.com/api/v1/{app_key}/gifs/trending
++ * - GET https://api.klipy.com/api/v1/{app_key}/gifs/search
++ * - POST https://api.klipy.com/api/v1/{app_key}/gifs/share/{slug}
++ * Uses plain HttpURLConnection and Hex's StrictJson parser; never logs the API key or URLs. */
++internal object KlipyGifClient {
++    const val BASE_URL = "https://api.klipy.com"
++    const val DEFAULT_PER_PAGE = 24
++    const val MIN_SEARCH_PER_PAGE = 8
++    const val MAX_PER_PAGE = 50
++    private const val CONNECT_TIMEOUT_MS = 8_000
++    private const val READ_TIMEOUT_MS = 12_000
++    private const val MAX_JSON_BYTES = 1024 * 1024
++    private const val MAX_GIF_BYTES = 12 * 1024 * 1024
++    private const val PREFERRED_HD_MAX_BYTES = 8L * 1024L * 1024L
++
++    const val ERROR_NO_KEY = "klipy_no_key"
++    const val ERROR_AUTH = "klipy_auth"
++    const val ERROR_RATE_LIMIT = "klipy_rate_limit"
++    const val ERROR_NETWORK = "klipy_network"
++    const val ERROR_PARSE = "klipy_parse"
++
++    /** Builds GET api/v1/{app_key}/gifs/trending URL. */
++    fun trendingUrl(
++        apiKey: String,
++        page: Int = 1,
++        perPage: Int = DEFAULT_PER_PAGE,
++        customerId: String = "",
++        locale: String? = defaultLocale(),
++        baseUrl: String = BASE_URL,
++    ): String {
++        val key = encodePathSegment(apiKey.trim())
++        val safePage = page.coerceAtLeast(1)
++        val safePerPage = perPage.coerceIn(1, MAX_PER_PAGE)
++        val params = buildString {
++            append("page=").append(safePage)
++            append("&per_page=").append(safePerPage)
++            if (customerId.isNotBlank()) append("&customer_id=").append(encodeQuery(customerId.trim()))
++            append("&format_filter=gif,jpg")
++            locale?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.length == 2 }?.let {
++                append("&locale=").append(encodeQuery(it))
++            }
++        }
++        return "${baseUrl.trimEnd('/')}/api/v1/$key/gifs/trending?$params"
++    }
++
++    /** Builds GET api/v1/{app_key}/gifs/search URL (minimum per_page is 8 per KLIPY docs). */
++    fun searchUrl(
++        apiKey: String,
++        query: String,
++        page: Int = 1,
++        perPage: Int = DEFAULT_PER_PAGE,
++        customerId: String = "",
++        locale: String? = defaultLocale(),
++        baseUrl: String = BASE_URL,
++    ): String {
++        val key = encodePathSegment(apiKey.trim())
++        val safePage = page.coerceAtLeast(1)
++        val safePerPage = perPage.coerceIn(MIN_SEARCH_PER_PAGE, MAX_PER_PAGE)
++        val params = buildString {
++            append("page=").append(safePage)
++            append("&per_page=").append(safePerPage)
++            append("&q=").append(encodeQuery(query.trim()))
++            if (customerId.isNotBlank()) append("&customer_id=").append(encodeQuery(customerId.trim()))
++            append("&format_filter=gif,jpg")
++            locale?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.length == 2 }?.let {
++                append("&locale=").append(encodeQuery(it))
++            }
++        }
++        return "${baseUrl.trimEnd('/')}/api/v1/$key/gifs/search?$params"
++    }
++
++    /** Builds POST api/v1/{app_key}/gifs/share/{slug} URL. */
++    fun shareTriggerUrl(
++        apiKey: String,
++        slug: String,
++        baseUrl: String = BASE_URL,
++    ): String {
++        val key = encodePathSegment(apiKey.trim())
++        val encodedSlug = encodePathSegment(slug.trim())
++        return "${baseUrl.trimEnd('/')}/api/v1/$key/gifs/share/$encodedSlug"
++    }
++
++    /** Builds JSON body for KLIPY Share Trigger API. */
++    fun shareTriggerBody(customerId: String, query: String): String = buildString {
++        append("{\"customer_id\":")
++        appendJsonString(customerId.trim())
++        if (query.isNotBlank()) {
++            append(",\"q\":")
++            appendJsonString(query.trim())
++        }
++        append('}')
++    }
++
++    /** Parses a KLIPY v1 trending/search JSON response, preserving KLIPY's item order. */
++    fun parsePage(body: String): KlipyPage? {
++        val root = runCatching { StrictJson.parse(body, maxDepth = 20) }.getOrNull() as? Json.Obj ?: return null
++        val ok = (root.members["result"] as? Json.Bool)?.value
++        if (ok == false) return null
++        val dataObj = root.members["data"] as? Json.Obj ?: return null
++        val arr = dataObj.members["data"] as? Json.Arr ?: return null
++        val currentPage = numberToInt(dataObj.members["current_page"]) ?: 1
++        val hasNext = (dataObj.members["has_next"] as? Json.Bool)?.value ?: false
++
++        val items = ArrayList<KlipyGif>(arr.items.size)
++        for (entry in arr.items) {
++            val obj = entry as? Json.Obj ?: continue
++            val type = (obj.members["type"] as? Json.Str)?.value
++            if (type != null && !type.equals("gif", ignoreCase = true)) continue
++            val fileObj = obj.members["file"] as? Json.Obj ?: continue
++
++            val hdGif = variant(fileObj, "hd", "gif")
++            val mdGif = variant(fileObj, "md", "gif")
++            val smGif = variant(fileObj, "sm", "gif")
++            val xsGif = variant(fileObj, "xs", "gif")
++            val smJpg = variant(fileObj, "sm", "jpg")
++            val hdJpg = variant(fileObj, "hd", "jpg")
++
++            val thumb = smGif ?: xsGif ?: mdGif ?: hdGif ?: smJpg ?: hdJpg ?: continue
++            val full = when {
++                hdGif != null && (hdGif.size <= 0L || hdGif.size <= PREFERRED_HD_MAX_BYTES || mdGif == null) -> hdGif
++                mdGif != null -> mdGif
++                hdGif != null -> hdGif
++                smGif != null -> smGif
++                xsGif != null -> xsGif
++                else -> thumb
++            }
++            val share = hdGif ?: mdGif ?: smGif ?: xsGif ?: thumb
++
++            val id = stringOrNumber(obj.members["id"]).orEmpty()
++            val slug = (obj.members["slug"] as? Json.Str)?.value.orEmpty()
++            val title = (obj.members["title"] as? Json.Str)?.value.orEmpty()
++            val blur = (obj.members["blur_preview"] as? Json.Str)?.value?.takeIf { it.startsWith("data:image/") }
++
++            items.add(
++                KlipyGif(
++                    id = id.ifBlank { slug.ifBlank { share.url } },
++                    slug = slug,
++                    title = title,
++                    thumbUrl = thumb.url,
++                    thumbWidth = thumb.width,
++                    thumbHeight = thumb.height,
++                    fullUrl = full.url,
++                    fullWidth = full.width,
++                    fullHeight = full.height,
++                    shareUrl = share.url,
++                    blurPreview = blur,
++                ),
++            )
++        }
++        return KlipyPage(items = items, page = currentPage, hasNext = hasNext)
++    }
++
++    /** Pure MIME matcher for JVM tests and IME commitContent gating (`image/gif`, `image/*`, `*/*`). */
++    fun acceptsGifMimeTypes(mimeTypes: Array<String>?): Boolean {
++        if (mimeTypes == null || mimeTypes.isEmpty()) return false
++        return mimeTypes.any { matchesGifMime(it) }
++    }
++
++    fun matchesGifMime(mime: String?): Boolean {
++        val clean = mime?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT) ?: return false
++        return clean == "image/gif" || clean == "image/*" || clean == "*/*"
++    }
++
++    fun fetchTrending(
++        apiKey: String,
++        page: Int = 1,
++        customerId: String = "",
++        locale: String? = defaultLocale(),
++    ): KlipyResult {
++        if (apiKey.trim().isEmpty()) return KlipyResult.Error(ERROR_NO_KEY)
++        return fetchPage(trendingUrl(apiKey, page, DEFAULT_PER_PAGE, customerId, locale))
++    }
++
++    fun fetchSearch(
++        apiKey: String,
++        query: String,
++        page: Int = 1,
++        customerId: String = "",
++        locale: String? = defaultLocale(),
++    ): KlipyResult {
++        if (apiKey.trim().isEmpty()) return KlipyResult.Error(ERROR_NO_KEY)
++        if (query.isBlank()) return fetchTrending(apiKey, page, customerId, locale)
++        return fetchPage(searchUrl(apiKey, query, page, DEFAULT_PER_PAGE, customerId, locale))
++    }
++
++    /** Fire-and-forget KLIPY share analytics event; errors are silently ignored. */
++    fun triggerShare(apiKey: String, slug: String, customerId: String, query: String) {
++        val key = apiKey.trim()
++        if (key.isEmpty() || slug.isBlank()) return
++        val payload = shareTriggerBody(customerId, query).toByteArray(Charsets.UTF_8)
++        var connection: HttpURLConnection? = null
++        try {
++            connection = (URL(shareTriggerUrl(key, slug)).openConnection() as HttpURLConnection).apply {
++                requestMethod = "POST"
++                connectTimeout = CONNECT_TIMEOUT_MS
++                readTimeout = READ_TIMEOUT_MS
++                doOutput = true
++                useCaches = false
++                setRequestProperty("Content-Type", "application/json; charset=utf-8")
++                setFixedLengthStreamingMode(payload.size)
++            }
++            connection.outputStream.use { it.write(payload) }
++            connection.responseCode
++        } catch (_: Throwable) {
++            // Analytics trigger is best-effort.
++        } finally {
++            connection?.disconnect()
++        }
++    }
++
++    /** Downloads bounded bytes from a KLIPY media URL (HTTPS only). */
++    fun downloadBytes(url: String, maxBytes: Int = MAX_GIF_BYTES): ByteArray? {
++        if (!url.startsWith("https://")) return null
++        var connection: HttpURLConnection? = null
++        return try {
++            connection = (URL(url).openConnection() as HttpURLConnection).apply {
++                requestMethod = "GET"
++                connectTimeout = CONNECT_TIMEOUT_MS
++                readTimeout = READ_TIMEOUT_MS
++                instanceFollowRedirects = true
++            }
++            if (connection.responseCode !in 200..299) return null
++            connection.inputStream.use { readBounded(it, maxBytes) }
++        } catch (_: Throwable) {
++            null
++        } finally {
++            connection?.disconnect()
++        }
++    }
++
++    private fun fetchPage(endpoint: String): KlipyResult {
++        var connection: HttpURLConnection? = null
++        return try {
++            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
++                requestMethod = "GET"
++                connectTimeout = CONNECT_TIMEOUT_MS
++                readTimeout = READ_TIMEOUT_MS
++                useCaches = false
++                setRequestProperty("Accept", "application/json")
++            }
++            when (val status = connection.responseCode) {
++                in 200..299 -> {
++                    val body = connection.inputStream.use { readBounded(it, MAX_JSON_BYTES) }
++                        ?.toString(Charsets.UTF_8)
++                        ?: return KlipyResult.Error(ERROR_PARSE)
++                    val parsed = parsePage(body) ?: return KlipyResult.Error(ERROR_PARSE)
++                    KlipyResult.Ok(parsed)
++                }
++                401, 403 -> KlipyResult.Error(ERROR_AUTH)
++                429 -> KlipyResult.Error(ERROR_RATE_LIMIT)
++                else -> KlipyResult.Error(if (status >= 500) ERROR_NETWORK else ERROR_PARSE)
++            }
++        } catch (_: Throwable) {
++            KlipyResult.Error(ERROR_NETWORK)
++        } finally {
++            connection?.disconnect()
++        }
++    }
++
++    private fun variant(fileObj: Json.Obj, tier: String, format: String): KlipyGifVariant? {
++        val tierObj = fileObj.members[tier] as? Json.Obj ?: return null
++        val fmtObj = tierObj.members[format] as? Json.Obj ?: return null
++        val url = (fmtObj.members["url"] as? Json.Str)?.value?.trim()?.takeIf { it.startsWith("https://") }
++            ?: return null
++        val w = (numberToInt(fmtObj.members["width"]) ?: 0).coerceAtLeast(0)
++        val h = (numberToInt(fmtObj.members["height"]) ?: 0).coerceAtLeast(0)
++        val size = (numberToLong(fmtObj.members["size"]) ?: 0L).coerceAtLeast(0L)
++        return KlipyGifVariant(url = url, width = w, height = h, size = size)
++    }
++
++    private fun numberToInt(value: Json?): Int? = when (value) {
++        is Json.Num -> value.text.toLongOrNull()?.toInt() ?: value.text.toDoubleOrNull()?.toInt()
++        is Json.Str -> value.value.toIntOrNull()
++        else -> null
++    }
++
++    private fun numberToLong(value: Json?): Long? = when (value) {
++        is Json.Num -> value.text.toLongOrNull() ?: value.text.toDoubleOrNull()?.toLong()
++        is Json.Str -> value.value.toLongOrNull()
++        else -> null
++    }
++
++    private fun stringOrNumber(value: Json?): String? = when (value) {
++        is Json.Str -> value.value
++        is Json.Num -> value.text
++        else -> null
++    }
++
++    private fun defaultLocale(): String? =
++        Locale.getDefault().country.lowercase(Locale.ROOT).takeIf { it.length == 2 }
++
++    private fun encodeQuery(value: String): String =
++        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
++
++    private fun encodePathSegment(value: String): String =
++        URLEncoder.encode(value, "UTF-8").replace("+", "%20").replace("%2F", "%252F")
++
++    private fun readBounded(stream: InputStream, limit: Int): ByteArray? {
++        val out = ByteArrayOutputStream()
++        val buf = ByteArray(8192)
++        var total = 0
++        while (true) {
++            val n = stream.read(buf)
++            if (n <= 0) break
++            total += n
++            if (total > limit) return null
++            out.write(buf, 0, n)
++        }
++        return out.toByteArray()
++    }
++
++    private fun StringBuilder.appendJsonString(value: String) {
++        append('"')
++        for (ch in value) {
++            when (ch) {
++                '\\' -> append("\\\\")
++                '"' -> append("\\\"")
++                '\b' -> append("\\b")
++                '\u000C' -> append("\\f")
++                '\n' -> append("\\n")
++                '\r' -> append("\\r")
++                '\t' -> append("\\t")
++                else -> if (ch.code < 0x20) append("\\u%04x".format(ch.code)) else append(ch)
++            }
++        }
++        append('"')
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KlipyGifLoader.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KlipyGifLoader.kt
+new file mode 100644
+index 0000000..ada5c63
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KlipyGifLoader.kt
+@@ -0,0 +1,242 @@
++package ly.anoma.hex.keyboard
++
++import android.animation.ValueAnimator
++import android.content.ClipData
++import android.content.ClipDescription
++import android.content.ClipboardManager
++import android.content.Context
++import android.graphics.Bitmap
++import android.graphics.BitmapFactory
++import android.graphics.ImageDecoder
++import android.graphics.drawable.AnimatedImageDrawable
++import android.graphics.drawable.Drawable
++import android.net.Uri
++import android.os.Handler
++import android.os.Looper
++import android.util.Base64
++import android.view.inputmethod.EditorInfo
++import android.view.inputmethod.InputConnection
++import android.widget.ImageView
++import androidx.core.content.FileProvider
++import androidx.core.view.inputmethod.EditorInfoCompat
++import androidx.core.view.inputmethod.InputConnectionCompat
++import androidx.core.view.inputmethod.InputContentInfoCompat
++import java.io.File
++import java.security.MessageDigest
++import java.util.concurrent.Executors
++import ly.anoma.hex.R
++
++internal enum class GifInsertOutcome { Committed, CopiedLink, Failed }
++
++/** Hex+ › KLIPY GIF search: bounded disk-cached animated GIF loader (API 31+ ImageDecoder, zero extra deps)
++ * and FileProvider commitContent inserter with automatic link-copy fallback. */
++internal class KlipyGifLoader(private val context: Context) {
++    private val main = Handler(Looper.getMainLooper())
++    private val apiExecutor = Executors.newSingleThreadExecutor()
++    private val mediaExecutor = Executors.newFixedThreadPool(4)
++    private val cacheDir by lazy { File(context.cacheDir, CACHE_FOLDER).apply { mkdirs() } }
++    private val shareDir by lazy { File(context.cacheDir, SHARE_FOLDER).apply { mkdirs() } }
++
++    fun runApi(block: () -> Unit) {
++        if (!apiExecutor.isShutdown) apiExecutor.execute(block)
++    }
++
++    /** Decodes KLIPY's inline data:image/jpeg;base64 blur placeholder synchronously if tiny, else null. */
++    fun decodeBlurPreview(dataUri: String?): Bitmap? {
++        val raw = dataUri?.substringAfter("base64,", "")?.takeIf { it.isNotEmpty() } ?: return null
++        return runCatching {
++            val bytes = Base64.decode(raw, Base64.DEFAULT)
++            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
++        }.getOrNull()
++    }
++
++    /** Loads an animated GIF (or static fallback) into [target], starting playback when animations are enabled.
++     * Binds [url] on [target] via tag so recycled/reused views never show stale images. */
++    fun loadInto(
++        target: ImageView,
++        url: String,
++        blurPreview: String? = null,
++        maxWidthPx: Int = 0,
++        keepExistingWhileLoading: Boolean = false,
++        onLoaded: ((Boolean) -> Unit)? = null,
++    ) {
++        target.setTag(R.id.hexplus_gif_url_tag, url)
++        if (!keepExistingWhileLoading) {
++            stopDrawable(target.drawable)
++            val placeholder = decodeBlurPreview(blurPreview)
++            if (placeholder != null) target.setImageBitmap(placeholder) else target.setImageDrawable(null)
++        }
++        if (mediaExecutor.isShutdown) {
++            onLoaded?.invoke(false)
++            return
++        }
++        mediaExecutor.execute {
++            val file = ensureCached(url)
++            val drawable = file?.let { decodeDrawable(it, maxWidthPx) }
++            main.post {
++                if (target.getTag(R.id.hexplus_gif_url_tag) != url) {
++                    stopDrawable(drawable)
++                    return@post
++                }
++                if (drawable != null) {
++                    stopDrawable(target.drawable)
++                    target.setImageDrawable(drawable)
++                    if (drawable is AnimatedImageDrawable && ValueAnimator.areAnimatorsEnabled()) {
++                        drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
++                        drawable.start()
++                    }
++                    onLoaded?.invoke(true)
++                } else {
++                    onLoaded?.invoke(false)
++                }
++            }
++        }
++    }
++
++    /** Stops an active AnimatedImageDrawable so closed panels don't burn CPU/battery. */
++    fun stopDrawable(drawable: Drawable?) {
++        if (drawable is AnimatedImageDrawable && drawable.isRunning) {
++            runCatching { drawable.stop() }
++        }
++    }
++
++    /** Inserts [gif] into [connection] via commitContent (image/gif) when the editor supports GIFs; otherwise
++     * (or if download/commit fails) copies [gif.shareUrl] to Android's clipboard as plain text. */
++    fun insertOrCopy(
++        gif: KlipyGif,
++        editor: EditorInfo?,
++        connection: InputConnection?,
++        apiKey: String,
++        customerId: String,
++        query: String,
++        onDone: (GifInsertOutcome) -> Unit,
++    ) {
++        val mimes = editor?.let { EditorInfoCompat.getContentMimeTypes(it) }
++        val accepts = KlipyGifClient.acceptsGifMimeTypes(mimes)
++        if (!accepts || editor == null || connection == null) {
++            val copied = copyLink(gif.shareUrl)
++            fireShare(apiKey, gif.slug, customerId, query)
++            onDone(if (copied) GifInsertOutcome.CopiedLink else GifInsertOutcome.Failed)
++            return
++        }
++        if (apiExecutor.isShutdown) {
++            val copied = copyLink(gif.shareUrl)
++            onDone(if (copied) GifInsertOutcome.CopiedLink else GifInsertOutcome.Failed)
++            return
++        }
++        apiExecutor.execute {
++            val cached = ensureCached(gif.fullUrl) ?: ensureCached(gif.thumbUrl)
++            val sharedUri = cached?.let { prepareForShare(it) }
++            main.post {
++                val committed = if (sharedUri != null) {
++                    runCatching {
++                        val description = ClipDescription(
++                            gif.title.ifBlank { "GIF" },
++                            arrayOf("image/gif"),
++                        )
++                        val linkUri = runCatching { Uri.parse(gif.shareUrl) }.getOrNull()
++                        val info = InputContentInfoCompat(sharedUri, description, linkUri)
++                        InputConnectionCompat.commitContent(
++                            connection,
++                            editor,
++                            info,
++                            InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
++                            null,
++                        )
++                    }.getOrDefault(false)
++                } else {
++                    false
++                }
++                if (committed) {
++                    fireShare(apiKey, gif.slug, customerId, query)
++                    onDone(GifInsertOutcome.Committed)
++                } else {
++                    val copied = copyLink(gif.shareUrl)
++                    fireShare(apiKey, gif.slug, customerId, query)
++                    onDone(if (copied) GifInsertOutcome.CopiedLink else GifInsertOutcome.Failed)
++                }
++            }
++        }
++    }
++
++    fun copyLink(url: String): Boolean {
++        val clean = url.trim()
++        if (clean.isEmpty()) return false
++        return runCatching {
++            context.getSystemService(ClipboardManager::class.java)
++                ?.setPrimaryClip(ClipData.newPlainText("GIF link", clean))
++            true
++        }.getOrDefault(false)
++    }
++
++    fun fireShare(apiKey: String, slug: String, customerId: String, query: String) {
++        if (apiKey.isBlank() || slug.isBlank() || apiExecutor.isShutdown) return
++        apiExecutor.execute { KlipyGifClient.triggerShare(apiKey, slug, customerId, query) }
++    }
++
++    fun shutdown() {
++        apiExecutor.shutdownNow()
++        mediaExecutor.shutdownNow()
++    }
++
++    private fun ensureCached(url: String): File? {
++        val file = File(cacheDir, hashUrl(url) + ".gif")
++        if (file.exists() && file.length() > 0L) {
++            file.setLastModified(System.currentTimeMillis())
++            return file
++        }
++        val bytes = KlipyGifClient.downloadBytes(url) ?: return null
++        if (bytes.isEmpty()) return null
++        return runCatching {
++            val tmp = File(cacheDir, file.name + ".tmp")
++            tmp.writeBytes(bytes)
++            if (!tmp.renameTo(file)) {
++                file.writeBytes(bytes)
++                tmp.delete()
++            }
++            trimCache()
++            file
++        }.getOrNull()
++    }
++
++    private fun decodeDrawable(file: File, maxWidthPx: Int): Drawable? = runCatching {
++        val source = ImageDecoder.createSource(file)
++        ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
++            if (maxWidthPx > 0 && info.size.width > maxWidthPx) {
++                val sample = (info.size.width / maxWidthPx).coerceAtLeast(1)
++                if (sample > 1) decoder.setTargetSampleSize(sample)
++            }
++        }
++    }.getOrNull()
++
++    private fun prepareForShare(cached: File): Uri? = runCatching {
++        shareDir.mkdirs()
++        shareDir.listFiles()?.forEach { it.delete() }
++        val out = File(shareDir, "klipy-${System.currentTimeMillis()}.gif")
++        cached.copyTo(out, overwrite = true)
++        FileProvider.getUriForFile(context, context.packageName + ".words", out)
++    }.getOrNull()
++
++    private fun trimCache() {
++        val files = cacheDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") } ?: return
++        var total = files.sumOf { it.length() }
++        if (total <= MAX_CACHE_BYTES) return
++        for (old in files.sortedBy { it.lastModified() }) {
++            if (total <= TARGET_CACHE_BYTES) break
++            val len = old.length()
++            if (old.delete()) total -= len
++        }
++    }
++
++    private fun hashUrl(url: String): String {
++        val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
++        return digest.take(12).joinToString("") { "%02x".format(it) }
++    }
++
++    private companion object {
++        const val CACHE_FOLDER = "klipy-cache"
++        const val SHARE_FOLDER = "gifs-out"
++        const val MAX_CACHE_BYTES = 24L * 1024L * 1024L
++        const val TARGET_CACHE_BYTES = 16L * 1024L * 1024L
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index fb40a76..9906baf 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -128,6 +128,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         }
+     }
+     private val toolEmoji = toolButton(R.drawable.ic_emoji, R.string.keyboard_emoji) { host.openEmoji() }
++    // Hex+ › KLIPY GIF search: opens the GIF trending & search panel directly from the toolbar.
++    private val toolGif = toolButton(R.drawable.ic_gif, R.string.hexplus_tool_gif) { host.openGif() }
+     // Hex+ › Photo button in toolbar: opens Android's photo picker; the photo goes into the field (or the clipboard).
+     private val toolPhoto = toolButton(R.drawable.ic_photos, R.string.hexplus_action_photos) { ime.pickPhoto() }
+     private val toolPaste = toolButton(R.drawable.ic_paste, R.string.keyboard_tool_paste) { ime.pasteClipboard() }
+@@ -312,7 +314,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
+             background = InsetDrawable(shape(stripTonal, pill / 2f, host.paints.keyStroke), 0, groupInsetY, 0, groupInsetY)
+         }
+-        listOf(toolEmoji, toolPhoto, toolPaste, toolClipboard, toolEdit, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo, toolVoice).forEach {
++        listOf(toolEmoji, toolGif, toolPhoto, toolPaste, toolClipboard, toolEdit, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo, toolVoice).forEach {
+             toolsGroup.addView(it, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MAX_DP), -1))
+         }
+         if (splitStrip) {
+@@ -753,6 +755,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             voice = { !compact && ime.feedback.voiceModeButton },
+             photo = { !compact && ime.showsPhotoTool() },
+             edit = { !compact && ime.showsEditTool() },
++            gif = { !compact && ime.showsGifTool() },
+             clipboard = { ime.hasClipboard() || (allowClipPreview && ime.hasPasteQueue()) },
+             history = { ime.feedback.clipboardHistory && allowClipPreview },
+             literal = { !compact && ime.feedback.literalInStrip && ime.engine.literalEligible },
+@@ -830,6 +833,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         val hasAnyTools = tools.isNotEmpty() || splitExtras.isNotEmpty()
+         toolsRow.visibility = if (hasAnyTools) VISIBLE else GONE
+         toolEmoji.visibility = if (StripTool.Emoji in tools) VISIBLE else GONE
++        toolGif.visibility = if (StripTool.Gif in tools) VISIBLE else GONE
+         toolPhoto.visibility = if (StripTool.Photo in tools) VISIBLE else GONE
+         toolPaste.visibility = if (StripTool.Paste in tools) VISIBLE else GONE
+         toolClipboard.visibility = if (StripTool.Clipboard in tools) VISIBLE else GONE
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 09febbd..da16a6f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -457,6 +457,18 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var aiGeminiApiKey: String
+         get() = prefs.getString(AI_GEMINI_API_KEY, null).orEmpty()
+         set(value) { prefs.edit().putString(AI_GEMINI_API_KEY, value.trim()).apply() }
++    /** Hex+ › KLIPY GIF search API key: stored only in private on-device SharedPreferences (never backed up or logged). */
++    var klipyApiKey: String
++        get() = prefs.getString(KLIPY_API_KEY, null).orEmpty()
++        set(value) { prefs.edit().putString(KLIPY_API_KEY, value.trim()).apply() }
++    /** Hex+ › KLIPY anonymous customer_id (stable random UUID per install, no personal data). */
++    fun klipyCustomerId(): String {
++        val existing = prefs.getString(KLIPY_CUSTOMER_ID, null)
++        if (!existing.isNullOrBlank()) return existing
++        val created = java.util.UUID.randomUUID().toString()
++        prefs.edit().putString(KLIPY_CUSTOMER_ID, created).apply()
++        return created
++    }
+     /** Settings › Keyboard › Height: Normal until another step is chosen (cover screen / default). */
+     var height: KeyboardHeight
+         get() = KeyboardHeight.of(prefs.getString(HEIGHT, null))
+@@ -544,6 +556,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val AI_QUICK_FIX = "hexPlusAiQuickFix"
+         const val AI_GEMINI_FALLBACK = "hexPlusAiGeminiFallback"
+         const val AI_GEMINI_API_KEY = "hexPlusAiGeminiApiKey"
++        const val KLIPY_API_KEY = "hexPlusKlipyApiKey"
++        const val KLIPY_CUSTOMER_ID = "hexPlusKlipyCustomerId"
+         const val LOCAL_CURRENCY = "localCurrency"
+         const val EMOJI_SUGGESTIONS = "emojiSuggestions"
+         const val EMOJI_SEARCH = "emojiSearch"
+diff --git a/android/app/src/main/res/drawable/ic_gif.xml b/android/app/src/main/res/drawable/ic_gif.xml
+new file mode 100644
+index 0000000..d207aab
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_gif.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M4.5,5 L19.5,5 A2.5,2.5 0 0,1 22,7.5 L22,16.5 A2.5,2.5 0 0,1 19.5,19 L4.5,19 A2.5,2.5 0 0,1 2,16.5 L2,7.5 A2.5,2.5 0 0,1 4.5,5 Z" android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="round" />
++    <path android:pathData="M9.6,10.2 C9.2,9.5 8.5,9.1 7.6,9.1 C6.2,9.1 5.3,10.3 5.3,12 C5.3,13.7 6.2,14.9 7.7,14.9 C8.9,14.9 9.7,14.1 9.7,12.8 L9.7,12.3 L7.8,12.3" android:strokeColor="#FFFFFF" android:strokeWidth="1.6" android:strokeLineCap="round" android:strokeLineJoin="round" />
++    <path android:pathData="M12.2,9.2 L12.2,14.8" android:strokeColor="#FFFFFF" android:strokeWidth="1.6" android:strokeLineCap="round" />
++    <path android:pathData="M15,14.8 L15,9.2 L18.4,9.2 M15,12 L17.8,12" android:strokeColor="#FFFFFF" android:strokeWidth="1.6" android:strokeLineCap="round" android:strokeLineJoin="round" />
++</vector>
+diff --git a/android/app/src/main/res/values/ids.xml b/android/app/src/main/res/values/ids.xml
+new file mode 100644
+index 0000000..190404f
+--- /dev/null
++++ b/android/app/src/main/res/values/ids.xml
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <item name="hexplus_gif_url_tag" type="id" />
++</resources>
+diff --git a/android/app/src/main/res/values/strings_klipy.xml b/android/app/src/main/res/values/strings_klipy.xml
+new file mode 100644
+index 0000000..f1f0fd7
+--- /dev/null
++++ b/android/app/src/main/res/values/strings_klipy.xml
+@@ -0,0 +1,25 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="hexplus_tool_gif" translatable="false">GIFs</string>
++    <string name="hexplus_gif_tab" translatable="false">GIF</string>
++    <string name="hexplus_gif_search_hint" translatable="false">Search KLIPY</string>
++    <string name="hexplus_klipy_brand" translatable="false">KLIPY</string>
++    <string name="hexplus_gif_browse" translatable="false">Hide keyboard</string>
++    <string name="hexplus_gif_loading" translatable="false">Loading GIFs…</string>
++    <string name="hexplus_gif_empty" translatable="false">No GIFs found</string>
++    <string name="hexplus_gif_no_key" translatable="false">Add your free KLIPY API key in Settings › Keyboard › KLIPY API key.</string>
++    <string name="hexplus_gif_open_settings" translatable="false">Open Keyboard settings</string>
++    <string name="hexplus_gif_retry" translatable="false">Retry</string>
++    <string name="hexplus_gif_error_auth" translatable="false">KLIPY rejected this API key. Check Settings › Keyboard › KLIPY API key.</string>
++    <string name="hexplus_gif_error_rate" translatable="false">KLIPY rate limit reached. Try again in a moment.</string>
++    <string name="hexplus_gif_error_network" translatable="false">Could not reach KLIPY. Check your connection and retry.</string>
++    <string name="hexplus_gif_preview_close" translatable="false">Close</string>
++    <string name="hexplus_gif_copy_link" translatable="false">Copy link</string>
++    <string name="hexplus_gif_send" translatable="false">Send GIF</string>
++    <string name="hexplus_gif_link_copied" translatable="false">GIF link copied</string>
++    <string name="hexplus_klipy_api_key" translatable="false">KLIPY API key</string>
++    <string name="hexplus_klipy_api_key_detail" translatable="false">Free key from partner.klipy.com for GIF search, stored only on this phone</string>
++    <string name="hexplus_klipy_api_key_hint" translatable="false">Paste KLIPY API key</string>
++    <string name="hexplus_klipy_api_key_show" translatable="false">Show</string>
++    <string name="hexplus_klipy_api_key_hide" translatable="false">Hide</string>
++</resources>
+diff --git a/android/app/src/main/res/xml/words_files.xml b/android/app/src/main/res/xml/words_files.xml
+index 714f07a..2e0943a 100644
+--- a/android/app/src/main/res/xml/words_files.xml
++++ b/android/app/src/main/res/xml/words_files.xml
+@@ -4,4 +4,6 @@
+     <cache-path name="words" path="words-out/" />
+     <!-- Hex+: a screenshot pasted from the Clipboard page. -->
+     <cache-path name="shots" path="shots-out/" />
++    <!-- Hex+: a GIF inserted from the KLIPY GIF panel. -->
++    <cache-path name="gifs" path="gifs-out/" />
+ </paths>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/KlipyGifTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/KlipyGifTest.kt
+new file mode 100644
+index 0000000..96bb2c2
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/KlipyGifTest.kt
+@@ -0,0 +1,152 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class KlipyGifTest {
++    @Test fun buildsVerifiedV1TrendingUrl() {
++        val url = KlipyGifClient.trendingUrl(
++            apiKey = "test-key-123",
++            page = 2,
++            perPage = 24,
++            customerId = "cust-uuid",
++            locale = "US",
++        )
++        assertEquals(
++            "https://api.klipy.com/api/v1/test-key-123/gifs/trending?page=2&per_page=24&customer_id=cust-uuid&format_filter=gif,jpg&locale=us",
++            url,
++        )
++    }
++
++    @Test fun buildsVerifiedV1SearchUrlWithMinPerPageAndEncodedQuery() {
++        val url = KlipyGifClient.searchUrl(
++            apiKey = "key+1",
++            query = "happy cat!",
++            page = 1,
++            perPage = 4, // below KLIPY's search minimum of 8
++            customerId = "cid 1",
++            locale = null,
++        )
++        assertEquals(
++            "https://api.klipy.com/api/v1/key%2B1/gifs/search?page=1&per_page=8&q=happy%20cat%21&customer_id=cid%201&format_filter=gif,jpg",
++            url,
++        )
++    }
++
++    @Test fun parsesKlipyV1ResponsePreservingOrderAndSkippingAds() {
++        val json = """
++            {
++              "result": true,
++              "data": {
++                "data": [
++                  {
++                    "id": 8041071659142944,
++                    "slug": "hello-hi-662",
++                    "title": "Hello",
++                    "type": "gif",
++                    "blur_preview": "data:image/jpeg;base64,/9j/4AAQ",
++                    "file": {
++                      "hd": { "gif": { "url": "https://static.klipy.com/hd.gif", "width": 498, "height": 498, "size": 4001918 } },
++                      "md": { "gif": { "url": "https://static.klipy.com/md.gif", "width": 498, "height": 498, "size": 2100000 } },
++                      "sm": { "gif": { "url": "https://static.klipy.com/sm.gif", "width": 220, "height": 220, "size": 314884 } }
++                    }
++                  },
++                  {
++                    "id": 999,
++                    "slug": "sponsored-banner",
++                    "title": "Ad",
++                    "type": "ad",
++                    "file": {}
++                  },
++                  {
++                    "id": "second-id",
++                    "slug": "huge-hd-gif",
++                    "title": "Big",
++                    "type": "gif",
++                    "file": {
++                      "hd": { "gif": { "url": "https://static.klipy.com/huge.gif", "width": 800, "height": 600, "size": 12000000 } },
++                      "md": { "gif": { "url": "https://static.klipy.com/medium.gif", "width": 480, "height": 360, "size": 1500000 } },
++                      "xs": { "gif": { "url": "https://static.klipy.com/xs.gif", "width": 90, "height": 68, "size": 60000 } }
++                    }
++                  }
++                ],
++                "current_page": 1,
++                "per_page": 24,
++                "has_next": true
++              }
++            }
++        """.trimIndent()
++
++        val page = KlipyGifClient.parsePage(json)
++        assertNotNull(page)
++        page!!
++        assertEquals(1, page.page)
++        assertTrue(page.hasNext)
++        assertEquals(2, page.items.size)
++
++        val first = page.items[0]
++        assertEquals("8041071659142944", first.id)
++        assertEquals("hello-hi-662", first.slug)
++        assertEquals("Hello", first.title)
++        assertEquals("https://static.klipy.com/sm.gif", first.thumbUrl)
++        assertEquals("https://static.klipy.com/hd.gif", first.fullUrl)
++        assertEquals("https://static.klipy.com/hd.gif", first.shareUrl)
++        assertEquals("data:image/jpeg;base64,/9j/4AAQ", first.blurPreview)
++
++        // Over-8MB HD prefers MD for commitContent while keeping HD for shareUrl and XS when SM is absent.
++        val second = page.items[1]
++        assertEquals("second-id", second.id)
++        assertEquals("https://static.klipy.com/xs.gif", second.thumbUrl)
++        assertEquals("https://static.klipy.com/medium.gif", second.fullUrl)
++        assertEquals("https://static.klipy.com/huge.gif", second.shareUrl)
++    }
++
++    @Test fun rejectsFalseResultOrMalformedJson() {
++        assertNull(KlipyGifClient.parsePage("""{"result":false,"data":{"data":[]}}"""))
++        assertNull(KlipyGifClient.parsePage("not json"))
++    }
++
++    @Test fun buildsShareTriggerEndpointAndBody() {
++        assertEquals(
++            "https://api.klipy.com/api/v1/my-key/gifs/share/hello-hi-662",
++            KlipyGifClient.shareTriggerUrl("my-key", "hello-hi-662"),
++        )
++        assertEquals(
++            """{"customer_id":"cid-1","q":"hello"}""",
++            KlipyGifClient.shareTriggerBody("cid-1", "hello"),
++        )
++        assertEquals(
++            """{"customer_id":"cid-1"}""",
++            KlipyGifClient.shareTriggerBody("cid-1", "   "),
++        )
++    }
++
++    @Test fun matchesGifCommitContentMimeTypes() {
++        assertTrue(KlipyGifClient.acceptsGifMimeTypes(arrayOf("image/gif")))
++        assertTrue(KlipyGifClient.acceptsGifMimeTypes(arrayOf("image/png", "image/*")))
++        assertTrue(KlipyGifClient.acceptsGifMimeTypes(arrayOf("*/*")))
++        assertFalse(KlipyGifClient.acceptsGifMimeTypes(arrayOf("image/png", "image/jpeg")))
++        assertFalse(KlipyGifClient.acceptsGifMimeTypes(emptyArray()))
++        assertFalse(KlipyGifClient.acceptsGifMimeTypes(null))
++    }
++
++    @Test fun stripGifToolRequiresLettersAndNotSecure() {
++        val shown = KeyboardTools.tools(
++            enabled = true, busy = false, secure = { false }, emoji = { true },
++            canUndo = { false }, clipboard = { false }, history = { false }, gif = { true },
++        )
++        assertTrue(StripTool.Gif in shown)
++        assertEquals(StripTool.Emoji, shown[0])
++        assertEquals(StripTool.Gif, shown[1])
++
++        val onSymbols = KeyboardTools.tools(
++            enabled = true, busy = false, secure = { false }, emoji = { false },
++            canUndo = { false }, clipboard = { false }, history = { false }, gif = { true },
++        )
++        assertFalse(StripTool.Gif in onSymbols)
++    }
++}
