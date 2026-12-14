@@ -1,0 +1,64 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index 8adb045..9ff59ba 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -50,6 +50,7 @@ internal class VoiceBarView(
+     private val statusLine = TextView(context)
+     private val idleContainer = LinearLayout(context)
+     private val recordingContainer = LinearLayout(context)
++    private val chipScroll = HorizontalScrollView(context)
+     private val chipRow = LinearLayout(context)
+     private val chipViews = LinkedHashMap<ProfileKind, LinearLayout>()
+     private val bottomRow = LinearLayout(context)
+@@ -124,7 +125,7 @@ internal class VoiceBarView(
+             orientation = VERTICAL
+             gravity = Gravity.CENTER_HORIZONTAL
+         }
+-        val chipScroll = HorizontalScrollView(context).apply {
++        chipScroll.apply {
+             isHorizontalScrollBarEnabled = false
+             overScrollMode = OVER_SCROLL_NEVER
+             isFillViewport = true
+@@ -140,7 +141,12 @@ internal class VoiceBarView(
+                 if (index > 0) marginStart = dp(8)
+             })
+         }
+-        chipScroll.addView(chipRow, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
++        // START gravity prevents HorizontalScrollView from placing overflowing chips at negative X (clipping the left chip);
++        // isFillViewport + chipRow's CENTER gravity still centres the row when all chips fit on wide screens.
++        chipScroll.addView(
++            chipRow,
++            FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL),
++        )
+         if (ime == null) chipScroll.visibility = GONE
+         idleContainer.addView(chipScroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(CHIP_HEIGHT_DP)))
+ 
+@@ -348,6 +354,16 @@ internal class VoiceBarView(
+             chip.background = chipBackground(selected)
+             chip.isSelected = selected
+         }
++        val activeChip = chipViews[active] ?: return
++        chipScroll.post {
++            val viewW = chipScroll.width
++            if (viewW <= 0) return@post
++            val left = activeChip.left
++            val right = activeChip.right
++            val scrollX = chipScroll.scrollX
++            if (left < scrollX) chipScroll.smoothScrollTo(left, 0)
++            else if (right > scrollX + viewW) chipScroll.smoothScrollTo(right - viewW, 0)
++        }
+     }
+ 
+     /** Syncs the idle Enter key icon and TalkBack label with the active editor's IME action. */
+@@ -377,6 +393,11 @@ internal class VoiceBarView(
+         enterKey.contentDescription = context.getString(descRes)
+     }
+ 
++    override fun onAttachedToWindow() {
++        super.onAttachedToWindow()
++        requestApplyInsets()
++    }
++
+     override fun onDetachedFromWindow() {
+         deleteController?.cancel(deleteKey)
+         waveform.stopAnimation()
