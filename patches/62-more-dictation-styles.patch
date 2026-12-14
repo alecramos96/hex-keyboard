@@ -1,0 +1,635 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+index 647435f94..461c66537 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+@@ -35,6 +35,12 @@ internal val HexDictationStyle.label get() = when (this) {
+     HexDictationStyle.Wave -> R.string.hexplus_dictation_style_wave
+     HexDictationStyle.Ripple -> R.string.hexplus_dictation_style_ripple
+     HexDictationStyle.Sparkle -> R.string.hexplus_dictation_style_sparkle
++    HexDictationStyle.Orb -> R.string.hexplus_dictation_style_orb
++    HexDictationStyle.Aurora -> R.string.hexplus_dictation_style_aurora
++    HexDictationStyle.SpectrumRing -> R.string.hexplus_dictation_style_ring
++    HexDictationStyle.Particles -> R.string.hexplus_dictation_style_particles
++    HexDictationStyle.Flame -> R.string.hexplus_dictation_style_flame
++    HexDictationStyle.Constellation -> R.string.hexplus_dictation_style_constellation
+ }
+ 
+ private val HexDictationStyle.detail get() = when (this) {
+@@ -43,6 +49,12 @@ private val HexDictationStyle.detail get() = when (this) {
+     HexDictationStyle.Wave -> R.string.hexplus_dictation_style_wave_detail
+     HexDictationStyle.Ripple -> R.string.hexplus_dictation_style_ripple_detail
+     HexDictationStyle.Sparkle -> R.string.hexplus_dictation_style_sparkle_detail
++    HexDictationStyle.Orb -> R.string.hexplus_dictation_style_orb_detail
++    HexDictationStyle.Aurora -> R.string.hexplus_dictation_style_aurora_detail
++    HexDictationStyle.SpectrumRing -> R.string.hexplus_dictation_style_ring_detail
++    HexDictationStyle.Particles -> R.string.hexplus_dictation_style_particles_detail
++    HexDictationStyle.Flame -> R.string.hexplus_dictation_style_flame_detail
++    HexDictationStyle.Constellation -> R.string.hexplus_dictation_style_constellation_detail
+ }
+ 
+ /** Hex+ › an animation palette's name. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationFx.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationFx.kt
+new file mode 100644
+index 000000000..9b21adc85
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationFx.kt
+@@ -0,0 +1,165 @@
++package ly.anoma.hex.keyboard
++
++import kotlin.math.PI
++import kotlin.math.abs
++import kotlin.math.cos
++import kotlin.math.pow
++import kotlin.math.sin
++
++/** Hex+ › Pure motion math for the Orb, Aurora, Spectrum ring, Flame and Constellation dictation styles, kept free of
++ * Android types. Every function gives a fixed, calm answer when `animated` is false (animator duration scale 0). */
++internal object HexDictationFx {
++    /** Orb › sphere radius as a fraction of the room: breathes slowly and swells with the voice. */
++    fun orbRadius(level: Float, phaseSec: Float, animated: Boolean): Float {
++        if (!animated) return 0.7f
++        val breath = 0.06f * sin(phaseSec * 1.8f)
++        return (0.55f + 0.38f * level.coerceIn(0f, 1f) + breath).coerceIn(0.3f, 1f)
++    }
++
++    /** Orb › 0..1 strength of the glow around the sphere. */
++    fun orbGlow(level: Float, animated: Boolean): Float = if (!animated) 0.35f else 0.25f + 0.75f * level.coerceIn(0f, 1f)
++
++    /** Aurora › vertical centre of ribbon [ribbon] (0..2) at [u] (0..1 across the row), as -1..1 of the half-height. */
++    fun auroraCentre(u: Float, ribbon: Int, phaseSec: Float, level: Float, animated: Boolean): Float {
++        val drift = if (animated) phaseSec * (0.5f + 0.22f * ribbon) else ribbon * 0.9f
++        val x = u.coerceIn(0f, 1f) * PI.toFloat()
++        val base = 0.45f * sin(x * (1.3f + 0.4f * ribbon) + drift) + 0.2f * sin(x * 3.1f - drift * 1.4f + ribbon)
++        val amp = if (!animated) 0.55f else 0.35f + 0.65f * level.coerceIn(0f, 1f)
++        return (base * amp).coerceIn(-1f, 1f)
++    }
++
++    /** Aurora › half-thickness of ribbon [ribbon] as a fraction of the half-height; thicker when loud. */
++    fun auroraThickness(level: Float, ribbon: Int, animated: Boolean): Float {
++        val falloff = 1f - 0.18f * ribbon.coerceIn(0, 2)
++        return (if (!animated) 0.3f else 0.16f + 0.5f * level.coerceIn(0f, 1f)) * falloff
++    }
++
++    /** Spectrum ring › spoke length as a fraction of the room outside the ring, never zero so the ring stays visible. */
++    fun spokeLength(activity: Float): Float = 0.12f + 0.88f * activity.coerceIn(0f, 1f)
++
++    /** Spectrum ring › which of [size] history slots spoke [spoke] of [spokes] shows. Mirrored left and right, so the
++     * newest sound sits at the top and older ones run down both sides. */
++    fun ringIndex(spoke: Int, spokes: Int, size: Int): Int {
++        if (spokes <= 0 || size <= 0) return 0
++        val half = (spokes + 1) / 2
++        val k = if (spoke < half) spoke else spokes - 1 - spoke
++        return (size - 1 - (k.coerceIn(0, half - 1) * size) / half).coerceIn(0, size - 1)
++    }
++
++    /** Flame › tongue height as a fraction of the row's height for the column's [activity], flickering per tongue. */
++    fun flameHeight(activity: Float, index: Int, phaseSec: Float, animated: Boolean): Float {
++        val seed = HexDictationLook.seed(index)
++        if (!animated) return 0.3f + 0.25f * seed
++        val flicker = 0.82f + 0.18f * sin(phaseSec * (9f + 5f * seed) + seed * 20f)
++        return ((0.16f + 0.84f * activity.coerceIn(0f, 1f)) * flicker).coerceIn(0f, 1f)
++    }
++
++    /** Flame › sideways lean of the tip as a fraction of the tongue's half-width. */
++    fun flameSway(index: Int, phaseSec: Float, animated: Boolean): Float {
++        if (!animated) return 0f
++        val seed = HexDictationLook.seed(index + 17)
++        return 0.35f * sin(phaseSec * (3f + 2f * seed) + seed * 13f)
++    }
++
++    /** Constellation › how much of the row has linked up (0..1). Speech grows it, a pause lets it fade slowly, and
++     * other phases hold it. */
++    fun constellationGrow(progress: Float, level: Float, dtSec: Float, listening: Boolean): Float {
++        if (!listening) return progress.coerceIn(0f, 1f)
++        val dt = dtSec.coerceIn(0f, 0.25f)
++        val clamped = level.coerceIn(0f, 1f)
++        val rate = if (clamped > QUIET) 0.55f * clamped else -0.16f
++        return (progress + rate * dt).coerceIn(0f, 1f)
++    }
++
++    /** Constellation › 0..1 brightness of star [index] of [count] for [progress]; stars light from the emblem outward. */
++    fun starGlow(index: Int, count: Int, progress: Float): Float {
++        if (count <= 0) return 0f
++        return (progress.coerceIn(0f, 1f) * count - index).coerceIn(0f, 1f)
++    }
++
++    /** Constellation › calm half-linked picture shown with animations off. */
++    const val STATIC_PROGRESS = 0.6f
++
++    /** Below this level a sound counts as silence. */
++    const val QUIET = 0.08f
++}
++
++/** Hex+ › Particles style: a fixed pool of dots that burst out of the centre of the row with loudness. Coordinates are
++ * -1..1 of the half-width (x) and half-height (y); nothing is allocated after construction. */
++internal class HexParticleField(val capacity: Int = 48) {
++    val x = FloatArray(capacity)
++    val y = FloatArray(capacity)
++    private val vx = FloatArray(capacity)
++    private val vy = FloatArray(capacity)
++    /** 1 just born, 0 gone. */
++    val life = FloatArray(capacity)
++    private var spawnDebt = 0f
++    private var serial = 0
++    private var next = 0
++    private var lastLevel = 0f
++
++    fun clear() {
++        life.fill(0f)
++        spawnDebt = 0f
++        lastLevel = 0f
++    }
++
++    fun alive(): Int = life.count { it > 0f }
++
++    /** Moves and ages every dot by [dtSec], then spawns more for [level]; a sudden jump in level adds a burst.
++     * [aspect] is half-width over half-height, so dots travel at the same speed in both directions on screen. */
++    fun step(dtSec: Float, level: Float, aspect: Float) {
++        val dt = dtSec.coerceIn(0f, 0.1f)
++        val clamped = level.coerceIn(0f, 1f)
++        val stretch = aspect.coerceAtLeast(1f)
++        for (i in 0 until capacity) {
++            if (life[i] <= 0f) continue
++            x[i] += vx[i] * dt / stretch
++            y[i] += vy[i] * dt
++            // A little drag, so a burst spreads fast and then hangs.
++            val drag = (1f - 1.6f * dt).coerceIn(0f, 1f)
++            vx[i] *= drag
++            vy[i] *= drag
++            life[i] -= dt / LIFETIME_SEC
++            if (life[i] <= 0f || abs(x[i]) > 1f || abs(y[i]) > 1f) life[i] = 0f
++        }
++        spawnDebt = (spawnDebt + dt * MAX_RATE * clamped.pow(1.5f)).coerceAtMost(capacity.toFloat())
++        if (clamped - lastLevel > BURST_JUMP) spawnDebt += BURST_SIZE
++        lastLevel = clamped
++        var guard = capacity
++        while (spawnDebt >= 1f && guard-- > 0) {
++            spawn(clamped)
++            spawnDebt -= 1f
++        }
++        if (guard <= 0) spawnDebt = 0f
++    }
++
++    private fun spawn(level: Float) {
++        // Reuse the oldest slot when the pool is full.
++        var slot = next
++        for (k in 0 until capacity) {
++            val i = (next + k) % capacity
++            if (life[i] <= 0f) {
++                slot = i
++                break
++            }
++        }
++        next = (slot + 1) % capacity
++        val angle = HexDictationLook.seed(serial) * 2f * PI.toFloat()
++        val speed = (0.7f + 1.8f * level) * (0.45f + 0.55f * HexDictationLook.seed(serial + 7919))
++        serial++
++        x[slot] = 0f
++        y[slot] = 0f
++        vx[slot] = cos(angle) * speed
++        vy[slot] = sin(angle) * speed
++        life[slot] = 1f
++    }
++
++    companion object {
++        const val LIFETIME_SEC = 0.9f
++        /** Dots a second at full voice. */
++        const val MAX_RATE = 80f
++        const val BURST_JUMP = 0.25f
++        const val BURST_SIZE = 8f
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+index d0d7b7989..44cde784f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+@@ -16,7 +16,19 @@ internal enum class HexDictationStyle {
+     /** Hexagon outlines; each sound starts by the emblem and travels outward. */
+     Ripple,
+     /** Small spinning hexagons that twinkle brighter as you talk. */
+-    Sparkle;
++    Sparkle,
++    /** A breathing, glowing sphere that swells with the voice. */
++    Orb,
++    /** Three soft colour bands that flow across the row. */
++    Aurora,
++    /** A circular equalizer whose spokes follow the voice. */
++    SpectrumRing,
++    /** Dots that burst out of the middle when you talk louder. */
++    Particles,
++    /** Flickering flame tongues that rise with the voice. */
++    Flame,
++    /** Stars that link up one by one while you speak. */
++    Constellation;
+ 
+     companion object {
+         fun matching(name: String?) = entries.firstOrNull { it.name == name } ?: Honeycomb
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+index c8014306a..a7ca8db21 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+@@ -124,6 +124,9 @@ internal object HexDictationMotion {
+     }
+ }
+ 
++/** Hex+ › Opaque white for highlights. */
++private const val FX_WHITE = 0xFFFFFFFF.toInt()
++
+ /** Hex+ › Lightweight Canvas-drawn dictation visualizer: pulsing nested Hex brand emblem plus a mic-reactive waveform in
+  * the chosen [HexDictationStyle] and [HexDictationPalette] (falling back to the classic dot scope when turned off).
+  * Respects system remove-animations / animator duration scale 0 by rendering a clean static emblem. */
+@@ -162,6 +165,12 @@ internal class HexScopeView(
+     private var style = HexDictationStyle.Honeycomb
+     private var palette = HexDictationPalette.Theme
+     private var colorSec = 0f
++    /** Particles style: the live dots, stepped by the ticker. */
++    private val particles = HexParticleField()
++    /** Half-width over half-height of the particle area, from the last frame. */
++    private var particleAspect = 4f
++    /** Constellation style: how much of the row has linked up. */
++    private var constellation = 0f
+ 
+     /** Hex+ › Settings preview: listens to nothing and animates as if someone were talking. */
+     fun startDemo() {
+@@ -176,6 +185,8 @@ internal class HexScopeView(
+         targetLevel = 0f
+         liveLevel = 0f
+         classicTick = 0
++        particles.clear()
++        constellation = 0f
+         invalidate()
+     }
+ 
+@@ -189,6 +200,8 @@ internal class HexScopeView(
+             phaseSec = 0f
+             targetLevel = 0f
+             liveLevel = 0f
++            particles.clear()
++            constellation = 0f
+         }
+         syncTicker()
+         invalidate()
+@@ -274,6 +287,12 @@ internal class HexScopeView(
+                     val colGoal = if (phase == SpeechPhase.Listening) rawLevels[i] else 0f
+                     smoothLevels[i] = HexDictationMotion.smoothLevel(smoothLevels[i], colGoal, dt)
+                 }
++                when (style) {
++                    HexDictationStyle.Particles -> particles.step(dt, particleLevel(), particleAspect)
++                    HexDictationStyle.Constellation -> constellation =
++                        HexDictationFx.constellationGrow(constellation, liveLevel, dt, phase == SpeechPhase.Listening)
++                    else -> Unit
++                }
+                 invalidate()
+             }
+             start()
+@@ -315,9 +334,23 @@ internal class HexScopeView(
+             HexDictationStyle.Wave -> drawRibbons(canvas, waveStartX, endX, cy, density, animated)
+             HexDictationStyle.Ripple -> drawRipple(canvas, waveStartX, endX, cy, density, animated)
+             HexDictationStyle.Sparkle -> drawSparkle(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.Orb -> drawOrb(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.Aurora -> drawAurora(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.SpectrumRing -> drawSpectrumRing(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.Particles -> drawParticles(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.Flame -> drawFlame(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.Constellation -> drawConstellation(canvas, waveStartX, endX, cy, density, animated)
+         }
+     }
+ 
++    /** Particles: a steady trickle while thinking, the voice's own level while listening. */
++    private fun particleLevel() = when (phase) {
++        SpeechPhase.Listening -> liveLevel
++        SpeechPhase.Transcribing -> 0.18f
++        SpeechPhase.Opening -> 0.1f
++        SpeechPhase.Idle -> 0f
++    }
++
+     /** The palette's colour at [t] across the waveform (0 by the emblem, 1 at the far end). */
+     private fun tint(t: Float) = HexDictationLook.color(palette, t, colorSec, accentColor, inkColor)
+ 
+@@ -498,6 +531,197 @@ internal class HexScopeView(
+         }
+     }
+ 
++    /** Orb: a glowing sphere in the middle of the row, breathing slowly and swelling with the voice, over a soft beam. */
++    private fun drawOrb(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val level = if (animated) liveLevel else 0f
++        val cx = (startX + endX) / 2f
++        val maxR = height * 0.34f
++        val r = maxR * HexDictationFx.orbRadius(level, phaseSec, animated)
++        val glow = HexDictationFx.orbGlow(level, animated)
++        // Beam: a thin line of light across the row that reaches further when loud.
++        val reach = (endX - startX) / 2f * (0.3f + 0.7f * glow)
++        val beamHalf = density * (0.8f + 1.2f * glow)
++        barRect.set(cx - reach, cy - beamHalf, cx + reach, cy + beamHalf)
++        fillPaint.color = tint(0f)
++        fillPaint.alpha = (30 + 90 * glow).roundToInt().coerceIn(0, 255)
++        canvas.drawRoundRect(barRect, beamHalf, beamHalf, fillPaint)
++        // Glow: widening faint circles instead of a gradient shader, so nothing is allocated per frame.
++        for (k in 4 downTo 1) {
++            fillPaint.color = tint(k / 4f)
++            fillPaint.alpha = (glow * 34f / k).roundToInt().coerceIn(0, 255)
++            canvas.drawCircle(cx, cy, r * (1f + 0.16f * k * (0.6f + glow)), fillPaint)
++        }
++        fillPaint.color = tint(0.5f)
++        fillPaint.alpha = 235
++        canvas.drawCircle(cx, cy, r, fillPaint)
++        // A lit upper-left face and a bright core give it depth.
++        fillPaint.color = HexDictationMotion.blendColor(tint(1f), FX_WHITE, 0.35f)
++        fillPaint.alpha = 150
++        canvas.drawCircle(cx - r * 0.18f, cy - r * 0.18f, r * 0.62f, fillPaint)
++        fillPaint.color = FX_WHITE
++        fillPaint.alpha = (70 + 110 * glow).roundToInt().coerceIn(0, 255)
++        canvas.drawCircle(cx - r * 0.3f, cy - r * 0.3f, r * 0.22f, fillPaint)
++    }
++
++    /** Aurora: three translucent bands that drift across the row and thicken with the voice. */
++    private fun drawAurora(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val w = endX - startX
++        val half = height * 0.44f
++        val level = if (animated) liveLevel else 0f
++        val segments = (w / (density * 4f)).toInt().coerceIn(12, 120)
++        for (ribbon in 2 downTo 0) {
++            val thick = half * HexDictationFx.auroraThickness(level, ribbon, animated)
++            wavePath.rewind()
++            // Top edge left to right, then the bottom edge back, as one closed band.
++            for (i in 0..segments) {
++                val u = i.toFloat() / segments
++                val centre = cy + half * HexDictationFx.auroraCentre(u, ribbon, phaseSec, level, animated)
++                val y = centre - thick * HexDictationLook.waveEnvelope(u)
++                val x = startX + u * w
++                if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
++            }
++            for (i in segments downTo 0) {
++                val u = i.toFloat() / segments
++                val centre = cy + half * HexDictationFx.auroraCentre(u, ribbon, phaseSec, level, animated)
++                wavePath.lineTo(startX + u * w, centre + thick * HexDictationLook.waveEnvelope(u))
++            }
++            wavePath.close()
++            fillPaint.color = tint(ribbon / 2f)
++            fillPaint.alpha = (if (ribbon == 0) 120 else 80) + (60 * level).roundToInt()
++            canvas.drawPath(wavePath, fillPaint)
++        }
++    }
++
++    /** Spectrum ring: a slowly turning circle of spokes; the newest sound at the top, older ones down both sides. */
++    private fun drawSpectrumRing(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val cx = (startX + endX) / 2f
++        val inner = height * 0.18f
++        val room = height * 0.27f
++        val spokes = 40
++        val turn = if (animated) phaseSec * 0.35f else 0f
++        strokePaint.strokeWidth = density * 1.1f
++        strokePaint.color = tint(0f)
++        strokePaint.alpha = 90
++        canvas.drawCircle(cx, cy, inner * 0.82f, strokePaint)
++        strokePaint.strokeWidth = density * 1.8f
++        for (i in 0 until spokes) {
++            val level = if (animated) smoothLevels[HexDictationFx.ringIndex(i, spokes, smoothLevels.size)] else 0f
++            val activity = HexDictationMotion.cellActivity(i, spokes, 0, level, phaseSec, phase, animated)
++            val angle = turn - PI.toFloat() / 2f + i * 2f * PI.toFloat() / spokes
++            val len = room * HexDictationFx.spokeLength(activity)
++            val dx = cos(angle)
++            val dy = sin(angle)
++            // Both halves of the ring share the palette's run from the top down.
++            val t = abs(i - spokes / 2f) / (spokes / 2f)
++            strokePaint.color = tint(1f - t)
++            strokePaint.alpha = (90 + 165 * activity).roundToInt().coerceIn(0, 255)
++            canvas.drawLine(cx + dx * inner, cy + dy * inner, cx + dx * (inner + len), cy + dy * (inner + len), strokePaint)
++        }
++    }
++
++    /** Particles: dots that burst out of the middle of the row; a calm fixed scatter with animations off. */
++    private fun drawParticles(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val cx = (startX + endX) / 2f
++        val halfW = (endX - startX) / 2f
++        val halfH = height * 0.45f
++        particleAspect = if (halfH > 0f) halfW / halfH else 4f
++        val level = if (animated) liveLevel else 0f
++        fillPaint.color = tint(0f)
++        fillPaint.alpha = 200
++        canvas.drawCircle(cx, cy, density * (2f + 2.5f * level), fillPaint)
++        if (!animated) {
++            for (i in 0 until 18) {
++                val angle = i * 2f * PI.toFloat() / 18f
++                val dist = 0.3f + 0.45f * HexDictationLook.seed(i + 401)
++                fillPaint.color = tint(dist)
++                fillPaint.alpha = 150
++                canvas.drawCircle(cx + cos(angle) * dist * halfH * 1.6f, cy + sin(angle) * dist * halfH, density * 1.5f, fillPaint)
++            }
++            return
++        }
++        for (i in 0 until particles.capacity) {
++            val life = particles.life[i]
++            if (life <= 0f) continue
++            val px = particles.x[i]
++            val py = particles.y[i]
++            fillPaint.color = tint(maxOf(abs(px), abs(py)))
++            fillPaint.alpha = (255 * life).roundToInt().coerceIn(0, 255)
++            canvas.drawCircle(cx + px * halfW, cy + py * halfH, density * (0.9f + 1.7f * life), fillPaint)
++        }
++    }
++
++    /** Flame: a row of tongues rising from the bottom, flickering and growing with the voice. */
++    private fun drawFlame(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val step = density * 9f
++        val columns = ((endX - startX) / step).toInt().coerceAtLeast(1)
++        val originX = startX + ((endX - startX) - columns * step) / 2f
++        val base = cy + height * 0.44f
++        val tall = height * 0.86f
++        for (c in 0 until columns) {
++            val activity = HexDictationMotion.cellActivity(c, columns, 0, columnLevel(c, columns, animated), phaseSec, phase, animated)
++            val h = tall * HexDictationFx.flameHeight(activity, c, phaseSec, animated)
++            val x = originX + (c + 0.5f) * step
++            val halfW = step * 0.55f
++            val lean = HexDictationFx.flameSway(c, phaseSec, animated) * halfW
++            buildFlamePath(x, base, halfW, h, lean)
++            fillPaint.color = tint(colFraction(c, columns) * 0.5f)
++            fillPaint.alpha = (110 + 120 * activity).roundToInt().coerceIn(0, 255)
++            canvas.drawPath(wavePath, fillPaint)
++            buildFlamePath(x, base, halfW * 0.5f, h * 0.58f, lean * 0.6f)
++            fillPaint.color = HexDictationMotion.blendColor(tint(1f), FX_WHITE, 0.45f)
++            fillPaint.alpha = (150 + 90 * activity).roundToInt().coerceIn(0, 255)
++            canvas.drawPath(wavePath, fillPaint)
++        }
++    }
++
++    /** A teardrop flame tongue standing on [base], [h] tall, its tip leaning [lean] sideways, into [wavePath]. */
++    private fun buildFlamePath(x: Float, base: Float, halfW: Float, h: Float, lean: Float) {
++        val tipY = base - h
++        wavePath.rewind()
++        wavePath.moveTo(x - halfW, base)
++        wavePath.quadTo(x - halfW, base - h * 0.5f, x + lean, tipY)
++        wavePath.quadTo(x + halfW, base - h * 0.5f, x + halfW, base)
++        wavePath.close()
++    }
++
++    /** Constellation: fixed stars that light and link up from the emblem outward while you speak, fading in pauses. */
++    private fun drawConstellation(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
++        val step = density * 11f
++        val count = ((endX - startX) / step).toInt().coerceIn(4, 48)
++        val stepX = (endX - startX) / count
++        val room = height * 0.38f
++        val progress = if (animated) constellation else HexDictationFx.STATIC_PROGRESS
++        strokePaint.strokeWidth = density * 0.9f
++        for (i in 0 until count - 1) {
++            val glow = minOf(HexDictationFx.starGlow(i, count, progress), HexDictationFx.starGlow(i + 1, count, progress))
++            if (glow <= 0f) continue
++            val activity = HexDictationMotion.cellActivity(i, count, 0, columnLevel(i, count, animated), phaseSec, phase, animated)
++            strokePaint.color = tint(colFraction(i, count))
++            strokePaint.alpha = (glow * (70 + 150 * activity)).roundToInt().coerceIn(0, 255)
++            canvas.drawLine(starX(i, startX, stepX), starY(i, cy, room), starX(i + 1, startX, stepX), starY(i + 1, cy, room), strokePaint)
++            // Some stars also reach one further, so the links read as a web rather than a line.
++            if (i < count - 2 && HexDictationLook.seed(i + 613) > 0.62f) {
++                val far = minOf(glow, HexDictationFx.starGlow(i + 2, count, progress))
++                if (far > 0f) {
++                    strokePaint.alpha = (far * (40 + 90 * activity)).roundToInt().coerceIn(0, 255)
++                    canvas.drawLine(starX(i, startX, stepX), starY(i, cy, room), starX(i + 2, startX, stepX), starY(i + 2, cy, room), strokePaint)
++                }
++            }
++        }
++        for (i in 0 until count) {
++            val glow = HexDictationFx.starGlow(i, count, progress)
++            val activity = HexDictationMotion.cellActivity(i, count, 0, columnLevel(i, count, animated), phaseSec, phase, animated)
++            val twinkle = HexDictationLook.sparkle(i, activity, phaseSec, animated)
++            fillPaint.color = HexDictationMotion.blendColor(inkColor, tint(colFraction(i, count)), (0.25f + glow).coerceIn(0f, 1f))
++            fillPaint.alpha = (45 + 200 * maxOf(glow * 0.7f, twinkle * glow)).roundToInt().coerceIn(0, 255)
++            canvas.drawCircle(starX(i, startX, stepX), starY(i, cy, room), density * (0.9f + 1.1f * glow + 1.2f * twinkle * glow), fillPaint)
++        }
++    }
++
++    private fun starX(i: Int, startX: Float, stepX: Float) = startX + (i + 0.15f + 0.7f * HexDictationLook.seed(i + 31)) * stepX
++
++    private fun starY(i: Int, cy: Float, room: Float) = cy + (HexDictationLook.seed(i + 57) * 2f - 1f) * room
++
+     private fun colFraction(col: Int, columns: Int) = if (columns <= 1) 0.5f else col.toFloat() / (columns - 1)
+ 
+     private fun buildHexPath(cx: Float, cy: Float, radius: Float, rotationDeg: Float) {
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 545b22d2f..96cc0488d 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -183,6 +183,18 @@
+     <string name="hexplus_dictation_style_ripple_detail" translatable="false">Hexagon rings that travel out from the emblem</string>
+     <string name="hexplus_dictation_style_sparkle" translatable="false">Sparkle</string>
+     <string name="hexplus_dictation_style_sparkle_detail" translatable="false">Tiny spinning hexagons that twinkle brighter when you speak</string>
++    <string name="hexplus_dictation_style_orb" translatable="false">Orb</string>
++    <string name="hexplus_dictation_style_orb_detail" translatable="false">A glowing sphere that breathes and swells with your voice</string>
++    <string name="hexplus_dictation_style_aurora" translatable="false">Aurora</string>
++    <string name="hexplus_dictation_style_aurora_detail" translatable="false">Flowing ribbons of color that brighten as you talk</string>
++    <string name="hexplus_dictation_style_ring" translatable="false">Spectrum ring</string>
++    <string name="hexplus_dictation_style_ring_detail" translatable="false">A circular equalizer that turns slowly</string>
++    <string name="hexplus_dictation_style_particles" translatable="false">Particles</string>
++    <string name="hexplus_dictation_style_particles_detail" translatable="false">Dots that burst out when you speak louder</string>
++    <string name="hexplus_dictation_style_flame" translatable="false">Flame</string>
++    <string name="hexplus_dictation_style_flame_detail" translatable="false">Flickering flames that rise with your voice</string>
++    <string name="hexplus_dictation_style_constellation" translatable="false">Constellation</string>
++    <string name="hexplus_dictation_style_constellation_detail" translatable="false">Stars that link up as you speak</string>
+     <string name="hexplus_dictation_palette_theme" translatable="false">Keyboard accent</string>
+     <string name="hexplus_dictation_palette_sunset" translatable="false">Sunset</string>
+     <string name="hexplus_dictation_palette_ocean" translatable="false">Ocean</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
+new file mode 100644
+index 000000000..2fa7ed7f6
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
+@@ -0,0 +1,100 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class HexDictationFxTest {
++    @Test fun newStylesAreChoosableByName() {
++        for (name in listOf("Orb", "Aurora", "SpectrumRing", "Particles", "Flame", "Constellation")) {
++            assertEquals(name, HexDictationStyle.matching(name).name)
++        }
++    }
++
++    @Test fun orbBreathesAndSwellsButHoldsStillWithAnimationsOff() {
++        assertTrue(HexDictationFx.orbRadius(1f, 0f, animated = true) > HexDictationFx.orbRadius(0f, 0f, animated = true))
++        assertTrue(HexDictationFx.orbRadius(0f, 0.9f, animated = true) != HexDictationFx.orbRadius(0f, 0f, animated = true))
++        assertEquals(HexDictationFx.orbRadius(1f, 3f, animated = false), HexDictationFx.orbRadius(0f, 9f, animated = false), 0.0001f)
++        for (i in 0..40) assertTrue(HexDictationFx.orbRadius(i / 40f, i * 0.3f, animated = true) in 0.3f..1f)
++        assertTrue(HexDictationFx.orbGlow(1f, true) > HexDictationFx.orbGlow(0f, true))
++    }
++
++    @Test fun auroraStaysInsideTheRowAndIsStaticWhenOff() {
++        for (ribbon in 0..2) for (i in 0..20) {
++            assertTrue(HexDictationFx.auroraCentre(i / 20f, ribbon, i * 0.7f, 1f, animated = true) in -1f..1f)
++            assertEquals(HexDictationFx.auroraCentre(i / 20f, ribbon, 0f, 0f, animated = false),
++                HexDictationFx.auroraCentre(i / 20f, ribbon, 8f, 1f, animated = false), 0.0001f)
++        }
++        assertTrue(HexDictationFx.auroraThickness(1f, 0, true) > HexDictationFx.auroraThickness(0f, 0, true))
++    }
++
++    @Test fun spectrumRingIsMirroredWithTheNewestSoundOnTop() {
++        val size = HexDictationMotion.HISTORY_SIZE
++        val spokes = 40
++        assertEquals(size - 1, HexDictationFx.ringIndex(0, spokes, size))
++        for (i in 0 until spokes) {
++            val idx = HexDictationFx.ringIndex(i, spokes, size)
++            assertTrue(idx in 0 until size)
++            assertEquals(idx, HexDictationFx.ringIndex(spokes - 1 - i, spokes, size))
++        }
++        assertTrue(HexDictationFx.spokeLength(0f) > 0f)
++        assertTrue(HexDictationFx.spokeLength(1f) > HexDictationFx.spokeLength(0.3f))
++    }
++
++    @Test fun flamesRiseWithTheVoiceAndStillWhenOff() {
++        assertTrue(HexDictationFx.flameHeight(1f, 3, 1f, true) > HexDictationFx.flameHeight(0f, 3, 1f, true))
++        assertEquals(HexDictationFx.flameHeight(1f, 3, 1f, false), HexDictationFx.flameHeight(0f, 3, 5f, false), 0.0001f)
++        assertEquals(0f, HexDictationFx.flameSway(3, 2f, animated = false), 0f)
++        for (i in 0..50) assertTrue(HexDictationFx.flameHeight(i / 50f, i, i * 0.37f, true) in 0f..1f)
++    }
++
++    @Test fun constellationLinksUpWhileSpeakingAndFadesInPauses() {
++        var p = 0f
++        repeat(60) { p = HexDictationFx.constellationGrow(p, 0.8f, 0.05f, listening = true) }
++        assertTrue(p > 0.5f)
++        val spoken = p
++        repeat(20) { p = HexDictationFx.constellationGrow(p, 0f, 0.05f, listening = true) }
++        assertTrue(p < spoken)
++        // Thinking holds it.
++        assertEquals(p, HexDictationFx.constellationGrow(p, 1f, 0.05f, listening = false), 0f)
++        repeat(400) { p = HexDictationFx.constellationGrow(p, 1f, 0.05f, listening = true) }
++        assertEquals(1f, p, 0f)
++        // Stars light from the emblem outward.
++        assertEquals(1f, HexDictationFx.starGlow(0, 10, 0.5f), 0f)
++        assertEquals(0f, HexDictationFx.starGlow(9, 10, 0.5f), 0f)
++        assertEquals(0f, HexDictationFx.starGlow(0, 10, 0f), 0f)
++        assertEquals(1f, HexDictationFx.starGlow(9, 10, 1f), 0f)
++    }
++
++    @Test fun particlesBurstWithLoudnessAndDieInSilence() {
++        val field = HexParticleField(48)
++        repeat(20) { field.step(0.016f, 0f, 4f) }
++        assertEquals(0, field.alive())
++        // A sudden loud sound bursts.
++        field.step(0.016f, 0.9f, 4f)
++        assertTrue(field.alive() >= HexParticleField.BURST_SIZE.toInt())
++        repeat(30) { field.step(0.016f, 0.9f, 4f) }
++        val loud = field.alive()
++        assertTrue(loud > 20)
++        assertTrue(loud <= field.capacity)
++        for (i in 0 until field.capacity) if (field.life[i] > 0f) {
++            assertTrue(field.x[i] in -1f..1f)
++            assertTrue(field.y[i] in -1f..1f)
++        }
++        repeat(100) { field.step(0.016f, 0f, 4f) }
++        assertEquals(0, field.alive())
++        field.step(0.016f, 0.9f, 4f)
++        field.clear()
++        assertEquals(0, field.alive())
++    }
++
++    @Test fun quietVoiceMakesFewerParticlesThanLoud() {
++        val quiet = HexParticleField(200)
++        val loud = HexParticleField(200)
++        repeat(30) {
++            quiet.step(0.016f, 0.2f, 4f)
++            loud.step(0.016f, 0.2f + 0.7f * minOf(1f, it / 30f), 4f)
++        }
++        assertTrue(loud.alive() > quiet.alive())
++    }
++}
