@@ -1,0 +1,988 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 9d8a6179c..d8cb3194d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -304,6 +304,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val holdDelay = remember(revision) { typing.holdDelay }
+     val testOnHome = remember(revision) { typing.testKeyboardOnHome }
+     val dictationIcon = remember(revision) { typing.dictationIcon }
++    val splitDictationStage = remember(revision) { typing.splitDictationStage }
+     var autoProfiles by remember(revision) { mutableStateOf(typing.autoProfiles) }
+     var voiceModeButton by remember(revision) { mutableStateOf(typing.voiceModeButton) }
+     val typingSound = remember(revision) { typing.typingSound }
+@@ -538,6 +539,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             // Hex+ › Dictation button icon: the mark on the strip's Hex button.
+                             Rule(); Entry(stringResource(R.string.hexplus_dictation_icon), value = stringResource(dictationIcon.label),
+                                 action = { open(Page.DictationIcons) })
++                            // Hex+ › Split dictation stage: idle mic button and live visualizer in the split gap.
++                            Rule(); Toggle(stringResource(R.string.hexplus_split_dictation_stage), stringResource(R.string.hexplus_split_dictation_stage_detail),
++                                splitDictationStage) { typing.splitDictationStage = it }
+                             Rule(); Entry(stringResource(R.string.settings_dictation_language),
+                                 if (selectedLanguage == null) languageList else null,
+                                 selectedLanguage?.label ?: stringResource(R.string.settings_automatic), { open(Page.Language) })
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+index a7ca8db21..b3b0b7f9f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+@@ -134,6 +134,7 @@ internal class HexScopeView(
+     context: Context,
+     private val inkColor: Int,
+     private val accentColor: Int,
++    private val stageMode: Boolean = false,
+     private val hexEnabled: () -> Boolean,
+ ) : View(context) {
+     private val prefs = SpeechPreferences(context)
+@@ -314,7 +315,7 @@ internal class HexScopeView(
+ 
+         val density = resources.displayMetrics.density
+         val cy = height / 2f
+-        val showEmblem = width >= density * 96f
++        val showEmblem = !stageMode && width >= density * 96f
+         val waveStartX: Float
+ 
+         if (showEmblem) {
+@@ -323,10 +324,10 @@ internal class HexScopeView(
+             drawHexEmblem(canvas, cx, cy, baseRadius, density, animated)
+             waveStartX = cx + baseRadius * 1.45f + density * 5f
+         } else {
+-            waveStartX = density * 3f
++            waveStartX = density * (if (stageMode) 6f else 3f)
+         }
+ 
+-        val endX = width - density * 3f
++        val endX = width - density * (if (stageMode) 6f else 3f)
+         if (endX - waveStartX <= density * 8f) return
+         when (style) {
+             HexDictationStyle.Honeycomb -> drawHoneycombWave(canvas, waveStartX, endX, cy, animated)
+@@ -398,7 +399,9 @@ internal class HexScopeView(
+ 
+     private fun drawHoneycombWave(canvas: Canvas, startX: Float, endX: Float, cy: Float, animated: Boolean) {
+         val availableW = endX - startX
+-        val cellRadius = minOf(height * 0.145f, resources.displayMetrics.density * 4.3f)
++        val density = resources.displayMetrics.density
++        val cellRadius = if (stageMode) minOf(height * 0.145f, availableW * 0.085f, density * 8.5f)
++            else minOf(height * 0.145f, density * 4.3f)
+         val colStep = cellRadius * 2.15f
+         val rowStep = cellRadius * 1.72f
+         val columns = (availableW / colStep).toInt().coerceAtLeast(1)
+@@ -440,11 +443,11 @@ internal class HexScopeView(
+ 
+     /** Bars: mirrored rounded bars whose height follows the column's activity. */
+     private fun drawBars(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
+-        val barW = density * 3f
+-        val step = density * 5.5f
++        val barW = density * (if (stageMode) 4.5f else 3f)
++        val step = density * (if (stageMode) 8f else 5.5f)
+         val columns = ((endX - startX) / step).toInt().coerceAtLeast(1)
+         val originX = startX + ((endX - startX) - columns * step) / 2f
+-        val room = height * 0.42f
++        val room = height * (if (stageMode) 0.38f else 0.42f)
+         for (c in 0 until columns) {
+             val activity = HexDictationMotion.cellActivity(c, columns, 0, columnLevel(c, columns, animated), phaseSec, phase, animated)
+             val half = maxOf(room * HexDictationLook.barHeight(activity), barW / 2f)
+@@ -485,7 +488,8 @@ internal class HexScopeView(
+ 
+     /** Ripple: outlined hexagons; the newest sound sits by the emblem and moves outward as it ages. */
+     private fun drawRipple(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
+-        val maxR = minOf(height * 0.4f, density * 9f)
++        val maxR = if (stageMode) minOf(height * 0.34f, (endX - startX) * 0.22f, density * 18f)
++            else minOf(height * 0.4f, density * 9f)
+         val step = maxR * 1.55f
+         val columns = ((endX - startX) / step).toInt().coerceAtLeast(1)
+         val originX = startX + ((endX - startX) - columns * step) / 2f
+@@ -535,7 +539,7 @@ internal class HexScopeView(
+     private fun drawOrb(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
+         val level = if (animated) liveLevel else 0f
+         val cx = (startX + endX) / 2f
+-        val maxR = height * 0.34f
++        val maxR = if (stageMode) minOf((endX - startX) * 0.3f, height * 0.3f) else height * 0.34f
+         val r = maxR * HexDictationFx.orbRadius(level, phaseSec, animated)
+         val glow = HexDictationFx.orbGlow(level, animated)
+         // Beam: a thin line of light across the row that reaches further when loud.
+@@ -595,8 +599,9 @@ internal class HexScopeView(
+     /** Spectrum ring: a slowly turning circle of spokes; the newest sound at the top, older ones down both sides. */
+     private fun drawSpectrumRing(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
+         val cx = (startX + endX) / 2f
+-        val inner = height * 0.18f
+-        val room = height * 0.27f
++        val basis = if (stageMode) minOf(endX - startX, height.toFloat()) else height.toFloat()
++        val inner = basis * 0.18f
++        val room = basis * 0.27f
+         val spokes = 40
+         val turn = if (animated) phaseSec * 0.35f else 0f
+         strokePaint.strokeWidth = density * 1.1f
+@@ -630,12 +635,13 @@ internal class HexScopeView(
+         fillPaint.alpha = 200
+         canvas.drawCircle(cx, cy, density * (2f + 2.5f * level), fillPaint)
+         if (!animated) {
++            val spreadX = minOf(halfW, halfH * 1.6f)
+             for (i in 0 until 18) {
+                 val angle = i * 2f * PI.toFloat() / 18f
+                 val dist = 0.3f + 0.45f * HexDictationLook.seed(i + 401)
+                 fillPaint.color = tint(dist)
+                 fillPaint.alpha = 150
+-                canvas.drawCircle(cx + cos(angle) * dist * halfH * 1.6f, cy + sin(angle) * dist * halfH, density * 1.5f, fillPaint)
++                canvas.drawCircle(cx + cos(angle) * dist * spreadX, cy + sin(angle) * dist * halfH, density * 1.5f, fillPaint)
+             }
+             return
+         }
+@@ -652,11 +658,11 @@ internal class HexScopeView(
+ 
+     /** Flame: a row of tongues rising from the bottom, flickering and growing with the voice. */
+     private fun drawFlame(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
+-        val step = density * 9f
++        val step = density * (if (stageMode) 12f else 9f)
+         val columns = ((endX - startX) / step).toInt().coerceAtLeast(1)
+         val originX = startX + ((endX - startX) - columns * step) / 2f
+         val base = cy + height * 0.44f
+-        val tall = height * 0.86f
++        val tall = height * (if (stageMode) 0.78f else 0.86f)
+         for (c in 0 until columns) {
+             val activity = HexDictationMotion.cellActivity(c, columns, 0, columnLevel(c, columns, animated), phaseSec, phase, animated)
+             val h = tall * HexDictationFx.flameHeight(activity, c, phaseSec, animated)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 537be602a..f77530b8e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -318,6 +318,7 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.LETTER_SPACES) engine.letterSpacesChanged()
+         if (key == TypingPreferences.SHIFTED_WORDS) engine.shiftedWordsChanged()
+         if (key == TypingPreferences.HEX_KEY_LEFT) view?.hexKeySideChanged()
++        if (key == TypingPreferences.SPLIT_DICTATION_STAGE || key == TypingPreferences.DICTATION_ICON) view?.splitStageChanged()
+         if (key == TypingPreferences.USE_IMPORTED_WORDS || key == TypingPreferences.IMPORTED_WORDS) engine.personalWordsChanged()
+         if (key == TypingPreferences.CLIPBOARD_HISTORY) clipKeeper.sync()
+         if (key == TypingPreferences.OFFER_COPIED || key == TypingPreferences.CLIPBOARD_HISTORY ||
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index e0dd41359..0a64ebdb1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -31,6 +31,7 @@ import ly.anoma.hex.HexWeights
+ import ly.anoma.hex.R
+ import ly.anoma.hex.speech.DictationLanguage
+ import ly.anoma.hex.speech.LetterCase
++import ly.anoma.hex.speech.SpeechPhase
+ import ly.anoma.hex.typing.KeyGrid
+ import ly.anoma.hex.typing.KeyPoint
+ import ly.anoma.hex.typing.KeyRect
+@@ -123,6 +124,60 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         splitHalfDp,
+     )
+     private val bottom = KeyRowLayout(context, 10f, side, gap, insetTop, insetBottom + bottomExtra, split)
++    private val keysColumn = LinearLayout(context).apply { orientation = VERTICAL }
++    /** Hex+ › Split dictation stage: idle mic button and live dictation visualizer centred inside the split gap. */
++    private val splitStage: SplitDictationStageView? = if (split > 0) {
++        SplitDictationStageView(context, ime, host.paints, ::flushRollover).apply { visibility = GONE }
++    } else null
++    private val keyArea = object : FrameLayout(context) {
++        private var stageTop = 0
++
++        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
++            keysColumn.measure(widthMeasureSpec, heightMeasureSpec)
++            val w = keysColumn.measuredWidth
++            val h = keysColumn.measuredHeight
++            setMeasuredDimension(w, h)
++            val stage = splitStage ?: return
++            val cols = current?.takeIf { it.pad == null }?.let { KeyboardMetrics.columns(it.lines).toFloat() } ?: 10f
++            val metrics = SplitDictationStageLayout.measure(
++                enabled = ime.feedback.splitDictationStage,
++                viewWidthPx = w,
++                keyPlaneHeightPx = h,
++                splitPx = split,
++                sidePx = side,
++                topInsetPx = reach,
++                bottomInsetPx = bottomExtra,
++                density = density,
++                hasPad = current?.pad != null,
++                emojiOpen = emojiOpen,
++                searching = searching,
++                cells = cols,
++            )
++            val desired = if (metrics.visible) VISIBLE else GONE
++            if (stage.visibility != desired) stage.visibility = desired
++            if (metrics.visible) {
++                stage.applyButtonSize(metrics.buttonSizePx, metrics.iconSizePx)
++                stage.measure(
++                    MeasureSpec.makeMeasureSpec(metrics.slotWidthPx, MeasureSpec.EXACTLY),
++                    MeasureSpec.makeMeasureSpec(metrics.slotHeightPx, MeasureSpec.EXACTLY),
++                )
++                stageTop = reach + (h - reach - bottomExtra - metrics.slotHeightPx) / 2
++            }
++        }
++
++        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
++            val w = r - l
++            val h = b - t
++            keysColumn.layout(0, 0, w, h)
++            val stage = splitStage ?: return
++            if (stage.visibility == VISIBLE) {
++                val sw = stage.measuredWidth
++                val sh = stage.measuredHeight
++                val left = (w - sw) / 2
++                stage.layout(left, stageTop, left + sw, stageTop + sh)
++            }
++        }
++    }
+     private val modeKey: KeyCap
+     private val enterKey: KeyCap
+     private val enterIcon = ImageView(context)
+@@ -237,8 +292,11 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     init {
+         orientation = VERTICAL
+         rows.orientation = VERTICAL
+-        addView(rows, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+-        addView(bottom, LayoutParams(LayoutParams.MATCH_PARENT, rowHeight + bottomExtra))
++        keysColumn.addView(rows, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
++        keysColumn.addView(bottom, LayoutParams(LayoutParams.MATCH_PARENT, rowHeight + bottomExtra))
++        keyArea.addView(keysColumn, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
++        splitStage?.let { keyArea.addView(it, FrameLayout.LayoutParams(0, 0)) }
++        addView(keyArea, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+         modeKey = caps.cap(context.getString(R.string.keyboard_numbers_label), context.getString(R.string.keyboard_numbers),
+             modifier, 17f, KeyShape.Modifier, ime.engine::mode)
+         modeKey.textEntry = false
+@@ -1019,7 +1077,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                 (resources.displayMetrics.widthPixels.toFloat() / columns)).coerceAtLeast(1f)
+             p.layoutParams.height = gridHeight; p.requestLayout(); pickerSized = gridHeight
+         }
+-        rows.visibility = GONE; bottom.visibility = GONE
++        keyArea.visibility = GONE; rows.visibility = GONE; bottom.visibility = GONE
+         p.visibility = VISIBLE; emojiBottom.visibility = VISIBLE
+         emojiOpen = true
+     }
+@@ -1029,8 +1087,9 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         cancelGestures()
+         picker?.visibility = GONE; emojiBottom.visibility = GONE; searchBar?.visibility = GONE
+         favourites?.visibility = GONE
+-        rows.visibility = VISIBLE; bottom.visibility = VISIBLE
+         emojiOpen = false
++        keyArea.visibility = VISIBLE; rows.visibility = VISIBLE; bottom.visibility = if (current?.pad == null) VISIBLE else GONE
++        keyArea.requestLayout()
+     }
+     private val recents by lazy { RecentEmoji(context) { ime.engine.learnsTyping } }
+ 
+@@ -1082,7 +1141,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         ime.engine.searchEmoji(EmojiQuery(changed = { refreshSearch() }, done = ::endSearch))
+         ime.emojiSearchOpen(true)
+         picker?.visibility = GONE; emojiBottom.visibility = GONE; searchBar?.visibility = GONE; favourites?.visibility = GONE
+-        view.visibility = VISIBLE; rows.visibility = VISIBLE; bottom.visibility = if (current?.pad == null) VISIBLE else GONE
++        view.visibility = VISIBLE; keyArea.visibility = VISIBLE; rows.visibility = VISIBLE; bottom.visibility = if (current?.pad == null) VISIBLE else GONE
++        keyArea.requestLayout()
+         refreshSearch()
+         ime.emojiSearchIndex.load { post { refreshSearch() } }
+     }
+@@ -1093,7 +1153,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         cancelGestures()
+         ime.engine.searchEmoji(null)
+         ime.emojiSearchOpen(false)
+-        search?.visibility = GONE; rows.visibility = GONE; bottom.visibility = GONE
++        search?.visibility = GONE; keyArea.visibility = GONE; rows.visibility = GONE; bottom.visibility = GONE
+         // The panel's Recently used row again, with what the search picked.
+         picker?.setRecentEmojiProvider(recents)
+         picker?.visibility = VISIBLE; emojiBottom.visibility = VISIBLE; searchBar?.visibility = VISIBLE
+@@ -1367,13 +1427,13 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         for (h in 0 until e.historySize) {
+             val x = dx + e.getHistoricalX(index, h); val y = dy + e.getHistoricalY(index, h)
+             st.add(x, y, e.getHistoricalEventTime(h) / 1000.0)
+-            if (active) trail.add(x.toFloat(), (y + rows.top).toFloat())
++            if (active) trail.add(x.toFloat(), (y + keyArea.top + rows.top).toFloat())
+         }
+         val x = dx + e.getX(index); val y = dy + e.getY(index)
+         if ((e.actionMasked != MotionEvent.ACTION_UP && e.actionMasked != MotionEvent.ACTION_POINTER_UP) ||
+             st.xs[st.count - 1] != x || st.ys[st.count - 1] != y) {
+             st.add(x, y, e.eventTime / 1000.0)
+-            if (active) trail.add(x.toFloat(), (y + rows.top).toFloat())
++            if (active) trail.add(x.toFloat(), (y + keyArea.top + rows.top).toFloat())
+         }
+         val grid = geometry() ?: return active
+         if (!active) {
+@@ -1384,7 +1444,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             k.isPressed = false; clearCallout()
+             roll.down(k) { finishSwipe() }
+             trail.look = ime.feedback.swipeTrailLook
+-            trail.begin(List(st.count) { floatArrayOf(st.xs[it].toFloat(), (st.ys[it] + rows.top).toFloat()) })
++            trail.begin(List(st.count) { floatArrayOf(st.xs[it].toFloat(), (st.ys[it] + keyArea.top + rows.top).toFloat()) })
+             preview.next()
+         }
+         swipe?.let { s -> preview.schedule(st, s, grid, mapX = swipeMapper()) { words ->
+@@ -1609,6 +1669,18 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     /** Labs › Keyboard › Hex key on the left changed: flip a docked pad to the new dominant edge. */
+     fun padSideChanged() = applyPadDock(current?.pad, width)
+ 
++    /** Hex+ › Split dictation stage: forward dictation phase, audio level and preference changes to the centre stage. */
++    fun setDictationPhase(phase: SpeechPhase) {
++        splitStage?.setPhase(phase)
++    }
++    fun setDictationLevel(value: Float) {
++        splitStage?.setLevel(value)
++    }
++    fun refreshSplitStage() {
++        splitStage?.refreshIcon()
++        keyArea.requestLayout()
++    }
++
+     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+         val available = MeasureSpec.getSize(widthMeasureSpec)
+         if (available > 0) applyPadDock(current?.pad, available)
+@@ -1663,6 +1735,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         clearPressed(rows)
+         clearPressed(bottom)
+         clearPressed(emojiBottom)
++        splitStage?.cancelGestures()
+         // As the Hex key's: a dictation a held comma or held space started goes on, and ✓ finishes it.
+         talkingKey?.isPressed = false; talkingKey = null
+         talkingSpace = false; talkingSpaceKey = null
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index fdd9aa347..4030f1b3f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -325,7 +325,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+             strip.stripHeight + actionRow.currentHeight + keys.menuHeight, resources.displayMetrics.density,
+             resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+         menu.layoutParams = params
++        // Hex+ › Clipboard search: while its query is typed, the page shrinks to its results and the keys show under it;
++        // after, the page takes the keys' place again.
+         keys.visibility = if (on) VISIBLE else GONE
++        keys.refreshSplitStage()
+     }
+     /** The menu takes the keys' height for the page, the number row included: opening it never resizes. */
+     private fun resizeMenu() {
+@@ -401,7 +404,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         if (menu.visibility != VISIBLE) return
+         menu.endFilter()
+         menu.visibility = GONE; keys.visibility = VISIBLE
+-        strip.choosing = false; strip.menuClosed(); keys.refreshSpace()
++        strip.choosing = false; strip.menuClosed(); keys.refreshSpace(); keys.refreshSplitStage()
+         if (configure) ime.engine.configureTyping(keepWord = true)
+         strip.update()
+         // TalkBack's focus goes back to the key that was held, as on Gboard, not to the first suggestion.
+@@ -421,6 +424,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         strip.prepare(phase, hint)
+         if (!idle) { heldAt = null; hideDictationReview(); closeMenu() }
+         strip.status(phase, hint, menu.visibility == VISIBLE, note)
++        keys.setDictationPhase(phase)
+         // Keep the snapshotted paste language visible until this dictation has finished.
+         if (idle) keys.refreshSpace()
+         actionRow.setRecording(!idle)
+@@ -444,7 +448,12 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         strip.placeHexKey()
+         keys.padSideChanged()
+     }
+-    fun setLevel(value: Float) = strip.setLevel(value)
++    /** Hex+ › Split dictation stage: setting or dictation icon changed. */
++    fun splitStageChanged() = keys.refreshSplitStage()
++    fun setLevel(value: Float) {
++        strip.setLevel(value)
++        keys.setDictationLevel(value)
++    }
+     fun flushRollover() = keys.flushRollover()
+     fun cancelGestures() { strip.cancelGestures(); keys.cancelGestures() }
+     /** The editor went away: the next one starts on the letters. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
+new file mode 100644
+index 000000000..95f39c01f
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
+@@ -0,0 +1,358 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import android.content.res.ColorStateList
++import android.graphics.drawable.GradientDrawable
++import android.graphics.drawable.StateListDrawable
++import android.text.TextUtils
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.MotionEvent
++import android.view.View
++import android.view.ViewConfiguration
++import android.widget.FrameLayout
++import android.widget.ImageView
++import android.widget.TextView
++import ly.anoma.hex.R
++import ly.anoma.hex.label
++import ly.anoma.hex.speech.SpeechPhase
++import ly.anoma.hex.useInter
++import kotlin.math.roundToInt
++
++/** Hex+ › Split dictation stage: pure geometry, visibility and button sizing for the split keyboard's centre gap. */
++internal object SplitDictationStageLayout {
++    /** Minimum raw split gap width in dp required to show the dictation stage. */
++    const val MIN_GAP_DP = 96f
++    /** Minimum usable stage height in dp required to show the dictation stage. */
++    const val MIN_STAGE_HEIGHT_DP = 96f
++    /** Horizontal inset in dp kept clear on each side of the gap so edge taps never bleed into inner keys. */
++    const val SIDE_INSET_DP = 7f
++    /** Vertical inset in dp inside the key plane. */
++    const val VERTICAL_INSET_DP = 6f
++    /** Minimum and maximum idle dictation button diameter in dp. */
++    const val BUTTON_MIN_DP = 48f
++    const val BUTTON_MAX_DP = 56f
++    /** Minimum and maximum idle dictation icon size in dp. */
++    const val ICON_MIN_DP = 22f
++    const val ICON_MAX_DP = 26f
++
++    data class Metrics(
++        val visible: Boolean,
++        val gapWidthPx: Int,
++        val slotWidthPx: Int,
++        val slotHeightPx: Int,
++        val buttonSizePx: Int,
++        val iconSizePx: Int,
++    )
++
++    /** Exact clear horizontal gap in pixels between the left and right halves' inner touch targets. */
++    fun gapWidthPx(viewWidthPx: Int, splitPx: Int, sidePx: Float, cells: Float = 10f): Int {
++        if (splitPx <= 0 || viewWidthPx <= 0) return 0
++        val cell = TrueSplit.cellPx(viewWidthPx, sidePx, splitPx, cells)
++        val shift = TrueSplit.shiftPx(viewWidthPx, sidePx, splitPx, cells)
++        return (shift - cell).roundToInt().coerceIn(0, viewWidthPx)
++    }
++
++    /** Idle dictation button diameter in dp for a gap slot of [slotWidthDp] x [slotHeightDp]. */
++    fun idleButtonDp(slotWidthDp: Float, slotHeightDp: Float): Float {
++        val limiting = minOf(slotWidthDp, slotHeightDp)
++        if (limiting <= 0f) return BUTTON_MIN_DP
++        return (limiting * 0.42f).coerceIn(BUTTON_MIN_DP, BUTTON_MAX_DP).coerceAtMost(limiting)
++    }
++
++    /** Idle dictation icon size in dp inside a button of diameter [buttonDp]. */
++    fun idleIconDp(buttonDp: Float): Float =
++        (buttonDp * 0.46f).coerceIn(ICON_MIN_DP, ICON_MAX_DP).coerceAtMost(buttonDp * 0.6f)
++
++    /** Whether the stage should be shown for the current split state, setting and gap dimensions. */
++    fun isVisible(
++        enabled: Boolean,
++        splitPx: Int,
++        hasPad: Boolean,
++        emojiOpen: Boolean,
++        searching: Boolean,
++        gapDp: Float,
++        stageHeightDp: Float,
++    ): Boolean = enabled &&
++        splitPx > 0 &&
++        !hasPad &&
++        !emojiOpen &&
++        !searching &&
++        gapDp >= MIN_GAP_DP &&
++        stageHeightDp >= MIN_STAGE_HEIGHT_DP
++
++    /** Computes full slot and button metrics in pixels for [KeyPlaneView]. */
++    fun measure(
++        enabled: Boolean,
++        viewWidthPx: Int,
++        keyPlaneHeightPx: Int,
++        splitPx: Int,
++        sidePx: Float,
++        topInsetPx: Int,
++        bottomInsetPx: Int,
++        density: Float,
++        hasPad: Boolean,
++        emojiOpen: Boolean,
++        searching: Boolean,
++        cells: Float = 10f,
++    ): Metrics {
++        val d = density.coerceAtLeast(0.5f)
++        val gapPx = gapWidthPx(viewWidthPx, splitPx, sidePx, cells)
++        val gapDp = gapPx / d
++        val sideInsetPx = (SIDE_INSET_DP * d).roundToInt()
++        val verticalInsetPx = (VERTICAL_INSET_DP * d).roundToInt()
++        val slotWidthPx = (gapPx - 2 * sideInsetPx).coerceAtLeast(0)
++        val slotHeightPx = (keyPlaneHeightPx - topInsetPx - bottomInsetPx - 2 * verticalInsetPx).coerceAtLeast(0)
++        val slotWidthDp = slotWidthPx / d
++        val slotHeightDp = slotHeightPx / d
++        val shown = isVisible(enabled, splitPx, hasPad, emojiOpen, searching, gapDp, slotHeightDp) &&
++            slotWidthPx > 0 && slotHeightPx > 0
++        if (!shown) return Metrics(false, gapPx, 0, 0, 0, 0)
++        val buttonDp = idleButtonDp(slotWidthDp, slotHeightDp)
++        val iconDp = idleIconDp(buttonDp)
++        return Metrics(
++            visible = true,
++            gapWidthPx = gapPx,
++            slotWidthPx = slotWidthPx,
++            slotHeightPx = slotHeightPx,
++            buttonSizePx = (buttonDp * d).roundToInt(),
++            iconSizePx = (iconDp * d).roundToInt(),
++        )
++    }
++}
++
++/** Hex+ › Split dictation stage: centred inside the split keyboard's inactive centre gap.
++ * Idle: a small, static dictation button with zero running animations (tap toggles dictation, hold is push-to-talk).
++ * Dictating: expands to fill the gap with the live [HexScopeView] visualizer and the active per-app dictation style.
++ * Only touches starting on the idle button (or on the stage while dictating) are consumed, leaving empty gap space
++ * and cross-gap swipes untouched. */
++internal class SplitDictationStageView(
++    context: Context,
++    private val ime: HexKeyboard,
++    private val paints: KeyPaints,
++    private val flushRollover: () -> Unit,
++) : FrameLayout(context) {
++    private val density = resources.displayMetrics.density
++    private fun dp(value: Int) = (value * density).roundToInt()
++
++    private val idleButton = FrameLayout(context)
++    private val idleFace = View(context)
++    private val idleIcon = ImageView(context)
++
++    private val stageCard = FrameLayout(context)
++    private val scope = HexScopeView(context, paints.stripInk, paints.hexAccent.fill, stageMode = true) {
++        ime.preferences.hexDictationAnimation
++    }
++    private val styleLabel = TextView(context)
++
++    private var phase = SpeechPhase.Idle
++    private var tracking = false
++    private var held = false
++    private var downIdle = false
++    private val slop = ViewConfiguration.get(context).scaledTouchSlop
++    private val hold = Runnable {
++        if (tracking && phase == SpeechPhase.Idle) {
++            held = ime.beginSpeech()
++            if (!held) {
++                tracking = false
++                idleButton.isPressed = false
++            }
++        }
++    }
++
++    init {
++        isFocusable = true
++        isClickable = true
++        clipChildren = true
++        layoutDirection = View.LAYOUT_DIRECTION_LTR
++
++        idleFace.isDuplicateParentStateEnabled = true
++        idleFace.background = circlePressable(paints.stripTonal, paints.stripPressed, paints.keyStroke)
++        idleIcon.setImageResource(ime.feedback.dictationIcon.drawable)
++        idleIcon.imageTintList = ColorStateList.valueOf(paints.stripInk)
++        idleButton.addView(idleFace, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
++        idleButton.addView(idleIcon, LayoutParams(dp(24), dp(24), Gravity.CENTER))
++        addView(idleButton, LayoutParams(dp(52), dp(52), Gravity.CENTER))
++
++        stageCard.background = cardPressable(paints.stripWell, paints.stripPressed, dp(20).toFloat(), paints.keyStroke)
++        stageCard.clipToOutline = true
++        stageCard.visibility = GONE
++        scope.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
++        stageCard.addView(scope, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
++            leftMargin = dp(6)
++            rightMargin = dp(6)
++            topMargin = dp(26)
++            bottomMargin = dp(10)
++        })
++        styleLabel.apply {
++            useInter(500)
++            setTextColor(paints.stripQuiet)
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
++            maxLines = 1
++            ellipsize = TextUtils.TruncateAt.END
++            includeFontPadding = false
++            gravity = Gravity.CENTER
++            setPadding(dp(8), 0, dp(8), 0)
++            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
++        }
++        stageCard.addView(styleLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
++            topMargin = dp(8)
++        })
++        addView(stageCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
++
++        setPhase(SpeechPhase.Idle)
++    }
++
++    fun applyButtonSize(buttonSizePx: Int, iconSizePx: Int) {
++        val buttonLp = idleButton.layoutParams as LayoutParams
++        if (buttonLp.width != buttonSizePx || buttonLp.height != buttonSizePx) {
++            buttonLp.width = buttonSizePx
++            buttonLp.height = buttonSizePx
++            idleButton.layoutParams = buttonLp
++        }
++        val iconLp = idleIcon.layoutParams as LayoutParams
++        if (iconLp.width != iconSizePx || iconLp.height != iconSizePx) {
++            iconLp.width = iconSizePx
++            iconLp.height = iconSizePx
++            idleIcon.layoutParams = iconLp
++        }
++    }
++
++    fun refreshIcon() {
++        idleIcon.setImageResource(ime.feedback.dictationIcon.drawable)
++    }
++
++    fun setPhase(next: SpeechPhase) {
++        phase = next
++        val active = next != SpeechPhase.Idle
++        idleButton.visibility = if (active) GONE else VISIBLE
++        stageCard.visibility = if (active) VISIBLE else GONE
++        if (active) {
++            styleLabel.text = context.getString(
++                if (next == SpeechPhase.Transcribing) R.string.keyboard_transcribing else ime.activeStyle.label,
++            )
++            scope.setPhase(next)
++        } else {
++            scope.clear()
++            scope.setPhase(SpeechPhase.Idle)
++        }
++        contentDescription = context.getString(when (next) {
++            SpeechPhase.Idle -> R.string.keyboard_hex
++            SpeechPhase.Opening, SpeechPhase.Listening -> R.string.keyboard_finish_dictation
++            SpeechPhase.Transcribing -> R.string.keyboard_transcribing
++        })
++    }
++
++    fun setLevel(value: Float) {
++        if (visibility == VISIBLE && phase != SpeechPhase.Idle) scope.push(value)
++    }
++
++    override fun performClick(): Boolean {
++        super.performClick()
++        ime.toggleSpeech()
++        return true
++    }
++
++    override fun onTouchEvent(e: MotionEvent): Boolean {
++        when (e.actionMasked) {
++            MotionEvent.ACTION_DOWN -> {
++                val isIdle = phase == SpeechPhase.Idle
++                if (isIdle) {
++                    if (e.x < idleButton.left || e.x >= idleButton.right ||
++                        e.y < idleButton.top || e.y >= idleButton.bottom) {
++                        return false
++                    }
++                    flushRollover()
++                    held = false
++                    tracking = true
++                    downIdle = true
++                    idleButton.isPressed = true
++                    postDelayed(hold, KeyboardMetrics.TALK_HOLD_MS)
++                } else {
++                    flushRollover()
++                    held = false
++                    tracking = true
++                    downIdle = false
++                    stageCard.isPressed = true
++                }
++                return true
++            }
++            MotionEvent.ACTION_MOVE -> {
++                if (!tracking) return false
++                if (!held) {
++                    if (downIdle) {
++                        if (e.x < idleButton.left - slop || e.x > idleButton.right + slop ||
++                            e.y < idleButton.top - slop || e.y > idleButton.bottom + slop) {
++                            removeCallbacks(hold)
++                            tracking = false
++                            idleButton.isPressed = false
++                        }
++                    } else if (e.x < -slop || e.x > width + slop || e.y < -slop || e.y > height + slop) {
++                        tracking = false
++                        stageCard.isPressed = false
++                    }
++                }
++                return true
++            }
++            MotionEvent.ACTION_UP -> {
++                removeCallbacks(hold)
++                idleButton.isPressed = false
++                stageCard.isPressed = false
++                val wasHeld = held
++                val wasTracking = tracking
++                held = false
++                tracking = false
++                if (wasHeld) ime.finishSpeech()
++                else if (wasTracking) performClick()
++                return true
++            }
++            MotionEvent.ACTION_CANCEL -> {
++                removeCallbacks(hold)
++                idleButton.isPressed = false
++                stageCard.isPressed = false
++                if (held) {
++                    if (DictationField.cancelledHoldFinishes(ime.isInputViewShown && isShown)) ime.finishSpeech()
++                    else ime.cancelSpeech()
++                }
++                held = false
++                tracking = false
++                return true
++            }
++        }
++        return super.onTouchEvent(e)
++    }
++
++    fun cancelGestures() {
++        removeCallbacks(hold)
++        held = false
++        tracking = false
++        idleButton.isPressed = false
++        stageCard.isPressed = false
++    }
++
++    override fun onDetachedFromWindow() {
++        cancelGestures()
++        scope.stopAnimation()
++        super.onDetachedFromWindow()
++    }
++
++    private fun circlePressable(fill: Int, pressed: Int, stroke: Int?) = StateListDrawable().apply {
++        fun oval(color: Int) = GradientDrawable().apply {
++            shape = GradientDrawable.OVAL
++            setColor(color)
++            if (stroke != null) setStroke(maxOf(1, dp(1)), stroke)
++        }
++        addState(intArrayOf(android.R.attr.state_pressed), oval(pressed))
++        addState(intArrayOf(), oval(fill))
++    }
++
++    private fun cardPressable(fill: Int, pressed: Int, radius: Float, stroke: Int?) = StateListDrawable().apply {
++        fun rect(color: Int) = GradientDrawable().apply {
++            setColor(color)
++            cornerRadius = radius
++            if (stroke != null) setStroke(maxOf(1, dp(1)), stroke)
++        }
++        addState(intArrayOf(android.R.attr.state_pressed), rect(pressed))
++        addState(intArrayOf(), rect(fill))
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 14a04422d..b3d8d072a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -406,8 +406,12 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         set(value) { prefs.edit().putString(ly.anoma.hex.keyboard.TypingSound.PREF, value.key).apply() }
+     /** Hex+ › Dictation button icon. */
+     var dictationIcon: ly.anoma.hex.keyboard.DictationIcon
+-        get() = ly.anoma.hex.keyboard.DictationIcon.of(prefs.getString("hexPlusDictationIcon", null))
+-        set(value) { prefs.edit().putString("hexPlusDictationIcon", value.key).apply() }
++        get() = ly.anoma.hex.keyboard.DictationIcon.of(prefs.getString(DICTATION_ICON, null))
++        set(value) { prefs.edit().putString(DICTATION_ICON, value.key).apply() }
++    /** Hex+ › Split dictation stage: show the idle dictation button and live animation stage in the split gap. Default on. */
++    var splitDictationStage: Boolean
++        get() = prefs.getBoolean(SPLIT_DICTATION_STAGE, true)
++        set(value) { prefs.edit().putBoolean(SPLIT_DICTATION_STAGE, value).apply() }
+     /** Hex+ › Per-app profiles keyed by EditorInfo.packageName (stored only on this phone). */
+     var appProfiles: Map<String, AppProfile>
+         get() = AppProfiles.decode(prefs.getString(APP_PROFILES, null))
+@@ -493,6 +497,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val UNFOLDED_HEIGHT = "hexPlusUnfoldedHeight"
+         const val UNFOLDED_WIDTH = "hexPlusUnfoldedWidth"
+         const val SPLIT_HALF_DP = "hexPlusSplitHalfDp"
++        const val SPLIT_DICTATION_STAGE = "hexPlusSplitDictationStage"
++        const val DICTATION_ICON = "hexPlusDictationIcon"
+         const val EXPRESSIVE_SHAPES = "hexPlusExpressiveShapes"
+         const val REFINED_SPACING = "hexPlusRefinedSpacing"
+         const val TABLETOP_POSTURE = "hexPlusTabletopPosture"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index a4bcc4bf5..124115419 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -829,4 +829,6 @@
+     <string name="hexplus_settings_search" translatable="false">Search settings</string>
+     <string name="hexplus_settings_search_clear" translatable="false">Clear search</string>
+     <string name="hexplus_settings_search_none" translatable="false">No settings match</string>
++    <string name="hexplus_split_dictation_stage" translatable="false">Split dictation stage</string>
++    <string name="hexplus_split_dictation_stage_detail" translatable="false">Show a dictation button in the split keyboard’s centre gap that expands into the dictation animation while you speak</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/SplitDictationStageTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/SplitDictationStageTest.kt
+new file mode 100644
+index 000000000..32f7ac43f
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/SplitDictationStageTest.kt
+@@ -0,0 +1,201 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.typing.UnfoldedWidth
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class SplitDictationStageTest {
++
++    @Test
++    fun gapWidthMatchesExactInactiveCorridorAcrossHalfWidths() {
++        val density = 2.625f
++        val viewWidthPx = (840f * density).toInt()
++        val sidePx = 4f * density
++
++        for (halfDp in UnfoldedWidth.SPLIT_HALF_OPTIONS) {
++            val splitPx = UnfoldedWidth.splitGapPx(UnfoldedWidth.Split, 700, viewWidthPx, density, halfDp)
++            val gapPx = SplitDictationStageLayout.gapWidthPx(viewWidthPx, splitPx, sidePx, cells = 10f)
++            assertEquals("Gap for ${halfDp}dp halves should match split corridor", splitPx, gapPx)
++            // Verify against TrueSplit row layout for an odd row (duplicated middle key)
++            val spans = (0 until 5).map { TrueSplit.KeySpan(0.5f + it, 1f, TrueSplit.Half.Left) } +
++                (4 until 9).map { TrueSplit.KeySpan(0.5f + it, 1f, TrueSplit.Half.Right) }
++            val boxes = TrueSplit.layoutRow(spans, viewWidthPx, 10f, sidePx, 4f * density, splitPx)
++            val actualCorridor = boxes[5].hitLeft - boxes[4].hitRight
++            assertTrue("Gap $gapPx should align with row corridor $actualCorridor", kotlin.math.abs(actualCorridor - gapPx) <= 1)
++        }
++    }
++
++    @Test
++    fun gapWidthIsZeroOutsideSplitModeOrZeroWidth() {
++        assertEquals(0, SplitDictationStageLayout.gapWidthPx(2152, 0, 10f))
++        assertEquals(0, SplitDictationStageLayout.gapWidthPx(0, 680, 10f))
++        assertEquals(0, SplitDictationStageLayout.gapWidthPx(2152, -10, 10f))
++    }
++
++    @Test
++    fun visibilityRequiresSplitEnabledNoOverlaysAndMinimumDimensions() {
++        assertTrue(
++            SplitDictationStageLayout.isVisible(
++                enabled = true,
++                splitPx = 300,
++                hasPad = false,
++                emojiOpen = false,
++                searching = false,
++                gapDp = SplitDictationStageLayout.MIN_GAP_DP,
++                stageHeightDp = SplitDictationStageLayout.MIN_STAGE_HEIGHT_DP,
++            ),
++        )
++        // Setting off
++        assertFalse(
++            SplitDictationStageLayout.isVisible(
++                enabled = false,
++                splitPx = 300,
++                hasPad = false,
++                emojiOpen = false,
++                searching = false,
++                gapDp = 180f,
++                stageHeightDp = 220f,
++            ),
++        )
++        // Non-split mode
++        assertFalse(
++            SplitDictationStageLayout.isVisible(
++                enabled = true,
++                splitPx = 0,
++                hasPad = false,
++                emojiOpen = false,
++                searching = false,
++                gapDp = 180f,
++                stageHeightDp = 220f,
++            ),
++        )
++        // Number / phone / date / symbol pad active
++        assertFalse(
++            SplitDictationStageLayout.isVisible(
++                enabled = true,
++                splitPx = 300,
++                hasPad = true,
++                emojiOpen = false,
++                searching = false,
++                gapDp = 180f,
++                stageHeightDp = 220f,
++            ),
++        )
++        // Emoji panel or emoji/clipboard search active
++        assertFalse(
++            SplitDictationStageLayout.isVisible(
++                enabled = true,
++                splitPx = 300,
++                hasPad = false,
++                emojiOpen = true,
++                searching = false,
++                gapDp = 180f,
++                stageHeightDp = 220f,
++            ),
++        )
++        assertFalse(
++            SplitDictationStageLayout.isVisible(
++                enabled = true,
++                splitPx = 300,
++                hasPad = false,
++                emojiOpen = false,
++                searching = true,
++                gapDp = 180f,
++                stageHeightDp = 220f,
++            ),
++        )
++        // Gap narrower than 96 dp
++        assertFalse(
++            SplitDictationStageLayout.isVisible(
++                enabled = true,
++                splitPx = 250,
++                hasPad = false,
++                emojiOpen = false,
++                searching = false,
++                gapDp = 95.9f,
++                stageHeightDp = 220f,
++            ),
++        )
++        // Stage height too short
++        assertFalse(
++            SplitDictationStageLayout.isVisible(
++                enabled = true,
++                splitPx = 300,
++                hasPad = false,
++                emojiOpen = false,
++                searching = false,
++                gapDp = 180f,
++                stageHeightDp = 95.9f,
++            ),
++        )
++    }
++
++    @Test
++    fun measureAppliesSideAndVerticalInsetsAndHidesWhenTooNarrow() {
++        val density = 3f
++        val portraitWidthPx = (720f * density).toInt()
++        val portraitHeightPx = (242f * density).toInt()
++        val split280 = UnfoldedWidth.splitGapPx(UnfoldedWidth.Split, 720, portraitWidthPx, density, 280)
++        val shown = SplitDictationStageLayout.measure(
++            enabled = true,
++            viewWidthPx = portraitWidthPx,
++            keyPlaneHeightPx = portraitHeightPx,
++            splitPx = split280,
++            sidePx = 4f * density,
++            topInsetPx = (4f * density).toInt(),
++            bottomInsetPx = (4f * density).toInt(),
++            density = density,
++            hasPad = false,
++            emojiOpen = false,
++            searching = false,
++        )
++        assertTrue(shown.visible)
++        assertEquals(split280, shown.gapWidthPx)
++        val expectedInsetPx = (SplitDictationStageLayout.SIDE_INSET_DP * density).toInt()
++        assertEquals(split280 - 2 * expectedInsetPx, shown.slotWidthPx)
++        assertTrue(shown.slotHeightPx > 0 && shown.slotHeightPx < portraitHeightPx)
++        assertTrue(shown.buttonSizePx in (48 * density).toInt()..(56 * density).toInt())
++        assertTrue(shown.iconSizePx in (22 * density).toInt()..(26 * density).toInt())
++
++        // Narrow 680 dp screen with 300 dp halves leaves an 80 dp gap (< 96 dp) -> hidden
++        val narrowWidthPx = (680f * density).toInt()
++        val split300 = UnfoldedWidth.splitGapPx(UnfoldedWidth.Split, 680, narrowWidthPx, density, 300)
++        val hidden = SplitDictationStageLayout.measure(
++            enabled = true,
++            viewWidthPx = narrowWidthPx,
++            keyPlaneHeightPx = portraitHeightPx,
++            splitPx = split300,
++            sidePx = 4f * density,
++            topInsetPx = (4f * density).toInt(),
++            bottomInsetPx = (4f * density).toInt(),
++            density = density,
++            hasPad = false,
++            emojiOpen = false,
++            searching = false,
++        )
++        assertFalse(hidden.visible)
++        assertEquals(0, hidden.slotWidthPx)
++        assertEquals(0, hidden.buttonSizePx)
++    }
++
++    @Test
++    fun idleButtonAndIconSizesScaleAndClampCleanly() {
++        // Minimum usable gap (96 dp - 14 dp insets = 82 dp) clamps to 48 dp button
++        val narrowButton = SplitDictationStageLayout.idleButtonDp(82f, 160f)
++        assertEquals(SplitDictationStageLayout.BUTTON_MIN_DP, narrowButton, 0.01f)
++        assertEquals(SplitDictationStageLayout.ICON_MIN_DP, SplitDictationStageLayout.idleIconDp(narrowButton), 0.1f)
++
++        // Medium gap (125 dp slot width -> 52.5 dp button) scales between min and max
++        val midButton = SplitDictationStageLayout.idleButtonDp(125f, 220f)
++        assertTrue(midButton > SplitDictationStageLayout.BUTTON_MIN_DP && midButton < SplitDictationStageLayout.BUTTON_MAX_DP)
++        val midIcon = SplitDictationStageLayout.idleIconDp(midButton)
++        assertTrue(midIcon >= SplitDictationStageLayout.ICON_MIN_DP && midIcon <= SplitDictationStageLayout.ICON_MAX_DP)
++
++        // Wide gap (240 dp slot width, 240 dp height) clamps to 56 dp max button
++        val wideButton = SplitDictationStageLayout.idleButtonDp(240f, 240f)
++        assertEquals(SplitDictationStageLayout.BUTTON_MAX_DP, wideButton, 0.01f)
++        assertTrue(SplitDictationStageLayout.idleIconDp(wideButton) <= SplitDictationStageLayout.ICON_MAX_DP)
++    }
++}
