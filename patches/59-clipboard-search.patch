@@ -1,0 +1,339 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
+index 01ee850c2..24dc7fd74 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
+@@ -23,7 +23,9 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+                              private val paste: (String) -> Unit, private val redraw: () -> Unit,
+                              private val pasteShot: (android.net.Uri) -> Unit = {}, private val shots: () -> Boolean = { false },
+                              private val queue: PasteQueue = PasteQueue(), private val doneQueue: () -> Unit = {},
+-                             private val cropShot: (android.net.Uri) -> Unit = {}, private val smart: () -> Boolean = { false }) {
++                             private val cropShot: (android.net.Uri) -> Unit = {}, private val smart: () -> Boolean = { false },
++                             private val filter: () -> String = { "" }, private val search: (() -> View)? = null,
++                             private val typing: () -> Boolean = { false }) {
+     /** The text held for Pin and Delete, whether Clear is asking, and whether Queue selection mode is active. */
+     var holding: String? = null
+     var clearing = false
+@@ -34,15 +36,23 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+     private fun color(id: Int) = context.getColor(id)
+ 
+     fun fill() {
+-        screenshots()
+-        val items = ClipboardHistory.items(context)
+-        if (items.isEmpty()) {
++        // Hex+ › Clipboard search: a query shows only the texts holding every word of it, screenshots aside.
++        val query = filter()
++        if (query.isBlank()) screenshots()
++        val all = ClipboardHistory.items(context)
++        if (all.isEmpty()) {
+             body.addView(text(s(R.string.keyboard_clipboard_empty), 14f, 450, R.color.quiet).apply {
+                 gravity = Gravity.CENTER; setPadding(dp(16f), dp(28f), dp(16f), dp(28f))
+             }, LinearLayout.LayoutParams(-1, -2))
+             return
+         }
+-        header(items.count { !it.pinned })
++        search?.let { body.addView(it(), LinearLayout.LayoutParams(-1, -2)) }
++        val items = MenuFilter.filter(all, query) { listOf(it.text) }
++        // While the keys type the query, the results keep the little room there is.
++        if (!typing()) header(all.count { !it.pinned })
++        if (items.isEmpty()) body.addView(text(s(R.string.hexplus_menu_search_none), 14f, 450, R.color.quiet).apply {
++            gravity = Gravity.CENTER; setPadding(dp(16f), dp(20f), dp(16f), dp(20f))
++        }, LinearLayout.LayoutParams(-1, -2))
+         items.forEach(::tile)
+         body.addView(View(context), LinearLayout.LayoutParams(-1, dp(KeyboardMetrics.GAP)))
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 79630e8ec..b993a42d4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -97,8 +97,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         addView(tabletopGap, LayoutParams(LayoutParams.MATCH_PARENT, 0))
+         addView(keys, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+         if (compact) keys.visibility = GONE
+-        menu = SpeechMenu(context, ime, strip::title, ::closeMenu, paints.stripInk, paints.stripQuiet, paints.stripPressed).apply { visibility = GONE }
+-        addView(menu, LayoutParams(-1, keys.menuHeight))
++        menu = SpeechMenu(context, ime, strip::title, ::closeMenu, paints.stripInk, paints.stripQuiet, paints.stripPressed,
++            ::menuFiltering).apply { visibility = GONE }
++        // Above the keys: alone it takes their place as before, and with Clipboard search typing, the keys show under it.
++        addView(menu, indexOfChild(keys), LayoutParams(-1, keys.menuHeight))
+         buildReviewPanel()
+         addView(reviewPanel, LayoutParams(-1, keys.menuHeight))
+         status(SpeechPhase.Idle, context.getString(if (compact) R.string.keyboard_hint_hardware else R.string.keyboard_hint_hold))
+@@ -315,6 +317,16 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         val shown = if (height > 0) VISIBLE else GONE
+         if (tabletopGap.visibility != shown) tabletopGap.visibility = shown
+     }
++    /** Hex+ › Clipboard search: while its query is typed, the page shrinks to its results and the keys show under it;
++     * after, the page takes the keys' place again. */
++    private fun menuFiltering(on: Boolean) {
++        val params = menu.layoutParams ?: return
++        params.height = if (!on) keys.menuHeight else MenuFilter.resultsHeight(resources.displayMetrics.heightPixels,
++            strip.stripHeight + actionRow.currentHeight + keys.menuHeight, resources.displayMetrics.density,
++            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
++        menu.layoutParams = params
++        keys.visibility = if (on) VISIBLE else GONE
++    }
+     /** The menu takes the keys' height for the page, the number row included: opening it never resizes. */
+     private fun resizeMenu() {
+         val params = menu.layoutParams
+@@ -387,6 +399,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** [configure] false: the caller sets typing up next (a new field), so the keys are drawn once. */
+     fun closeMenu(configure: Boolean = true) {
+         if (menu.visibility != VISIBLE) return
++        menu.endFilter()
+         menu.visibility = GONE; keys.visibility = VISIBLE
+         strip.choosing = false; strip.menuClosed(); keys.refreshSpace()
+         if (configure) ime.engine.configureTyping(keepWord = true)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/MenuFilter.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/MenuFilter.kt
+new file mode 100644
+index 000000000..0963b73e6
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/MenuFilter.kt
+@@ -0,0 +1,103 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import android.content.res.ColorStateList
++import android.graphics.drawable.GradientDrawable
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.View
++import android.widget.ImageView
++import android.widget.LinearLayout
++import android.widget.TextView
++import java.text.Normalizer
++import java.util.Locale
++import ly.anoma.hex.R
++import ly.anoma.hex.useInter
++import kotlin.math.roundToInt
++
++/** Hex+ › Clipboard search: the Hex menu's Clipboard and Snippets pages filter as you type, the keys typing into the
++ * page's query as they do into Emoji search's ([EmojiQuery]), never into the app's field. The query lives in memory
++ * only, is never suggested, corrected or learned from, and goes when the page closes. */
++internal object MenuFilter {
++    /** The results' height while the keys show under them, as the emoji panel grows above its keys. */
++    const val RESULTS_DP = 200f
++    /** At least about two tiles, even on a short screen. */
++    const val MIN_RESULTS_DP = 112f
++
++    private val MARKS = Regex("""\p{Mn}+""")
++    private val SPACES = Regex("""\s+""")
++
++    /** [s] as compared: lower case, accents dropped ("Café" matches "cafe"). */
++    fun fold(s: String): String = MARKS.replace(Normalizer.normalize(s, Normalizer.Form.NFD), "").lowercase(Locale.ROOT)
++
++    /** The query's words, folded; blank gives none. */
++    fun terms(query: String): List<String> = fold(query).split(SPACES).filter { it.isNotEmpty() }
++
++    /** Whether every word of [query] is found in at least one of [fields]; a blank query matches everything. */
++    fun matches(query: String, fields: List<String>): Boolean {
++        val words = terms(query)
++        if (words.isEmpty()) return true
++        val hay = fields.map(::fold)
++        return words.all { w -> hay.any { w in it } }
++    }
++
++    /** [items] that match [query] by their [fields], in their order; all of them while the query is blank. */
++    fun <T> filter(items: List<T>, query: String, fields: (T) -> List<String>): List<T> =
++        if (terms(query).isEmpty()) items else items.filter { matches(query, fields(it)) }
++
++    /** The results' height in pixels while the keys show below: [RESULTS_DP], less when the whole keyboard
++     * ([keyboardPx]: strip, Action row and keys) would pass 60% of the screen (two thirds turned), never under
++     * [MIN_RESULTS_DP]. */
++    fun resultsHeight(screenPx: Int, keyboardPx: Int, density: Float, landscape: Boolean): Int {
++        val share = if (landscape) 0.67f else 0.6f
++        val room = (screenPx * share).toInt() - keyboardPx
++        val most = (RESULTS_DP * density).roundToInt()
++        val least = (MIN_RESULTS_DP * density).roundToInt()
++        return room.coerceAtMost(most).coerceAtLeast(least)
++    }
++}
++
++/** The search field at the top of the Clipboard or Snippets page: a pill with the query (or [hint]) and a caret while
++ * the keys type into it. A tap starts typing; the ✕ clears the query and stops. */
++internal class MenuSearchRow(context: Context, hint: String, query: String, typing: Boolean, ink: Int, quiet: Int, fill: Int,
++                             start: () -> Unit, clear: () -> Unit) : LinearLayout(context) {
++    private val density = resources.displayMetrics.density
++    private fun dp(value: Float) = (value * density).roundToInt()
++
++    init {
++        gravity = Gravity.CENTER_VERTICAL
++        setPadding(dp(KeyboardMetrics.SIDE + KeyboardMetrics.GAP / 2), dp(6f), dp(KeyboardMetrics.SIDE + KeyboardMetrics.GAP / 2), dp(2f))
++        val pill = LinearLayout(context).apply {
++            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12f), 0, dp(4f), 0)
++            background = GradientDrawable().apply { cornerRadius = dp(18f).toFloat(); setColor(fill) }
++            isFocusable = true
++            contentDescription = if (query.isEmpty()) hint else "$hint, $query"
++            setOnClickListener { start() }
++        }
++        pill.addView(ImageView(context).apply {
++            setImageResource(R.drawable.ic_action_search); imageTintList = ColorStateList.valueOf(quiet)
++            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
++        }, LayoutParams(dp(20f), dp(20f)))
++        pill.addView(TextView(context).apply {
++            text = query.ifEmpty { if (typing) "" else hint }
++            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f); useInter(450); includeFontPadding = false; isSingleLine = true
++            ellipsize = android.text.TextUtils.TruncateAt.START
++            setTextColor(if (query.isEmpty()) quiet else ink); importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
++        }, LayoutParams(-2, -2).apply { leftMargin = dp(8f) })
++        if (typing) pill.addView(View(context).apply { setBackgroundColor(ink) },
++            LayoutParams(maxOf(1, dp(1.5f)), dp(18f)).apply { leftMargin = dp(1f) })
++        if (typing && query.isEmpty()) pill.addView(TextView(context).apply {
++            text = hint; setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f); useInter(450); includeFontPadding = false
++            isSingleLine = true; setTextColor(quiet); importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
++        }, LayoutParams(-2, -2).apply { leftMargin = dp(2f) })
++        pill.addView(View(context), LayoutParams(0, 1, 1f))
++        if (typing || query.isNotEmpty()) pill.addView(android.widget.FrameLayout(context).apply {
++            isFocusable = true; contentDescription = context.getString(R.string.hexplus_menu_search_clear)
++            addView(ImageView(context).apply {
++                setImageResource(R.drawable.ic_cancel); imageTintList = ColorStateList.valueOf(quiet)
++            }, android.widget.FrameLayout.LayoutParams(dp(16f), dp(16f), Gravity.CENTER))
++            setOnClickListener { clear() }
++        }, LayoutParams(dp(40f), -1))
++        addView(pill, LayoutParams(-1, dp(36f)))
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 422ff3916..d9f1384b6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -23,7 +23,9 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                           private val inkColor: Int = context.getColor(R.color.ink),
+                           private val quietColor: Int = context.getColor(R.color.quiet),
+                           /** Hex+ › Menu row press: the theme's pressed colour, drawn behind a row while a finger is on it. */
+-                          private val pressedColor: Int = context.getColor(R.color.pressed)) : ScrollView(context) {
++                          private val pressedColor: Int = context.getColor(R.color.pressed),
++                          /** Hex+ › Clipboard search: the keys show under the page (true) or go (false). */
++                          private val filtering: (Boolean) -> Unit = {}) : ScrollView(context) {
+     private enum class Page(val title: Int) {
+         Home(R.string.keyboard_menu), Style(R.string.keyboard_menu_style), Language(R.string.keyboard_menu_language),
+         NextDictation(R.string.keyboard_menu_next_dictation), Feedback(R.string.keyboard_menu_feedback),
+@@ -41,7 +43,37 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+     private val clipboard = ClipboardPage(context, body, paste = { close(); ime.pasteCopied(it) }, redraw = { show(Page.Clipboard) },
+         pasteShot = { close(); ime.pasteScreenshot(it) }, shots = { ime.feedback.screenshotsInClipboard },
+         queue = ime.pasteQueue, doneQueue = { close() },
+-        cropShot = { uri -> croppingShot = uri; show(Page.CropScreenshot) }, smart = { ime.feedback.smartClipboard })
++        cropShot = { uri -> croppingShot = uri; show(Page.CropScreenshot) }, smart = { ime.feedback.smartClipboard },
++        filter = { filterText }, search = { searchRow(R.string.hexplus_clipboard_search) }, typing = { filterQuery != null })
++    /** Hex+ › Clipboard search: the Clipboard or Snippets page's filter, in memory only, and its query while the keys
++     * type into it ([EmojiQuery], so nothing typed reaches the app or is learned). Both go when the page closes. */
++    private var filterText = ""
++    private var filterQuery: EmojiQuery? = null
++    /** The page closes, or the menu does: the query goes and the keys type into the app's field again. */
++    fun endFilter() { stopTyping(); filterText = "" }
++    private fun stopTyping() {
++        if (filterQuery == null) return
++        filterQuery = null
++        ime.engine.searchEmoji(null)
++        filtering(false)
++    }
++    private fun startTyping() {
++        if (filterQuery != null) return
++        val query = EmojiQuery(changed = { filterText = it; show(page); scrollTo(0, 0) }, done = { stopTyping(); show(page) })
++        filterQuery = query
++        ime.engine.searchEmoji(query)
++        val kept = filterText
++        if (kept.isNotEmpty()) query.type(kept)
++        filtering(true)
++        show(page); scrollTo(0, 0)
++    }
++    private fun searchRow(hint: Int) = MenuSearchRow(context, s(hint), filterText, filterQuery != null,
++        context.getColor(R.color.ink), context.getColor(R.color.quiet), context.getColor(R.color.key),
++        start = ::startTyping, clear = { filterText = ""; stopTyping(); show(page); scrollTo(0, 0) })
++    private fun noMatches() = body.addView(TextView(context).apply {
++        text = s(R.string.hexplus_menu_search_none); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); useInter(450)
++        setTextColor(quietColor); gravity = Gravity.CENTER; setPadding(dp(16), dp(20), dp(16), dp(20))
++    }, LinearLayout.LayoutParams(-1, -2))
+     private var direct = false
+     private val prefs get() = ime.preferences
+     init { addView(body); isFillViewport = true }
+@@ -90,6 +122,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+     }
+ 
+     private fun show(next: Page) {
++        if (next != page) endFilter()
+         // The Clipboard page redraws in place after a hold, Pin or Clear: it keeps its scroll.
+         val again = next == Page.Clipboard && page == Page.Clipboard
+         page = next; title(s(next.title)); body.removeAllViews(); if (!again) scrollTo(0, 0)
+@@ -239,7 +272,10 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                         ime.openKeyboardSettings()
+                     }
+                 } else {
+-                    list.forEach { snippet ->
++                    body.addView(searchRow(R.string.hexplus_snippets_search), LinearLayout.LayoutParams(-1, -2))
++                    val shown = MenuFilter.filter(list, filterText) { listOf(it.title, it.keyword, it.body) }
++                    if (shown.isEmpty()) noMatches()
++                    shown.forEach { snippet ->
+                         val label = TextSnippets.displayTitle(snippet)
+                         val detail = if (snippet.keyword.isNotEmpty()) snippet.keyword else TextSnippets.preview(snippet.body, 26)
+                         row(label, detail) {
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 8aee44e88..a4200e6cc 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -718,4 +718,8 @@
+     <string name="hexplus_clip_one_line" translatable="false">One line</string>
+     <string name="hexplus_clip_paste_link" translatable="false">Just the link</string>
+     <string name="hexplus_clip_paste_email" translatable="false">Just the email</string>
++    <string name="hexplus_clipboard_search" translatable="false">Search clipboard</string>
++    <string name="hexplus_snippets_search" translatable="false">Search snippets</string>
++    <string name="hexplus_menu_search_none" translatable="false">No matches</string>
++    <string name="hexplus_menu_search_clear" translatable="false">Clear search</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/MenuFilterTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/MenuFilterTest.kt
+new file mode 100644
+index 000000000..146add4d6
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/MenuFilterTest.kt
+@@ -0,0 +1,52 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/** Hex+ › Clipboard search (MenuFilter.kt): which Clipboard texts and snippets a query keeps, and the results' room. */
++class MenuFilterTest {
++    @Test fun aBlankQueryKeepsEverythingInOrder() {
++        val items = listOf("b", "a", "c")
++        assertEquals(items, MenuFilter.filter(items, "") { listOf(it) })
++        assertEquals(items, MenuFilter.filter(items, "   ") { listOf(it) })
++    }
++
++    @Test fun matchingIgnoresCaseAndAccents() {
++        assertTrue(MenuFilter.matches("cafe", listOf("Meet at the Café")))
++        assertTrue(MenuFilter.matches("CAFÉ", listOf("cafe latte")))
++        assertFalse(MenuFilter.matches("tea", listOf("Café")))
++    }
++
++    @Test fun everyWordMustBeFoundInSomeField() {
++        assertTrue(MenuFilter.matches("addr home", listOf("Home", "addr", "1 Main St")))
++        assertTrue(MenuFilter.matches("main st", listOf("Home", "addr", "1 Main St")))
++        assertFalse(MenuFilter.matches("main work", listOf("Home", "addr", "1 Main St")))
++    }
++
++    @Test fun filterKeepsOnlyMatchesInTheirOrder() {
++        val clips = listOf(CopiedText("https://example.com/a", 3), CopiedText("Lunch at noon", 2), CopiedText("example notes", 1))
++        assertEquals(listOf("https://example.com/a", "example notes"),
++            MenuFilter.filter(clips, "Example") { listOf(it.text) }.map { it.text })
++        assertEquals(emptyList<CopiedText>(), MenuFilter.filter(clips, "zzz") { listOf(it.text) })
++    }
++
++    @Test fun snippetsMatchOnTitleKeywordOrBody() {
++        val snippets = listOf(TextSnippet("1", "Address", "1 Main St", ";addr"), TextSnippet("2", "Sign-off", "Thanks, Alec", ";ty"))
++        assertEquals(listOf("1"), MenuFilter.filter(snippets, ";add") { listOf(it.title, it.keyword, it.body) }.map { it.id })
++        assertEquals(listOf("2"), MenuFilter.filter(snippets, "thanks") { listOf(it.title, it.keyword, it.body) }.map { it.id })
++        assertEquals(listOf("1", "2"), MenuFilter.filter(snippets, "s") { listOf(it.title, it.keyword, it.body) }.map { it.id })
++    }
++
++    @Test fun resultsTakeTheirHeightWithinTheScreenShare() {
++        // 2400 px tall at 3x: 60% is 1440 px, so a 900 px keyboard leaves 540 px, under 200 dp (600 px).
++        assertEquals(540, MenuFilter.resultsHeight(2400, 900, 3f, landscape = false))
++        // Plenty of room: capped at 200 dp.
++        assertEquals(600, MenuFilter.resultsHeight(4000, 900, 3f, landscape = false))
++        // No room: still two tiles' worth (112 dp).
++        assertEquals(336, MenuFilter.resultsHeight(1600, 1200, 3f, landscape = false))
++        // Turned, two thirds of the screen.
++        assertEquals(600, MenuFilter.resultsHeight(1080 * 2, 700, 3f, landscape = true))
++    }
++}
