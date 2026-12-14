@@ -1,0 +1,56 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 4235103..c902ba8 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -245,11 +245,14 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         if (!splitStrip) idleRow.addView(toolsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         val suggestionsHost = if (splitStrip) dominantRow else idleRow
+         val toolsHost = if (splitStrip) otherRow else idleRow
+-        // Hex+ › Retro deck knobs on the left so word suggestions sit on the right for right-handed swiping.
++        // Hex+ › Retro deck knobs: on the left of the strip when folded (suggestions on the right for right-handed
++        // swiping), and inside the left split half beside the toolbar pill when unfolded.
+         knobRow.addView(knobCursor, LinearLayout.LayoutParams(dp(36), dp(36)))
+         knobRow.addView(knobWord, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(2) })
+         knobRow.visibility = if (host.paints.knobs && !compact) VISIBLE else GONE
+-        toolsHost.addView(knobRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1).apply { marginEnd = dp(6) })
++        if (!splitStrip) {
++            idleRow.addView(knobRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1).apply { marginEnd = dp(6) })
++        }
+         privateBadge.apply {
+             useInter(HexWeights.CORRECTION); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
+             setTextColor(hexAccent.ink); gravity = Gravity.CENTER; includeFontPadding = false
+@@ -484,6 +487,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setOnClickListener { host.flushRollover(); if (choosing) host.closeMenu() else host.openMenu() }
+             setPadding(dp(8), 0, dp(8), 0); isFocusable = true; minimumWidth = dp(40)
+         }
++        if (splitStrip) {
++            otherRow.addView(knobRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1).apply { marginEnd = dp(2) })
++        }
+         toolsHost.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+         if (compact) menuKey.visibility = GONE
+         addView(idleRow, LayoutParams(-1, -1))
+@@ -586,6 +592,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                 otherRow.removeAllViews()
+                 if (left) {
+                     otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
++                    otherRow.addView(knobRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1).apply { marginStart = dp(2) })
+                     otherRow.addView(voiceKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+@@ -597,13 +604,14 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                     otherRow.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(voiceKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
++                    otherRow.addView(knobRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1).apply { marginEnd = dp(2) })
+                     otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+                 }
+             }
+             (toolsScroll.layoutParams as LayoutParams).apply {
+                 gravity = (if (left) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
+-                marginStart = if (left) 0 else dp(ToolbarMetrics.CONTAINER_PADDING_DP)
+-                marginEnd = if (left) dp(ToolbarMetrics.CONTAINER_PADDING_DP) else 0
++                marginStart = if (left) dp(4) else dp(ToolbarMetrics.CONTAINER_PADDING_DP)
++                marginEnd = if (left) dp(ToolbarMetrics.CONTAINER_PADDING_DP) else dp(4)
+                 toolsScroll.layoutParams = this
+             }
+         }
