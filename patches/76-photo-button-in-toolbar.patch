@@ -1,0 +1,199 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 7011909..e3f54c9 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -308,7 +308,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var autoProfiles by remember(revision) { mutableStateOf(typing.autoProfiles) }
+     var voiceModeButton by remember(revision) { mutableStateOf(typing.voiceModeButton) }
+     val startInVoiceMode = remember(revision) { typing.startInVoiceMode }
+-    val photoKey = remember(revision) { typing.photoKey }
++    var photoKey by remember(revision) { mutableStateOf(typing.photoKey) }
++    var photoTool by remember(revision) { mutableStateOf(typing.photoTool) }
+     val typingSound = remember(revision) { typing.typingSound }
+     // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
+     LaunchedEffect(page, signature) { if (page != Page.Labs || !signature) signatureDraft = speech.signatureText }
+@@ -691,8 +692,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 // Hex+ › Voice mode button, Photo button on keyboard, and Typing sounds.
+                                 Rule(); Toggle(stringResource(R.string.hexplus_voice_mode_button), stringResource(R.string.hexplus_voice_mode_button_detail),
+                                     voiceModeButton) { typing.voiceModeButton = it; voiceModeButton = it }
++                                Rule(); Toggle(stringResource(R.string.hexplus_photo_tool), stringResource(R.string.hexplus_photo_tool_detail),
++                                    photoTool) { typing.photoTool = it; photoTool = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_photo_key), stringResource(R.string.hexplus_photo_key_detail),
+-                                    photoKey) { typing.photoKey = it }
++                                    photoKey) { typing.photoKey = it; photoKey = it }
+                                 Rule(); Entry(stringResource(R.string.hexplus_typing_sound), value = stringResource(typingSound.label),
+                                     action = { open(Page.TypingSounds) })
+                             }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index cd84054..dcbcdf7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -248,6 +248,9 @@ class HexKeyboard : InputMethodService() {
+     /** Hex+ › Photo picker button: true when the dedicated photo key should appear in the bottom row and voice panel. */
+     internal fun showsPhotoKey(): Boolean =
+         PhotoKey.shows(enabled = feedback.photoKey, secure = engine.secure)
++    /** Hex+ › Photo button in toolbar: the strip's tools group carries the photo picker (on by default). */
++    internal fun showsPhotoTool(): Boolean =
++        PhotoKey.shows(enabled = feedback.photoTool, secure = engine.secure)
+     /** Hex+ › Photo picker: Android's photo picker, then the picked photo goes into the field like a screenshot. */
+     internal fun pickPhoto() {
+         if (engine.secure) return
+@@ -334,7 +337,8 @@ class HexKeyboard : InputMethodService() {
+             resetCollapsedForNextShow(); modeChanged(keepDictation = true)
+         }
+         if (key == TypingPreferences.VOICE_MODE_BUTTON) view?.toolsChanged()
+-        if (key == TypingPreferences.PHOTO_KEY) { view?.refreshPhotoKey(); bar?.refreshPhotoKey() }
++        if (key == TypingPreferences.PHOTO_KEY || key == TypingPreferences.PHOTO_TOOL) { view?.refreshPhotoKey(); bar?.refreshPhotoKey() }
++        if (key == TypingPreferences.PHOTO_TOOL) view?.toolsChanged()
+         if (key == TypingPreferences.PASSWORD_MANAGER_SUGGESTIONS) clearInline()
+         if (key == TypingPreferences.HEIGHT || key == TypingPreferences.UNFOLDED_HEIGHT) resize()
+         if (key == TypingPreferences.UNFOLDED_WIDTH || key == TypingPreferences.SPLIT_HALF_DP) relayout()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+index ad6887a..d9a3e1d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+@@ -4,7 +4,7 @@ import ly.anoma.hex.typing.TypingWord
+ import ly.anoma.hex.typing.UnfoldedWidth
+ 
+ /** A button the strip shows in its empty line (Labs › Keyboard › Keyboard tools), left to right. */
+-internal enum class StripTool { Emoji, Paste, Clipboard, Snippets, Literal, Settings, Undo, Redo, Voice }
++internal enum class StripTool { Emoji, Photo, Paste, Clipboard, Snippets, Literal, Settings, Undo, Redo, Voice }
+ 
+ /** Which tools the strip shows: none in a password field, while it has suggestions, Undo dictation, a
+  * notice, the menu or a dictation to show instead, or with the lab off. Emoji needs the letters page,
+@@ -15,7 +15,8 @@ internal object KeyboardTools {
+     fun tools(enabled: Boolean, busy: Boolean, secure: () -> Boolean, emoji: () -> Boolean,
+               canUndo: () -> Boolean, clipboard: () -> Boolean, history: () -> Boolean,
+               literal: (() -> Boolean)? = null, snippets: (() -> Boolean)? = null,
+-              canRedo: () -> Boolean = { false }, voice: () -> Boolean = { false }): List<StripTool> {
++              canRedo: () -> Boolean = { false }, voice: () -> Boolean = { false },
++              photo: () -> Boolean = { false }): List<StripTool> {
+         if (!enabled || busy || secure()) return emptyList()
+         val letters = emoji()
+         val clip = clipboard()
+@@ -28,7 +29,9 @@ internal object KeyboardTools {
+         return StripTool.entries.filter {
+             (it != StripTool.Emoji || letters) && (it != StripTool.Paste || clip) && (it != StripTool.Clipboard || kept) &&
+                 (it != StripTool.Snippets || hasSnippets) && (it != StripTool.Literal || lit) && (it != StripTool.Undo || undo) &&
+-                (it != StripTool.Redo || redo) && (it != StripTool.Voice || voice())
++                (it != StripTool.Redo || redo) && (it != StripTool.Voice || voice()) &&
++                // Hex+ › Photo button: in the toolbar, next to Emoji, instead of narrowing the space bar.
++                (it != StripTool.Photo || (letters && photo()))
+         }
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index b577c6a..b6b9828 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -120,6 +120,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         }
+     }
+     private val toolEmoji = toolButton(R.drawable.ic_emoji, R.string.keyboard_emoji) { host.openEmoji() }
++    // Hex+ › Photo button in toolbar: opens Android's photo picker; the photo goes into the field (or the clipboard).
++    private val toolPhoto = toolButton(R.drawable.ic_photos, R.string.hexplus_action_photos) { ime.pickPhoto() }
+     private val toolPaste = toolButton(R.drawable.ic_paste, R.string.keyboard_tool_paste) { ime.pasteClipboard() }
+     private val toolClipboard = toolButton(R.drawable.ic_clipboard, R.string.keyboard_menu_clipboard) { host.openClipboard() }
+     private val toolSnippets = toolButton(R.drawable.ic_snippets, R.string.hexplus_snippets) { host.openSnippets() }
+@@ -290,7 +292,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
+             background = InsetDrawable(shape(stripTonal, pill / 2f, host.paints.keyStroke), 0, groupInsetY, 0, groupInsetY)
+         }
+-        listOf(toolEmoji, toolPaste, toolClipboard, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo, toolVoice).forEach {
++        listOf(toolEmoji, toolPhoto, toolPaste, toolClipboard, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo, toolVoice).forEach {
+             toolsGroup.addView(it, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MAX_DP), -1))
+         }
+         toolsRow.addView(toolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+@@ -715,6 +717,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection || ime.canUndoEdit },
+             canRedo = { ime.canRedoEdit },
+             voice = { !compact && ime.feedback.voiceModeButton },
++            photo = { !compact && ime.showsPhotoTool() },
+             clipboard = { ime.hasClipboard() || (allowClipPreview && ime.hasPasteQueue()) },
+             history = { ime.feedback.clipboardHistory && allowClipPreview },
+             literal = { !compact && ime.feedback.literalInStrip && ime.engine.literalEligible },
+@@ -762,6 +765,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         literalBox.visibility = if (literalActive) VISIBLE else GONE
+         toolsRow.visibility = if (tools.isNotEmpty()) VISIBLE else GONE
+         toolEmoji.visibility = if (StripTool.Emoji in tools) VISIBLE else GONE
++        toolPhoto.visibility = if (StripTool.Photo in tools) VISIBLE else GONE
+         toolPaste.visibility = if (StripTool.Paste in tools) VISIBLE else GONE
+         toolClipboard.visibility = if (StripTool.Clipboard in tools) VISIBLE else GONE
+         toolSnippets.visibility = if (StripTool.Snippets in tools) VISIBLE else GONE
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index 8adb045..78ee84e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -328,7 +328,7 @@ internal class VoiceBarView(
+ 
+     /** Hex+ › Photo picker button: shows the small photo key in the idle bottom row when the editor accepts images. */
+     fun refreshPhotoKey() {
+-        val show = ime != null && ime.showsPhotoKey()
++        val show = ime != null && (ime.showsPhotoKey() || ime.showsPhotoTool())
+         photoKey.visibility = if (show) VISIBLE else GONE
+         val w = dp(if (show) KEY_WIDTH_COMPACT_DP else KEY_WIDTH_DP)
+         for (btn in arrayOf(globeKey, keyboardKey, photoKey, deleteKey, enterKey)) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index b882a5a..5791d93 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -404,10 +404,15 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var startInVoiceMode: Boolean
+         get() = prefs.getBoolean(START_IN_VOICE_MODE, false)
+         set(value) { prefs.edit().putBoolean(START_IN_VOICE_MODE, value).apply() }
+-    /** Hex+ › Photo button on keyboard: dedicated photo picker key in the bottom row and voice panel when the editor accepts images. On by default. */
++    /** Hex+ › Photo key in bottom row: a photo picker key beside emoji (narrows the space bar). Off by default since
++     * patch 76; the toolbar's Photo button is the default place. */
+     var photoKey: Boolean
+-        get() = prefs.getBoolean(PHOTO_KEY, true)
++        get() = prefs.getBoolean(PHOTO_KEY, false)
+         set(value) { prefs.edit().putBoolean(PHOTO_KEY, value).apply() }
++    /** Hex+ › Photo button in toolbar: the photo picker in the strip's tools group and voice mode. On by default. */
++    var photoTool: Boolean
++        get() = prefs.getBoolean(PHOTO_TOOL, true)
++        set(value) { prefs.edit().putBoolean(PHOTO_TOOL, value).apply() }
+     /** Hex+ › Typing sounds. */
+     var typingSound: ly.anoma.hex.keyboard.TypingSound
+         get() = ly.anoma.hex.keyboard.TypingSound.of(prefs.getString(ly.anoma.hex.keyboard.TypingSound.PREF, null))
+@@ -575,6 +580,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val VOICE_MODE_BUTTON = "hexPlusVoiceModeButton"
+         const val START_IN_VOICE_MODE = "hexPlusStartInVoiceMode"
+         const val PHOTO_KEY = "hexPlusPhotoKey"
++        const val PHOTO_TOOL = "hexPlusPhotoTool"
+         const val HEIGHT = "keyboardHeight"
+         const val HOLD_DELAY = "holdDelay"
+         const val HEX_KEY_LEFT = "hexKeyLeft"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index b96b93f..8e894aa 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -608,8 +608,10 @@
+     <string name="hexplus_auto_profiles_detail" translatable="false">Show Messaging, Email, Work, Coding or Browser tools above the keys, picked by app. Change one app from the Hex menu › This app</string>
+     <string name="hexplus_action_photos" translatable="false">Photos</string>
+     <string name="hexplus_action_photos_detail" translatable="false">Pick a photo and send it into the chat</string>
+-    <string name="hexplus_photo_key" translatable="false">Photo button on keyboard</string>
+-    <string name="hexplus_photo_key_detail" translatable="false">Show a photo picker key in the bottom row and voice mode</string>
++    <string name="hexplus_photo_tool" translatable="false">Photo button in toolbar</string>
++    <string name="hexplus_photo_tool_detail" translatable="false">A photo picker next to Emoji in the toolbar and in voice mode. Also in the Hex menu</string>
++    <string name="hexplus_photo_key" translatable="false">Photo key in bottom row</string>
++    <string name="hexplus_photo_key_detail" translatable="false">Also put a photo key beside the emoji key. Makes the space bar narrower</string>
+     <string name="hexplus_action_tab" translatable="false">Tab</string>
+     <string name="hexplus_action_shift_tab" translatable="false">Shift Tab</string>
+     <string name="hexplus_action_left" translatable="false">Left</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyboardToolsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyboardToolsTest.kt
+index 897bb57..c2c9cf6 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyboardToolsTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyboardToolsTest.kt
+@@ -102,4 +102,12 @@ class KeyboardToolsTest {
+         assertTrue(StripTool.Clipboard !in tools(history = false))
+         assertEquals(emptyList<StripTool>(), tools(history = true, secure = true))
+     }
++
++    @Test fun photoSitsBesideEmojiAndNeedsTheLettersPage() {
++        fun photo(emoji: Boolean, on: Boolean) = KeyboardTools.tools(enabled = true, busy = false, secure = { false },
++            emoji = { emoji }, canUndo = { false }, clipboard = { false }, history = { false }, photo = { on })
++        assertEquals(listOf(StripTool.Emoji, StripTool.Photo, StripTool.Settings), photo(emoji = true, on = true))
++        assertEquals(listOf(StripTool.Emoji, StripTool.Settings), photo(emoji = true, on = false))
++        assertEquals(listOf(StripTool.Settings), photo(emoji = false, on = true))
++    }
+ }
