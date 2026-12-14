@@ -1,0 +1,280 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 24aebcc..327375b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -102,11 +102,11 @@ private enum class Page(val title: Int) {
+     Replacements(R.string.words_replacements), WordsFile(R.string.words_file), KeyColors(R.string.key_color),
+     HoldDelays(R.string.hold_delay), Holds(R.string.hold_space), Sounds(R.string.dictation_sound),
+     DictationLook(R.string.hexplus_dictation_look), DictationIcons(R.string.hexplus_dictation_icon),
+-    TypingSounds(R.string.hexplus_typing_sound), WhatsNew(R.string.hexplus_whats_new);
++    TypingSounds(R.string.hexplus_typing_sound), WhatsNew(R.string.hexplus_whats_new), LearnedWords(R.string.hexplus_learned_words);
+     val parent get() = when (this) {
+         Diagnostics, KeyColors, HoldDelays, Holds, Sounds -> Labs
+         Language, Styles, Replacements, WordsFile, DictationLook, DictationIcons -> Dictation
+-        TypingSounds, Layout, Height, UnfoldedHeight, SplitWidth, SwipeSensitivity, SwipeTrail, ActionRow, Snippets, LetterHotkeys, AppProfiles -> Keyboard
++        TypingSounds, Layout, Height, UnfoldedHeight, SplitWidth, SwipeSensitivity, SwipeTrail, ActionRow, Snippets, LetterHotkeys, AppProfiles, LearnedWords -> Keyboard
+         LetterHotkeyPick -> LetterHotkeys
+         Policy, Licences -> Privacy
+         Licence -> Licences
+@@ -866,6 +866,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 // The words the keyboard keeps and suggests are Android's own personal dictionary.
+                                 Rule(); Entry(stringResource(R.string.settings_personal_dictionary), stringResource(R.string.settings_personal_dictionary_detail), "↗",
+                                     { try { context.startActivity(Intent(Settings.ACTION_USER_DICTIONARY_SETTINGS)) } catch (_: android.content.ActivityNotFoundException) {} })
++                                // Hex+ › Learned words: every word Hex learned from you, each one removable.
++                                Rule(); Entry(stringResource(R.string.hexplus_learned_words), stringResource(R.string.hexplus_learned_words_detail),
++                                    action = { open(Page.LearnedWords) })
+                             }
+                         }
+                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+@@ -1312,6 +1315,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                     Page.SwipeTrail -> SwipeTrailPage(typing, swipeTrailLook)
+                     Page.ActionRow -> ActionRowPage(typing, revision)
+                     Page.Snippets -> SnippetsPage(typing, revision)
++                    Page.LearnedWords -> ly.anoma.hex.words.LearnedWordsPage()
+                     Page.LetterHotkeys -> LetterHotkeysPage(typing, revision) { letter ->
+                         hotkeyLetter = letter
+                         open(Page.LetterHotkeyPick)
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 737e932..94f7857 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 14, 2026", listOf(
++            Item("Forget a learned word: long-press its suggestion, or delete it from the list", "Settings › Keyboard › Learned words", "LearnedWords"),
+             Item("Return opens the top result in Pixel search (and other search boxes)", "Keyboard › Return key"),
+             Item("Volume slider for the dictation sounds", "Settings › Labs › Dictation sound", "Sounds"),
+             Item("What's new page", "Settings › Home › What's new"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 665945e..8664022 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -586,6 +586,19 @@ class HexKeyboard : InputMethodService() {
+         if (replaceInField(edit.at, edit.inserted, edit.removed)) undoHistory.undone() else undoHistory.clear()
+         view?.toolsChanged()
+     }
++    /** Hex+ › Forget a word: a long-pressed suggestion leaves every place Hex learned it, then says so. */
++    internal fun forgetWord(word: String) {
++        if (word.isBlank()) return
++        val app = applicationContext
++        kotlin.concurrent.thread(name = "hex-forget") {
++            val gone = ly.anoma.hex.typing.ForgetWords.forget(app, word)
++            android.os.Handler(android.os.Looper.getMainLooper()).post {
++                android.widget.Toast.makeText(app, getString(if (gone) R.string.hexplus_forgot_word else R.string.hexplus_not_learned_word, word),
++                    android.widget.Toast.LENGTH_SHORT).show()
++            }
++        }
++    }
++
+     internal fun redoEdit() {
+         if (!undoAllowed()) return
+         undoCheckpoint()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 9906baf..369e5f3 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -290,6 +290,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             slotViews[i].apply {
+                 isFocusable = true
+                 setOnClickListener { host.flushRollover(); offered[i]?.let(ime.engine::pickSuggestion) }
++                // Hex+ › Forget a word: long-press a suggestion Hex learned to stop suggesting it.
++                setOnLongClickListener { offered[i]?.let { performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); ime.forgetWord(it); true } ?: false }
+                 addView(words[i], LayoutParams(LayoutParams.WRAP_CONTENT, dp(30), Gravity.CENTER).apply {
+                     marginStart = dp(2); marginEnd = dp(2)
+                 })
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/ForgetWords.kt b/android/app/src/main/java/ly/anoma/hex/typing/ForgetWords.kt
+new file mode 100644
+index 0000000..3187bb3
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/typing/ForgetWords.kt
+@@ -0,0 +1,65 @@
++package ly.anoma.hex.typing
++
++import android.content.Context
++import android.provider.UserDictionary
++import java.util.Locale
++
++/** Hex+ › Forget a word: the words Hex suggests because you taught them (Android's personal dictionary, SwiftKey
++ * words, swipe boosts), listed and removed. Long-press a suggestion, or Settings › Keyboard › Learned words. Text
++ * shortcuts in the personal dictionary are left alone. Call off the main thread. */
++internal object ForgetWords {
++    /** One learned word: its spelling and where it comes from. */
++    data class Learned(val word: String, val personal: Boolean, val imported: Boolean)
++
++    /** Every learned word, sorted case-insensitively, one row per spelling. */
++    fun list(context: Context): List<Learned> {
++        val personal = LinkedHashSet<String>()
++        try {
++            context.contentResolver.query(UserDictionary.Words.CONTENT_URI,
++                arrayOf(UserDictionary.Words.WORD, UserDictionary.Words.SHORTCUT), null, null, null)?.use { c ->
++                while (c.moveToNext()) {
++                    val word = c.getString(0)?.trim().orEmpty()
++                    val shortcut = c.getString(1)?.trim().orEmpty()
++                    if (word.isNotEmpty() && (shortcut.isEmpty() || shortcut.equals(word, ignoreCase = true))) personal.add(word)
++                }
++            }
++        } catch (_: RuntimeException) {}
++        val imported = ImportedWords.read(context).toSet()
++        return merged(personal, imported)
++    }
++
++    /** [personal] and [imported] as one sorted list; a spelling in both is one row. */
++    fun merged(personal: Collection<String>, imported: Collection<String>): List<Learned> {
++        val keys = LinkedHashMap<String, String>()
++        (personal + imported).forEach { keys.putIfAbsent(key(it), it) }
++        val p = personal.map(::key).toSet()
++        val i = imported.map(::key).toSet()
++        return keys.entries.sortedBy { it.key }.map { Learned(it.value, it.key in p, it.key in i) }
++    }
++
++    fun key(word: String) = word.lowercase(Locale.ROOT).replace('’', '\'')
++
++    /** Removes [word] (any capitals, any language) from every place Hex learned it; whether anything was removed. */
++    fun forget(context: Context, word: String): Boolean {
++        val k = key(word)
++        var removed = 0
++        try {
++            val ids = ArrayList<Long>()
++            context.contentResolver.query(UserDictionary.Words.CONTENT_URI,
++                arrayOf(UserDictionary.Words._ID, UserDictionary.Words.WORD, UserDictionary.Words.SHORTCUT), null, null, null)?.use { c ->
++                while (c.moveToNext()) {
++                    val w = c.getString(1)?.trim().orEmpty()
++                    val shortcut = c.getString(2)?.trim().orEmpty()
++                    if (key(w) == k && (shortcut.isEmpty() || key(shortcut) == k)) ids.add(c.getLong(0))
++                }
++            }
++            for (id in ids) removed += context.contentResolver.delete(UserDictionary.Words.CONTENT_URI,
++                "${UserDictionary.Words._ID}=?", arrayOf(id.toString()))
++        } catch (_: RuntimeException) {}
++        val imported = ImportedWords.read(context)
++        val kept = imported.filter { key(it) != k }
++        if (kept.size != imported.size) { ImportedWords.save(context, kept); removed++ }
++        if (SwipeWordsStore.get(context).forget(k)) removed++
++        return removed > 0
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/SwipeAccuracy.kt b/android/app/src/main/java/ly/anoma/hex/typing/SwipeAccuracy.kt
+index 4408c60..6faa64d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/SwipeAccuracy.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/SwipeAccuracy.kt
+@@ -133,6 +133,16 @@ internal class SwipeWords(private val clock: () -> Long = { System.currentTimeMi
+     }
+ 
+     /** Nats off [word]'s cost in [language]: 0 for a word never kept. */
++    /** Hex+ › Forget a word: drops [word]'s boosts in every language; whether it had any. */
++    @Synchronized fun forget(word: String): Boolean {
++        val k = key(word)
++        val gone = words.keys.filter { it.substringAfter(':') == k }
++        if (gone.isEmpty()) return false
++        gone.forEach { words.remove(it) }
++        onChange?.invoke(serialized())
++        return true
++    }
++
+     @Synchronized fun boost(language: String, word: String): Double {
+         val use = words["$language:${key(word)}"] ?: return 0.0
+         return score(use, clock())
+diff --git a/android/app/src/main/java/ly/anoma/hex/words/LearnedWordsPage.kt b/android/app/src/main/java/ly/anoma/hex/words/LearnedWordsPage.kt
+new file mode 100644
+index 0000000..54780bd
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/words/LearnedWordsPage.kt
+@@ -0,0 +1,51 @@
++package ly.anoma.hex.words
++
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.*
++import androidx.compose.runtime.*
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.unit.dp
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++import ly.anoma.hex.Card
++import ly.anoma.hex.Label
++import ly.anoma.hex.R
++import ly.anoma.hex.Rule
++import ly.anoma.hex.typing.ForgetWords
++
++/** Hex+ › Settings › Keyboard › Learned words: every word Hex learned from you, newest spelling kept, each with ✕. */
++@Composable
++internal fun LearnedWordsPage() {
++    val context = LocalContext.current
++    val scope = rememberCoroutineScope()
++    var words by remember { mutableStateOf<List<ForgetWords.Learned>?>(null) }
++    LaunchedEffect(Unit) { words = withContext(Dispatchers.IO) { ForgetWords.list(context.applicationContext) } }
++    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++        Label(stringResource(R.string.hexplus_learned_words_hint), muted = true, size = 14, lines = 3, mod = Modifier.padding(horizontal = 16.dp))
++        val list = words
++        Card {
++            when {
++                list == null -> Label("…", muted = true, mod = Modifier.padding(16.dp))
++                list.isEmpty() -> Label(stringResource(R.string.hexplus_learned_words_empty), muted = true, mod = Modifier.padding(16.dp))
++                else -> list.forEachIndexed { i, item ->
++                    if (i != 0) Rule()
++                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp),
++                        verticalAlignment = Alignment.CenterVertically) {
++                        Label(item.word, mod = Modifier.weight(1f))
++                        Box(Modifier.size(52.dp).clickable(role = Role.Button) {
++                            scope.launch {
++                                withContext(Dispatchers.IO) { ForgetWords.forget(context.applicationContext, item.word) }
++                                words = words?.filter { it != item }
++                            }
++                        }, contentAlignment = Alignment.Center) { Label("✕", muted = true, size = 18) }
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 0553c73..45058fe 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -620,6 +620,12 @@
+     <string name="hexplus_themes_group_auto" translatable="false">Follow light and dark mode</string>
+     <string name="hexplus_themes_group_dark" translatable="false">Dark themes</string>
+     <string name="hexplus_themes_group_light" translatable="false">Light themes</string>
++    <string name="hexplus_learned_words" translatable="false">Learned words</string>
++    <string name="hexplus_learned_words_detail" translatable="false">Words Hex learned from you. Remove any you typed by mistake</string>
++    <string name="hexplus_learned_words_hint" translatable="false">Tap ✕ to forget a word. On the keyboard, long-press a suggestion to forget it.</string>
++    <string name="hexplus_learned_words_empty" translatable="false">No learned words yet.</string>
++    <string name="hexplus_forgot_word" translatable="false">Forgot “%1$s”</string>
++    <string name="hexplus_not_learned_word" translatable="false">“%1$s” is a built-in word, not one Hex learned</string>
+     <string name="hexplus_whats_new" translatable="false">What\'s new</string>
+     <string name="hexplus_whats_new_detail" translatable="false">Everything Hex+ added, newest first. Last update %1$s</string>
+     <string name="hexplus_sound_volume" translatable="false">Volume</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/typing/ForgetWordsTest.kt b/android/app/src/test/java/ly/anoma/hex/typing/ForgetWordsTest.kt
+new file mode 100644
+index 0000000..c64098f
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/typing/ForgetWordsTest.kt
+@@ -0,0 +1,23 @@
++package ly.anoma.hex.typing
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class ForgetWordsTest {
++    @Test fun mergesSpellingsOnce() {
++        val list = ForgetWords.merged(listOf("GitHub", "zebrafy"), listOf("github", "Alecism"))
++        assertEquals(listOf("Alecism", "GitHub", "zebrafy"), list.map { it.word })
++        assertTrue(list[1].personal && list[1].imported)
++        assertFalse(list[0].personal)
++    }
++
++    @Test fun swipeWordsForgetEveryLanguage() {
++        val words = SwipeWords { 0L }
++        words.record("en", "Tailscale"); words.record("de", "tailscale")
++        assertTrue(words.forget("TAILSCALE"))
++        assertEquals(0, words.size)
++        assertFalse(words.forget("tailscale"))
++    }
++}
