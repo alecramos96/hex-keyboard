@@ -1,0 +1,528 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 16550ed..4d146e6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -330,6 +330,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var photoTool by remember(revision) { mutableStateOf(typing.photoTool) }
+     var editTool by remember(revision) { mutableStateOf(typing.editTool) }
+     var laptopMode by remember(revision) { mutableStateOf(typing.laptopMode) }
++    var glyphLights by remember(revision) { mutableStateOf(typing.glyphLights) }
+     var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
+     // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
+@@ -730,6 +731,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 Rule(); Toggle(stringResource(R.string.hexplus_photo_tool), stringResource(R.string.hexplus_photo_tool_detail),
+                                     photoTool) { typing.photoTool = it; photoTool = it }
+                                 // Hex+ › Text editing pad button and Emoji shortcodes.
++                                Rule(); Toggle(stringResource(R.string.hexplus_glyph_lights), stringResource(R.string.hexplus_glyph_lights_detail),
++                                    glyphLights) { typing.glyphLights = it; glyphLights = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
+                                     editTool) { typing.editTool = it; editTool = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_emoji_shortcodes), stringResource(R.string.hexplus_emoji_shortcodes_detail),
+@@ -1312,41 +1315,77 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                         open(Page.LetterHotkeys)
+                     }
+                     Page.AppProfiles -> AppProfilesPage(typing, revision)
+-                    Page.KeyColors -> Card {
+-                        KeyColor.entries.forEachIndexed { i, it ->
+-                            if (i != 0) Rule()
+-                            val note = when (it) {
+-                                KeyColor.Dynamic -> stringResource(
+-                                    if (DynamicKeyColors.isAvailable()) R.string.hexplus_key_color_dynamic_detail
+-                                    else R.string.hexplus_key_color_dynamic_unavailable
+-                                )
+-                                KeyColor.OledBlack -> stringResource(R.string.hexplus_key_color_oled_black_detail)
+-                                KeyColor.Frosted -> stringResource(R.string.hexplus_key_color_frosted_detail)
+-                                KeyColor.HighContrast -> stringResource(R.string.hexplus_key_color_high_contrast_detail)
+-                                KeyColor.WarmSand -> stringResource(R.string.hexplus_key_color_warm_sand_detail)
+-                                KeyColor.Cobalt -> stringResource(R.string.hexplus_key_color_cobalt_detail)
+-                                KeyColor.Coral -> stringResource(R.string.hexplus_key_color_coral_detail)
+-                                KeyColor.Graphite -> stringResource(R.string.hexplus_key_color_graphite_detail)
+-                                KeyColor.GraphiteRed, KeyColor.GraphiteGreen, KeyColor.GraphiteOrange, KeyColor.GraphitePurple ->
+-                                    stringResource(R.string.hexplus_key_color_graphite_variant_detail)
+-                                KeyColor.NothingGlyph -> stringResource(R.string.hexplus_key_color_nothing_glyph_detail)
+-                                KeyColor.NothingGlyphLight -> stringResource(R.string.hexplus_key_color_nothing_glyph_light_detail)
+-                                KeyColor.Braun -> stringResource(R.string.hexplus_key_color_braun_detail)
+-                                KeyColor.TeOp1 -> stringResource(R.string.hexplus_key_color_te_op1_detail)
+-                                KeyColor.TeField -> stringResource(R.string.hexplus_key_color_te_field_detail)
+-                                KeyColor.PocketOperator -> stringResource(R.string.hexplus_key_color_pocket_operator_detail)
+-                                KeyColor.SafetyOrange -> stringResource(R.string.hexplus_key_color_safety_orange_detail)
+-                                KeyColor.RetroDeck -> stringResource(R.string.hexplus_key_color_retro_deck_detail)
+-                                KeyColor.RetroDeckLight, KeyColor.RetroDeckDark -> stringResource(R.string.hexplus_key_color_retro_deck_fixed_detail)
+-                                else -> null
+-                            }
+-                            // Hex+ › Key color swatches: a miniature of each theme before its name.
+-                            val chosen = if (keyColorsDark) keyColorDark else keyColor
+-                            KeyColorEntry(it, stringResource(it.label), note, it == chosen) {
+-                                if (keyColorsDark) typing.keyColorDark = it else typing.keyColor = it
+-                                // Hex+ › Themes: choosing one turns Key colors on, wherever the page was opened from.
++                    Page.KeyColors -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                        // Hex+ › Themes page: one theme, or a Light and a Dark slot picked here, then themes grouped by
++                        // the ones that follow the phone, dark ones and light ones. A pick stays on the page.
++                        var pickedLight by remember(revision) { mutableStateOf(keyColor) }
++                        var pickedDark by remember(revision) { mutableStateOf(keyColorDark) }
++                        Card {
++                            Toggle(stringResource(R.string.hexplus_themes_split), stringResource(R.string.hexplus_themes_split_detail),
++                                dayNight, noteLines = Int.MAX_VALUE) {
++                                typing.dayNightColors = it; dayNight = it
+                                 if (!typing.keyColors) typing.keyColors = true
+-                                open(keyColorsFrom)
++                                if (!it) keyColorsDark = false
++                            }
++                        }
++                        if (dayNight) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                            ThemeSlot(stringResource(R.string.hexplus_themes_light_slot), pickedLight, stringResource(pickedLight.label),
++                                !keyColorsDark, Modifier.weight(1f)) { keyColorsDark = false }
++                            ThemeSlot(stringResource(R.string.hexplus_themes_dark_slot), pickedDark, stringResource(pickedDark.label),
++                                keyColorsDark, Modifier.weight(1f)) { keyColorsDark = true }
++                        }
++                        val groups = KeyColor.entries.groupBy {
++                            when {
++                                it == KeyColor.Automatic || ly.anoma.hex.keyboard.KeyPaints.isAdaptive(it) -> 0
++                                it.keys?.darkLabels == true -> 2
++                                else -> 1
++                            }
++                        }
++                        listOf(0 to R.string.hexplus_themes_group_auto, 1 to R.string.hexplus_themes_group_dark,
++                            2 to R.string.hexplus_themes_group_light).forEach { (g, title) ->
++                            val list = groups[g].orEmpty()
++                            if (list.isEmpty()) return@forEach
++                            Label(stringResource(title), muted = true, size = 14, mod = Modifier.padding(start = 16.dp, top = 8.dp).semantics { heading() })
++                            Card {
++                                list.forEachIndexed { i, it ->
++                                    if (i != 0) Rule()
++                                    val note = when (it) {
++                                        KeyColor.Dynamic -> stringResource(
++                                            if (DynamicKeyColors.isAvailable()) R.string.hexplus_key_color_dynamic_detail
++                                            else R.string.hexplus_key_color_dynamic_unavailable
++                                        )
++                                        KeyColor.OledBlack -> stringResource(R.string.hexplus_key_color_oled_black_detail)
++                                        KeyColor.Frosted -> stringResource(R.string.hexplus_key_color_frosted_detail)
++                                        KeyColor.HighContrast -> stringResource(R.string.hexplus_key_color_high_contrast_detail)
++                                        KeyColor.WarmSand -> stringResource(R.string.hexplus_key_color_warm_sand_detail)
++                                        KeyColor.Cobalt -> stringResource(R.string.hexplus_key_color_cobalt_detail)
++                                        KeyColor.Coral -> stringResource(R.string.hexplus_key_color_coral_detail)
++                                        KeyColor.Graphite -> stringResource(R.string.hexplus_key_color_graphite_detail)
++                                        KeyColor.GraphiteRed, KeyColor.GraphiteGreen, KeyColor.GraphiteOrange, KeyColor.GraphitePurple ->
++                                            stringResource(R.string.hexplus_key_color_graphite_variant_detail)
++                                        KeyColor.NothingGlyph -> stringResource(R.string.hexplus_key_color_nothing_glyph_detail)
++                                        KeyColor.NothingGlyphLight -> stringResource(R.string.hexplus_key_color_nothing_glyph_light_detail)
++                                        KeyColor.NothingRefined -> stringResource(R.string.hexplus_key_color_nothing_refined_detail)
++                                        KeyColor.NothingRefinedLight -> stringResource(R.string.hexplus_key_color_nothing_refined_light_detail)
++                                        KeyColor.NothingMono -> stringResource(R.string.hexplus_key_color_nothing_mono_detail)
++                                        KeyColor.NothingRed -> stringResource(R.string.hexplus_key_color_nothing_red_detail)
++                                        KeyColor.Braun -> stringResource(R.string.hexplus_key_color_braun_detail)
++                                        KeyColor.TeOp1 -> stringResource(R.string.hexplus_key_color_te_op1_detail)
++                                        KeyColor.TeField -> stringResource(R.string.hexplus_key_color_te_field_detail)
++                                        KeyColor.PocketOperator -> stringResource(R.string.hexplus_key_color_pocket_operator_detail)
++                                        KeyColor.SafetyOrange -> stringResource(R.string.hexplus_key_color_safety_orange_detail)
++                                        KeyColor.RetroDeck -> stringResource(R.string.hexplus_key_color_retro_deck_detail)
++                                        KeyColor.RetroDeckLight, KeyColor.RetroDeckDark -> stringResource(R.string.hexplus_key_color_retro_deck_fixed_detail)
++                                        else -> null
++                                    }
++                                    val chosen = if (dayNight && keyColorsDark) pickedDark else pickedLight
++                                    KeyColorEntry(it, stringResource(it.label), note, it == chosen) {
++                                        if (dayNight && keyColorsDark) { typing.keyColorDark = it; pickedDark = it }
++                                        else { typing.keyColor = it; pickedLight = it }
++                                        // Hex+ › Themes: choosing one turns Key colors on; the page stays for the other slot.
++                                        if (!typing.keyColors) typing.keyColors = true
++                                    }
++                                }
+                             }
+                         }
+                     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt b/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt
+index b379de5..8d036b6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt
++++ b/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt
+@@ -1,7 +1,10 @@
+ package ly.anoma.hex
+ 
+ import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
+ import androidx.compose.foundation.clickable
++import androidx.compose.ui.draw.clip
+ import androidx.compose.foundation.layout.*
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.remember
+@@ -73,3 +76,19 @@ internal data class KeySwatch(val background: Int, val key: Int, val modifier: I
+         }
+     }
+ }
++
++/** Hex+ › Themes page: a Light or Dark slot with its theme's miniature; the chosen slot is outlined in ink. */
++@Composable internal fun ThemeSlot(title: String, color: KeyColor, name: String, selected: Boolean, mod: Modifier, pick: () -> Unit) {
++    val context = LocalContext.current
++    val configuration = LocalConfiguration.current
++    val swatch = remember(color, configuration.uiMode) { KeySwatch.of(KeyPaints(context, color)) }
++    val ink = colorResource(R.color.ink)
++    val shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
++    Column(mod.clip(shape).background(colorResource(R.color.sheet))
++        .border(if (selected) 2.dp else 1.dp, if (selected) ink else ink.copy(alpha = 0.12f), shape)
++        .clickable(role = Role.Tab, onClick = pick).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
++        Label(title, size = 13, muted = true)
++        KeySwatchPreview(swatch)
++        Label(name, weight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/GlyphLights.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/GlyphLights.kt
+new file mode 100644
+index 0000000..706c882
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/GlyphLights.kt
+@@ -0,0 +1,143 @@
++package ly.anoma.hex.keyboard
++
++import android.animation.ValueAnimator
++import android.graphics.Canvas
++import android.graphics.ColorFilter
++import android.graphics.LinearGradient
++import android.graphics.Paint
++import android.graphics.Path
++import android.graphics.PixelFormat
++import android.graphics.Rect
++import android.graphics.RectF
++import android.graphics.Shader
++import android.graphics.drawable.Drawable
++import android.view.animation.DecelerateInterpolator
++
++/** Hex+ › Glyph lights: a board that lights up. [pulse] flashes it on a key press and fades; [level] follows the
++ * voice while dictating (0 when it stops). */
++internal interface GlyphGlow {
++    fun pulse()
++    fun level(value: Float)
++}
++
++/** Hex+ › Glyph lights: the fade shared by every glowing board, from a press's flash or the voice's level. */
++internal class GlowState(private val redraw: () -> Unit) {
++    var glow = 0f
++        private set
++    private var voice = 0f
++    private var flash = 0f
++    private val fade = ValueAnimator.ofFloat(1f, 0f).apply {
++        duration = 420; interpolator = DecelerateInterpolator(1.6f)
++        addUpdateListener { flash = it.animatedValue as Float; update() }
++    }
++    fun pulse() { fade.cancel(); flash = 1f; update(); fade.start() }
++    fun level(value: Float) { voice = (value * 1.4f).coerceIn(0f, 1f); update() }
++    private fun update() { val g = maxOf(flash, voice); if (g != glow) { glow = g; redraw() } }
++}
++
++/** Hex+ › Refined Nothing boards: a fine dot grid and four Glyph light strips (a ring, a slash, a bar with its dot
++ * and a short dash), dim at rest and lit in [glowColor] with a soft bloom while you type or talk. */
++internal class GlyphBoardDrawable(private val light: Boolean, private val glowColor: Int, private val density: Float) :
++    Drawable(), GlyphGlow {
++    private val state = GlowState { invalidateSelf() }
++    private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (light) 0x16000000 else 0x14FFFFFF }
++    private val rest = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = 3.5f * density
++        color = if (light) 0x1F000000 else 0x24FFFFFF
++    }
++    private val lit = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = 3.5f * density
++    }
++    private val glyphs = Path()
++    private val ring = RectF()
++    private var dotX = 0f
++    private var dotY = 0f
++
++    override fun onBoundsChange(bounds: Rect) {
++        super.onBoundsChange(bounds)
++        val w = bounds.width().toFloat(); val h = bounds.height().toFloat()
++        if (w <= 0f || h <= 0f) return
++        val l = bounds.left.toFloat(); val t = bounds.top.toFloat()
++        bg.shader = LinearGradient(0f, t, 0f, t + h,
++            if (light) 0xFFF5F5F3.toInt() else 0xFF050506.toInt(),
++            if (light) 0xFFE6E6E4.toInt() else 0xFF101114.toInt(), Shader.TileMode.CLAMP)
++        glyphs.rewind()
++        val r = h * 0.13f
++        ring.set(l + w * 0.86f - r, t + h * 0.22f - r, l + w * 0.86f + r, t + h * 0.22f + r)
++        glyphs.addArc(ring, 150f, 250f)
++        glyphs.moveTo(l + w * 0.64f, t + h * 0.10f); glyphs.lineTo(l + w * 0.72f, t + h * 0.34f)
++        glyphs.moveTo(l + w * 0.50f, t + h * 0.58f); glyphs.lineTo(l + w * 0.50f, t + h * 0.84f)
++        glyphs.moveTo(l + w * 0.07f, t + h * 0.46f); glyphs.lineTo(l + w * 0.19f, t + h * 0.46f)
++        dotX = l + w * 0.50f; dotY = t + h * 0.92f
++    }
++
++    override fun draw(canvas: Canvas) {
++        val b = bounds
++        if (b.isEmpty) return
++        canvas.drawRect(b, bg)
++        val step = 14f * density
++        val rad = 0.9f * density
++        var y = b.top + step / 2
++        while (y < b.bottom) {
++            var x = b.left + step / 2
++            while (x < b.right) { canvas.drawCircle(x, y, rad, dot); x += step }
++            y += step
++        }
++        canvas.drawPath(glyphs, rest)
++        rest.style = Paint.Style.FILL; canvas.drawCircle(dotX, dotY, 2.6f * density, rest); rest.style = Paint.Style.STROKE
++        val g = state.glow
++        if (g > 0.01f) {
++            lit.color = glowColor
++            lit.alpha = (255 * g).toInt()
++            lit.setShadowLayer(10f * density * g, 0f, 0f, glowColor)
++            canvas.drawPath(glyphs, lit)
++            lit.style = Paint.Style.FILL; canvas.drawCircle(dotX, dotY, 2.6f * density, lit); lit.style = Paint.Style.STROKE
++        }
++    }
++
++    override fun pulse() = state.pulse()
++    override fun level(value: Float) = state.level(value)
++    override fun setAlpha(alpha: Int) { bg.alpha = alpha }
++    override fun setColorFilter(colorFilter: ColorFilter?) { bg.colorFilter = colorFilter }
++    @Deprecated("Deprecated in Java")
++    override fun getOpacity(): Int = PixelFormat.OPAQUE
++}
++
++/** Hex+ › Refined Nothing themes: clean Inter labels on quiet keys, a red dot on Return, a white rim on the key you
++ * press, and the Glyph board behind them. */
++internal object GlyphThemes {
++    val refined = KeyColorSet(
++        darkLabels = false, backgroundFill = 0x08090A, keyFill = 0x222328, modifierFill = 0x18191D,
++        keyPressedFill = 0x2A2C31, functionHeldFill = 0x3A3D44, bubbleFill = 0x1F2024, accentSelectFill = 0xFFFFFF,
++        choiceInkColor = 0x000000, actionFill = 0xF2F2F2, actionPressedFill = 0xFFFFFF, actionInkColor = 0x000000,
++        inkColor = 0xF4F4F5, quietColor = 0x8E9199, keyStrokeColor = 0x14FFFFFF,
++        pressedStrokeColor = 0xE6FFFFFF.toInt(), glossy = true, boardPattern = BoardPattern.GlyphDark, enterVisual = EnterVisual.RedDot,
++    )
++    val refinedLight = KeyColorSet(
++        darkLabels = true, backgroundFill = 0xEDEDEB, keyFill = 0xFFFFFF, modifierFill = 0xE4E4E2,
++        keyPressedFill = 0xD9D9D7, functionHeldFill = 0xC9C9C7, bubbleFill = 0xFFFFFF, accentSelectFill = 0x111111,
++        choiceInkColor = 0xFFFFFF, actionFill = 0x111111, actionPressedFill = 0x2A2A2A, actionInkColor = 0xFFFFFF,
++        inkColor = 0x111111, quietColor = 0x5C5F66, keyStrokeColor = 0x1A000000,
++        pressedStrokeColor = 0xCC111111.toInt(), glossy = true, boardPattern = BoardPattern.GlyphLight, enterVisual = EnterVisual.RedDot,
++    )
++    /** Pure black keys on black, white outlines and labels, one red dot. */
++    val mono = KeyColorSet(
++        darkLabels = false, backgroundFill = 0x000000, keyFill = 0x000000, modifierFill = 0x000000,
++        keyPressedFill = 0x1C1C1E, functionHeldFill = 0x2C2C2E, bubbleFill = 0x111111, accentSelectFill = 0xFFFFFF,
++        choiceInkColor = 0x000000, actionFill = 0x000000, actionPressedFill = 0x1C1C1E, actionInkColor = 0xFFFFFF,
++        inkColor = 0xFFFFFF, quietColor = 0x9A9A9A, keyStrokeColor = 0x40FFFFFF,
++        pressedStrokeColor = 0xFFFFFFFF.toInt(), dotMatrix = true, glossy = true, boardPattern = BoardPattern.GlyphDark,
++        enterVisual = EnterVisual.RedDot,
++    )
++    /** Dark with a red Return and red Glyph lights. */
++    val red = KeyColorSet(
++        darkLabels = false, backgroundFill = 0x08090A, keyFill = 0x222328, modifierFill = 0x18191D,
++        keyPressedFill = 0x2A2C31, functionHeldFill = 0x3A3D44, bubbleFill = 0x1F2024, accentSelectFill = 0xD71921,
++        choiceInkColor = 0xFFFFFF, actionFill = 0xD71921, actionPressedFill = 0xB0141B, actionInkColor = 0xFFFFFF,
++        inkColor = 0xF4F4F5, quietColor = 0x8E9199, keyStrokeColor = 0x14FFFFFF,
++        pressedStrokeColor = 0xFFD71921.toInt(), dotMatrix = true, glossy = true, boardPattern = BoardPattern.GlyphRed,
++    )
++    fun isGlyph(color: KeyColor) = color == KeyColor.NothingRefined || color == KeyColor.NothingRefinedLight ||
++        color == KeyColor.NothingMono || color == KeyColor.NothingRed
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt
+index c6fe367..fe53881 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt
+@@ -18,7 +18,7 @@ import kotlin.math.pow
+ internal data class KeyRoleStyle(val fill: Int, val pressed: Int, val ink: Int)
+ 
+ /** Hex+ › Optional static Canvas-drawn board background texture (never translucent IME window, zero per-frame allocs). */
+-internal enum class BoardPattern { None, NothingDark, NothingLight, BrushedAluminum, PcbTraces }
++internal enum class BoardPattern { None, NothingDark, NothingLight, BrushedAluminum, PcbTraces, GlyphDark, GlyphLight, GlyphRed }
+ 
+ /** Hex+ › Optional decorative overlay on the Enter keycap. */
+ internal enum class EnterVisual { None, RedDot, GreenDot, HazardStripe }
+@@ -43,6 +43,7 @@ internal object IndustrialThemes {
+         quietColor = 0xA8ADB8,
+         keyStrokeColor = 0x26FFFFFF,
+         dotMatrix = true,
++        glossy = true,
+         boardPattern = BoardPattern.NothingDark,
+         enterVisual = EnterVisual.RedDot,
+     )
+@@ -65,6 +66,7 @@ internal object IndustrialThemes {
+         quietColor = 0x52555E,
+         keyStrokeColor = 0x24000000,
+         dotMatrix = true,
++        glossy = true,
+         boardPattern = BoardPattern.NothingLight,
+         enterVisual = EnterVisual.RedDot,
+     )
+@@ -204,6 +206,9 @@ internal object IndustrialThemes {
+             BoardPattern.NothingLight -> NothingBoardDrawable(light = true, density = density)
+             BoardPattern.BrushedAluminum -> AluminumBoardDrawable(density)
+             BoardPattern.PcbTraces -> PcbBoardDrawable(density)
++            BoardPattern.GlyphDark -> GlyphBoardDrawable(light = false, glowColor = 0xFFFFFFFF.toInt(), density = density)
++            BoardPattern.GlyphLight -> GlyphBoardDrawable(light = true, glowColor = 0xFFD71921.toInt(), density = density)
++            BoardPattern.GlyphRed -> GlyphBoardDrawable(light = false, glowColor = 0xFFFF2A2A.toInt(), density = density)
+         }
+     }
+ 
+@@ -236,7 +241,14 @@ internal object IndustrialThemes {
+     }
+ 
+     /** Smoked dark or frosted light faux-transparent backing with subtle geometric internal component traces. */
+-    private class NothingBoardDrawable(private val light: Boolean, private val density: Float) : Drawable() {
++    private class NothingBoardDrawable(private val light: Boolean, private val density: Float) : Drawable(), GlyphGlow {
++        // Hex+ › Glyph lights: the traces light up on a press and with your voice.
++        private val glowState = GlowState { invalidateSelf() }
++        private val litPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++            style = Paint.Style.STROKE; strokeWidth = 1.6f * density; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
++        }
++        override fun pulse() = glowState.pulse()
++        override fun level(value: Float) = glowState.level(value)
+         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+             style = Paint.Style.STROKE
+@@ -312,6 +324,15 @@ internal object IndustrialThemes {
+                 canvas.drawCircle(pads[i], pads[i + 1], r, padPaint)
+                 canvas.drawCircle(pads[i], pads[i + 1], r * 1.8f, linePaint)
+             }
++            val g = glowState.glow
++            if (g > 0.01f) {
++                val c = if (light) 0xFFD71921.toInt() else 0xFFFFFFFF.toInt()
++                litPaint.color = c; litPaint.alpha = (255 * g).toInt()
++                litPaint.setShadowLayer(8f * density * g, 0f, 0f, c)
++                canvas.drawPath(tracePath, litPaint)
++                canvas.drawRoundRect(moduleRect, 12f * density, 12f * density, litPaint)
++                for (i in 0 until pads.size step 2) canvas.drawCircle(pads[i], pads[i + 1], r * 1.8f, litPaint)
++            }
+         }
+ 
+         override fun setAlpha(alpha: Int) { bgPaint.alpha = alpha }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index e2aa2fc..b1ee091 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -37,6 +37,11 @@ internal enum class KeyColor(val key: String, val label: Int, val keys: KeyColor
+     /** Hex+ › Industrial theme pack: Nothing Glyph, Nothing Glyph Light, Braun, TE OP-1, TE Field, Pocket Operator, Safety Orange. */
+     NothingGlyph("nothing_glyph", R.string.hexplus_key_color_nothing_glyph, IndustrialThemes.nothingGlyph),
+     NothingGlyphLight("nothing_glyph_light", R.string.hexplus_key_color_nothing_glyph_light, IndustrialThemes.nothingGlyphLight),
++    /** Hex+ › Refined Nothing: Glyph lights, clean labels, red dot; plus Mono and Red. Nothing Refined follows the phone. */
++    NothingRefined("nothing_refined", R.string.hexplus_key_color_nothing_refined, GlyphThemes.refined),
++    NothingRefinedLight("nothing_refined_light", R.string.hexplus_key_color_nothing_refined_light, GlyphThemes.refinedLight),
++    NothingMono("nothing_mono", R.string.hexplus_key_color_nothing_mono, GlyphThemes.mono),
++    NothingRed("nothing_red", R.string.hexplus_key_color_nothing_red, GlyphThemes.red),
+     Braun("braun", R.string.hexplus_key_color_braun, IndustrialThemes.braun),
+     TeOp1("te_op1", R.string.hexplus_key_color_te_op1, IndustrialThemes.teOp1),
+     TeField("te_field", R.string.hexplus_key_color_te_field, IndustrialThemes.teField),
+@@ -514,7 +519,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     companion object {
+         fun isAdaptive(color: KeyColor): Boolean = color == KeyColor.Dynamic || color == KeyColor.OledBlack ||
+             color == KeyColor.Frosted || color == KeyColor.HighContrast || ModernKeyColors.isGraphite(color) ||
+-            color == KeyColor.RetroDeck
++            color == KeyColor.RetroDeck || color == KeyColor.NothingRefined
+ 
+         private fun resolveSet(context: Context, color: KeyColor): KeyColorSet? = when (color) {
+             KeyColor.Dynamic -> DynamicKeyColors.resolve(context)
+@@ -522,6 +527,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+             KeyColor.Frosted -> ModernKeyColors.resolveFrosted(context)
+             KeyColor.HighContrast -> ModernKeyColors.resolveHighContrast(context)
+             KeyColor.RetroDeck -> if (DynamicKeyColors.isDark(context)) RetroThemes.dark else RetroThemes.light
++            KeyColor.NothingRefined -> if (DynamicKeyColors.isDark(context)) GlyphThemes.refined else GlyphThemes.refinedLight
+             else -> if (ModernKeyColors.isGraphite(color) && !DynamicKeyColors.isDark(context))
+                 ModernKeyColors.graphiteLight(color.keys!!) else color.keys
+         }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 0556f0c..9bc5f48 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -440,6 +440,12 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+             setTabletop(placed.gap, TabletopPosture.roomBelow(active, contentBottom, margin))
+         }
+     }
++    /** Hex+ › Glyph lights: every finger down on the keyboard flashes a Nothing board's lights. */
++    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
++        val down = ev.actionMasked == android.view.MotionEvent.ACTION_DOWN || ev.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN
++        if (down && ime.feedback.glyphLights) (background as? GlyphGlow)?.pulse()
++        return super.dispatchTouchEvent(ev)
++    }
+     /** Hex+ › Tabletop diagnostics: the live report, also in logcat (tag HexTabletop) for checking a device over adb. */
+     private fun report(r: TabletopReport) {
+         TabletopDiagnostics.ime.value = r
+@@ -593,6 +599,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         strip.setSplitStageVisible(keys.splitStageVisible)
+         strip.status(phase, hint, menu.visibility == VISIBLE, note)
+         if (laptop.visibility == VISIBLE) laptop.status(phase, hint)
++        if (idle) (background as? GlyphGlow)?.level(0f)
+         keys.setDictationPhase(phase)
+         // Keep the snapshotted paste language visible until this dictation has finished.
+         if (idle) keys.refreshSpace()
+@@ -627,6 +634,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** Hex+ › Photo picker button: setting or editor MIME support changed. */
+     fun refreshPhotoKey() = keys.refreshPhotoKey()
+     fun setLevel(value: Float) {
++        if (ime.feedback.glyphLights) (background as? GlyphGlow)?.level(value)
+         strip.setLevel(value)
+         keys.setDictationLevel(value)
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index da16a6f..d3b3861 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -413,6 +413,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var photoTool: Boolean
+         get() = prefs.getBoolean(PHOTO_TOOL, true)
+         set(value) { prefs.edit().putBoolean(PHOTO_TOOL, value).apply() }
++    /** Hex+ › Glyph lights: Nothing themes' board lights up as you type and talk. On by default. */
++    var glyphLights: Boolean
++        get() = prefs.getBoolean(GLYPH_LIGHTS, true)
++        set(value) { prefs.edit().putBoolean(GLYPH_LIGHTS, value).apply() }
+     /** Hex+ › Laptop mode: half open like a laptop, a big Hold to talk pad below the fold. On by default. */
+     var laptopMode: Boolean
+         get() = prefs.getBoolean(LAPTOP_MODE, true)
+@@ -614,6 +618,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val PHOTO_TOOL = "hexPlusPhotoTool"
+         const val EDIT_TOOL = "hexPlusEditTool"
+         const val LAPTOP_MODE = "hexPlusLaptopMode"
++        const val GLYPH_LIGHTS = "hexPlusGlyphLights"
+         const val EMOJI_SHORTCODES = "hexPlusEmojiShortcodes"
+         const val HEIGHT = "keyboardHeight"
+         const val HOLD_DELAY = "holdDelay"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 47c545d..052a647 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -613,6 +613,23 @@
+     <string name="hexplus_auto_profiles_detail" translatable="false">Show Messaging, Email, Work, Coding or Browser tools above the keys, picked by app. Change one app from the Hex menu › This app</string>
+     <string name="hexplus_action_photos" translatable="false">Photos</string>
+     <string name="hexplus_action_photos_detail" translatable="false">Pick a photo and send it into the chat</string>
++    <string name="hexplus_themes_split" translatable="false">Different theme in dark mode</string>
++    <string name="hexplus_themes_split_detail" translatable="false">Pick one for light mode and one for dark mode below. They switch with your phone</string>
++    <string name="hexplus_themes_light_slot" translatable="false">Light mode</string>
++    <string name="hexplus_themes_dark_slot" translatable="false">Dark mode</string>
++    <string name="hexplus_themes_group_auto" translatable="false">Follow light and dark mode</string>
++    <string name="hexplus_themes_group_dark" translatable="false">Dark themes</string>
++    <string name="hexplus_themes_group_light" translatable="false">Light themes</string>
++    <string name="hexplus_glyph_lights" translatable="false">Glyph lights</string>
++    <string name="hexplus_glyph_lights_detail" translatable="false">On the Nothing themes, the lines behind the keys light up as you type and pulse with your voice</string>
++    <string name="hexplus_key_color_nothing_refined" translatable="false">Nothing Refined</string>
++    <string name="hexplus_key_color_nothing_refined_light" translatable="false">Nothing Refined Light</string>
++    <string name="hexplus_key_color_nothing_mono" translatable="false">Nothing Mono</string>
++    <string name="hexplus_key_color_nothing_red" translatable="false">Nothing Red</string>
++    <string name="hexplus_key_color_nothing_refined_detail" translatable="false">Clean labels, a dot grid and Glyph lights that glow as you type. Dark or light with your phone</string>
++    <string name="hexplus_key_color_nothing_refined_light_detail" translatable="false">White keys, a dot grid and red Glyph lights</string>
++    <string name="hexplus_key_color_nothing_mono_detail" translatable="false">Pure black, white outlines, dot-matrix letters and one red dot</string>
++    <string name="hexplus_key_color_nothing_red_detail" translatable="false">Dark with a red Return and red Glyph lights</string>
+     <string name="hexplus_laptop_mode" translatable="false">Laptop mode</string>
+     <string name="hexplus_laptop_mode_detail" translatable="false">Fold the phone halfway and stand it like a laptop: a big Hold to talk button below the fold, with your words large above it. Pinch to make them bigger</string>
+     <string name="hexplus_laptop_ready" translatable="false">Hold the button and talk</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt
+index 262878d..2a5a265 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt
+@@ -26,7 +26,7 @@ class IndustrialThemesTest {
+             KeyColor.PocketOperator,
+             KeyColor.SafetyOrange,
+         )
+-        assertEquals(expectedOrder, entries.subList(graphiteIdx + 1, blackIdx).filterNot(RetroThemes::isRetro))
++        assertEquals(expectedOrder, entries.subList(graphiteIdx + 1, blackIdx).filterNot { RetroThemes.isRetro(it) || GlyphThemes.isGlyph(it) })
+     }
+ 
+     @Test
+@@ -65,7 +65,8 @@ class IndustrialThemesTest {
+     @Test
+     fun onlyNothingThemesRequestDotMatrixFont() {
+         for (theme in KeyColor.entries) {
+-            val isNothing = theme == KeyColor.NothingGlyph || theme == KeyColor.NothingGlyphLight
++            val isNothing = theme == KeyColor.NothingGlyph || theme == KeyColor.NothingGlyphLight ||
++                theme == KeyColor.NothingMono || theme == KeyColor.NothingRed
+             assertEquals(isNothing, theme.keys?.dotMatrix == true)
+         }
+     }
