@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-14, Claude: `100-style-chip-keeps-pick` — Alec saw the ✎ chip only alternate Verbatim/Polished: the override was keyed to fieldPackage at read time and fell back to the base style. Now it holds until a field from a different package opens.
 - 2026-12-14, Claude: `99-style-chip-fix` — ✎ chip was squeezed to icon width by measureToolsPill (now keeps its text width), stays in the split left half after balanceSplitTools, voice-bar label set at build, toast "Dictation style: X" on each tap.
 - 2026-12-14, Claude: `98-quick-style-switch` — ✎ style chip in the toolbar (last) and first in the voice bar chip row; tap cycles Polished/Casual/Notes/Verbatim as a per-app override (`HexKeyboard.styleOverride`, cleared when the field package changes), feeding `activeStyle`. Toggle Settings › Keyboard › Style switch (`hexPlusStyleSwitch`, on).
 - 2026-12-14, Claude: `97-forget-learned-words` (renumbered from 89, which landed before 90-96) — long-press a suggestion to forget a learned word (personal dictionary, SwiftKey words, swipe boosts; toast says if it was built-in), plus Settings › Keyboard › Learned words list with ✕ per word. ForgetWordsTest added.

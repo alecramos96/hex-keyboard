@@ -1,0 +1,29 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 3d0296e..5cfd85f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -220,13 +220,13 @@ class HexKeyboard : InputMethodService() {
+         }
+     /** Hex+ › App profiles: the dictation style for this field (the app's, its profile's, or the global one). */
+     internal val activeStyle: ly.anoma.hex.speech.Style
+-        get() = styleOverride?.takeIf { it.first == fieldPackage }?.second
++        get() = styleOverride?.second
+             ?: AppKinds.style(currentAppProfile()?.style, activeProfileKind, preferences.style)
+     /** Hex+ › Quick style switch: the style picked from the strip or the voice bar, for this app until you leave it. */
+     private var styleOverride: Pair<String?, ly.anoma.hex.speech.Style>? = null
+     internal fun cycleStyle() {
+         val all = ly.anoma.hex.speech.Style.entries
+-        styleOverride = fieldPackage to all[(activeStyle.ordinal + 1) % all.size]
++        styleOverride = (fieldPackage ?: styleOverride?.first) to all[(activeStyle.ordinal + 1) % all.size]
+         view?.toolsChanged()
+         bar?.refreshProfile()
+         android.widget.Toast.makeText(this, getString(R.string.hexplus_style_now, styleName()), android.widget.Toast.LENGTH_SHORT).show()
+@@ -994,6 +994,8 @@ class HexKeyboard : InputMethodService() {
+             !FieldTyping.of(attribute.inputType, attribute.imeOptions).secure &&
+             (attribute.fieldId > 0 || (attribute.initialSelStart == engine.selectionStart && attribute.initialSelEnd == engine.selectionEnd))
+         fieldPackage = attribute.packageName
++        // Hex+ › Quick style switch: a picked style lasts until another app's field opens (not on every restart).
++        styleOverride?.let { if (attribute.packageName != null && attribute.packageName != it.first) styleOverride = null }
+         fieldId = attribute.fieldId
+         if (!sameEditor) { nextEnglish = null; cancelAi(); clearDictationReview() }
+         // Another field never receives an old result: its dictation is kept to offer. An in-place restart on the
