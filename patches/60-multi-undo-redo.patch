@@ -1,0 +1,673 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt b/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt
+index 2492d5089..1c4c00b5b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt
+@@ -83,6 +83,7 @@ internal val ActionRowItem.label: Int get() = when (this) {
+     ActionRowItem.Literal -> R.string.hexplus_action_literal
+     ActionRowItem.Emoji -> R.string.hexplus_action_emoji
+     ActionRowItem.Undo -> R.string.hexplus_action_undo
++    ActionRowItem.Redo -> R.string.hexplus_action_redo
+     ActionRowItem.Private -> R.string.hexplus_action_private
+     ActionRowItem.Settings -> R.string.hexplus_action_settings
+ }
+@@ -96,6 +97,7 @@ private val ActionRowItem.detail: Int get() = when (this) {
+     ActionRowItem.Literal -> R.string.hexplus_action_literal_detail
+     ActionRowItem.Emoji -> R.string.hexplus_action_emoji_detail
+     ActionRowItem.Undo -> R.string.hexplus_action_undo_detail
++    ActionRowItem.Redo -> R.string.hexplus_action_redo_detail
+     ActionRowItem.Private -> R.string.hexplus_action_private_detail
+     ActionRowItem.Settings -> R.string.hexplus_action_settings_detail
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index b66d956fb..a6aa2a376 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -289,6 +289,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val autoCapitalize = remember(revision) { typing.autoCapitalize }
+     val shiftRecase = remember(revision) { typing.shiftRecase }
+     var literalInStrip by remember(revision) { mutableStateOf(typing.literalInStrip) }
++    var undoHistory by remember(revision) { mutableStateOf(typing.undoHistory) }
+     val autocorrect = remember(revision) { typing.autocorrect }
+     val swearWords = remember(revision) { typing.suggestSwearWords }
+     val spatial = remember(revision) { typing.spatial }
+@@ -633,6 +634,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     shiftRecase) { typing.shiftRecase = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_literal_in_strip), stringResource(R.string.hexplus_literal_in_strip_detail),
+                                     literalInStrip) { typing.literalInStrip = it; literalInStrip = it }
++                                // Hex+ › Undo history: Undo and Redo through the field's last 15 steps, in memory only.
++                                Rule(); Toggle(stringResource(R.string.hexplus_undo_history), stringResource(R.string.hexplus_undo_history_detail),
++                                    undoHistory, noteLines = Int.MAX_VALUE) { typing.undoHistory = it; undoHistory = it }
+                                 Rule(); Toggle(stringResource(R.string.settings_autocorrect), stringResource(R.string.settings_autocorrect_detail), autocorrect) { typing.autocorrect = it }
+                                 // Shown under Autocorrect while it is on, as on iPhone (it was alone on an Experiments page, on by default).
+                                 if (autocorrect) { Rule(); Toggle(stringResource(R.string.settings_spatial), stringResource(R.string.settings_spatial_detail), spatial) { typing.spatial = it } }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
+index b9136f11b..5fd0a7b3a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
+@@ -10,6 +10,7 @@ internal enum class ActionRowItem(val key: String) {
+     Literal("literal"),
+     Emoji("emoji"),
+     Undo("undo"),
++    Redo("redo"),
+     Private("private"),
+     Settings("settings");
+ 
+@@ -90,6 +91,7 @@ internal object ActionRow {
+         literalEligible: Boolean,
+         canUndo: Boolean,
+         hasSnippets: Boolean = false,
++        canRedo: Boolean = false,
+     ): List<ActionRowItem> {
+         if (!enabled || compact || items.isEmpty()) return emptyList()
+         return items.filter { item ->
+@@ -102,6 +104,7 @@ internal object ActionRow {
+                 ActionRowItem.Literal -> !secure && literalEligible
+                 ActionRowItem.Emoji -> !secure && emojiAvailable
+                 ActionRowItem.Undo -> !secure && canUndo
++                ActionRowItem.Redo -> !secure && canRedo
+                 ActionRowItem.Private -> true
+                 ActionRowItem.Settings -> true
+             }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
+index e40a04851..e4d3e8430 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
+@@ -114,8 +114,9 @@ internal class ActionRowView(
+             hasClipboardOrQueue = ime.hasClipboard() || (allowClipPreview && ime.hasPasteQueue()),
+             emojiAvailable = ime.engine.emojiAvailable,
+             literalEligible = ime.engine.literalEligible,
+-            canUndo = ime.engine.canUndoAutocorrection,
++            canUndo = ime.engine.canUndoAutocorrection || ime.canUndoEdit,
+             hasSnippets = ime.hasSnippets(),
++            canRedo = ime.canRedoEdit,
+         )
+         if (items.isEmpty()) {
+             visibility = GONE
+@@ -201,7 +202,8 @@ internal class ActionRowView(
+             ActionRowItem.Paste -> ime.pasteClipboard()
+             ActionRowItem.Literal -> ime.engine.toggleLiteralNextWord()
+             ActionRowItem.Emoji -> host.openEmoji()
+-            ActionRowItem.Undo -> ime.engine.undoAutocorrection()
++            ActionRowItem.Undo -> if (ime.engine.canUndoAutocorrection) ime.engine.undoAutocorrection() else ime.undoEdit()
++            ActionRowItem.Redo -> ime.redoEdit()
+             ActionRowItem.Private -> ime.setPrivateSession(!ime.privateSession)
+             ActionRowItem.Settings -> ime.openKeyboardSettings()
+         }
+@@ -216,6 +218,7 @@ internal class ActionRowView(
+         ActionRowItem.Literal -> R.drawable.ic_literal
+         ActionRowItem.Emoji -> R.drawable.ic_emoji
+         ActionRowItem.Undo -> R.drawable.ic_undo
++        ActionRowItem.Redo -> R.drawable.ic_redo
+         ActionRowItem.Private -> R.drawable.ic_lock
+         ActionRowItem.Settings -> R.drawable.ic_settings
+     }
+@@ -229,6 +232,7 @@ internal class ActionRowView(
+         ActionRowItem.Literal -> R.string.hexplus_action_literal
+         ActionRowItem.Emoji -> R.string.hexplus_action_emoji
+         ActionRowItem.Undo -> R.string.hexplus_action_undo
++        ActionRowItem.Redo -> R.string.hexplus_action_redo
+         ActionRowItem.Private -> R.string.hexplus_action_private
+         ActionRowItem.Settings -> R.string.hexplus_action_settings
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 8acd3a8bc..c1b058d57 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -153,6 +153,7 @@ class HexKeyboard : InputMethodService() {
+         privateSession = active
+         if (active) cancelAi()
+         engine.setPrivateSession(active)
++        resetUndo()
+         view?.status(capture.phase, idleHint())
+         view?.toolsChanged()
+     }
+@@ -288,6 +289,7 @@ class HexKeyboard : InputMethodService() {
+             view?.toolsChanged()
+         }
+         if (key == TypingPreferences.APP_PROFILES) applyAppProfileChanges()
++        if (key == TypingPreferences.UNDO_HISTORY) { resetUndo(); undoHandler.post(undoIdle) }
+     }
+     // The strip's Paste tool comes and goes with the clipboard (Labs › Keyboard › Keyboard tools): the
+     // listener exists only while the lab is on and the input view is shown.
+@@ -335,6 +337,7 @@ class HexKeyboard : InputMethodService() {
+     internal fun pasteNextQueued(): Boolean {
+         if (engine.secure) return false
+         val next = pasteQueue.peek() ?: return false
++        undoBoundary(true)
+         if (currentInputConnection?.commitText(next, 1) != true) return false
+         pasteQueue.pop()
+         engine.pasted()
+@@ -398,13 +401,96 @@ class HexKeyboard : InputMethodService() {
+     }
+     internal fun pasteCopied(text: String) {
+         if (engine.secure) return
++        undoBoundary(true)
+         if (currentInputConnection?.commitText(text, 1) == true) engine.pasted()
+     }
++
++    // Hex+ › Undo history: the field's whole text is read after each pause in typing (and around a paste, snippet, AI
++    // change or delete slide), and what changed since the last reading becomes a step. Nothing is read per key, so
++    // typing is never slowed; the steps stay in memory and go with the field, the keyboard hiding, the setting or the
++    // private session. A field Android can't read whole (or longer than UndoHistory.MAX_FIELD) keeps no history.
++    internal val undoHistory = UndoHistory()
++    private var undoBase: String? = null
++    private var undoSoon = false
++    private val undoHandler = Handler(Looper.getMainLooper())
++    private val undoIdle = Runnable { undoCheckpoint() }
++    private fun undoAllowed() = UndoHistory.allowed(feedback.undoHistory, engine.secure, engine.learnsTyping, privateSession) &&
++        currentInputConnection != null
++    internal val canUndoEdit get() = undoHistory.canUndo && undoAllowed()
++    internal val canRedoEdit get() = undoHistory.canRedo && undoAllowed()
++    private fun fieldText(): String? = runCatching {
++        val request = android.view.inputmethod.ExtractedTextRequest().apply { hintMaxChars = UndoHistory.MAX_FIELD }
++        val extracted = currentInputConnection?.getExtractedText(request, 0) ?: return@runCatching null
++        val text = extracted.text?.toString() ?: return@runCatching null
++        text.takeIf { extracted.startOffset == 0 && it.length < UndoHistory.MAX_FIELD }
++    }.getOrNull()
++    private fun resetUndo() {
++        undoHandler.removeCallbacks(undoIdle)
++        val shown = undoHistory.canUndo || undoHistory.canRedo
++        undoHistory.clear(); undoBase = null; undoSoon = false
++        if (shown) view?.toolsChanged()
++    }
++    /** What changed since the last reading becomes a step. */
++    private fun undoCheckpoint() {
++        undoHandler.removeCallbacks(undoIdle)
++        if (!undoAllowed()) { resetUndo(); return }
++        val now = fieldText()
++        val base = undoBase
++        undoBase = now
++        val edit = if (base != null && now != null) TextEdit.between(base, now) else null
++        if (edit == null) return
++        val was = undoHistory.canUndo to undoHistory.canRedo
++        undoHistory.record(edit)
++        if (was != (undoHistory.canUndo to undoHistory.canRedo)) view?.toolsChanged()
++    }
++    /** Before (true) a paste, snippet, AI change or delete slide, the typing so far becomes its own step; after (false),
++     * the change does as soon as the field reports it. */
++    internal fun undoBoundary(before: Boolean) {
++        if (!feedback.undoHistory) return
++        if (before) undoCheckpoint()
++        undoSoon = true
++    }
++    /** Hex+ › Undo history's Undo: the step in progress ends, then the newest step is reverted where it still is. */
++    internal fun undoEdit() {
++        if (!undoAllowed()) return
++        undoCheckpoint()
++        val edit = undoHistory.nextUndo() ?: return
++        if (replaceInField(edit.at, edit.inserted, edit.removed)) undoHistory.undone() else undoHistory.clear()
++        view?.toolsChanged()
++    }
++    internal fun redoEdit() {
++        if (!undoAllowed()) return
++        undoCheckpoint()
++        val edit = undoHistory.nextRedo() ?: return
++        if (replaceInField(edit.at, edit.removed, edit.inserted)) undoHistory.redone() else undoHistory.clear()
++        view?.toolsChanged()
++    }
++    /** [expected] at [at] becomes [with], only when the field still holds it there. */
++    private fun replaceInField(at: Int, expected: String, with: String): Boolean {
++        val ic = currentInputConnection ?: return false
++        val now = fieldText() ?: return false
++        val next = TextEdit.replace(now, at, expected, with) ?: return false
++        ic.beginBatchEdit()
++        val ok = try {
++            ic.finishComposingText()
++            ic.setSelection(at, at + expected.length) && ic.commitText(with, 1)
++        } catch (_: Throwable) {
++            false
++        } finally {
++            runCatching { ic.endBatchEdit() }
++        }
++        if (!ok) return false
++        // The history's own change is not a new step.
++        undoBase = next; undoSoon = false
++        engine.pasted()
++        return true
++    }
+     /** Hex+ › Text snippets: checks saved snippets and inserts a snippet body into the active field. */
+     internal fun hasSnippets(): Boolean = feedback.snippets.isNotEmpty()
+     internal fun insertSnippet(snippet: TextSnippet): Boolean {
+         if (engine.secure) return false
+         val ic = currentInputConnection ?: return false
++        undoBoundary(true)
+         runCatching { ic.finishComposingText() }
+         if (!ic.commitText(snippet.body, 1)) return false
+         engine.pasted()
+@@ -515,6 +601,7 @@ class HexKeyboard : InputMethodService() {
+     private fun applyAiReplacement(target: AiExtraction.Ready, replacement: String): Boolean {
+         if (!aiEligible()) return false
+         val ic = currentInputConnection ?: return false
++        undoBoundary(true)
+         runCatching { ic.finishComposingText() }
+         ic.beginBatchEdit()
+         val ok = try {
+@@ -578,6 +665,7 @@ class HexKeyboard : InputMethodService() {
+         clipKeeper.sync()
+         ClipboardHistory.changed = { expiry.post(expire) }
+         expireClips()
++        engine.editBoundary = ::undoBoundary
+     }
+     override fun onEvaluateFullscreenMode() = false
+     override fun onConfigurationChanged(newConfig: Configuration) {
+@@ -796,11 +884,20 @@ class HexKeyboard : InputMethodService() {
+         viewing = true
+         watchClipboard()
+         offerKept()
++        // Hex+ › Undo history: a new field starts with none, and its text is read once the keyboard has shown.
++        resetUndo()
++        if (feedback.undoHistory) undoHandler.post(undoIdle)
+     }
+     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
+                                    candidatesStart: Int, candidatesEnd: Int) {
+         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+         engine.updateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd)
++        // Hex+ › Undo history: the field changed or its cursor moved; the step ends after a pause (no reading now).
++        if (viewing && feedback.undoHistory) {
++            undoHandler.removeCallbacks(undoIdle)
++            undoHandler.postDelayed(undoIdle, if (undoSoon) UndoHistory.SOON_MS else UndoHistory.IDLE_MS)
++            undoSoon = false
++        }
+     }
+ 
+     // Android 11's inline autofill suggestions (Labs › Keyboard › Password manager suggestions): the
+@@ -877,6 +974,7 @@ class HexKeyboard : InputMethodService() {
+             pasteNextQueued()
+             return
+         }
++        undoBoundary(true)
+         if (currentInputConnection?.performContextMenuAction(android.R.id.paste) == true) engine.pasted()
+     }
+     /** The strip's Settings tool: Hex opens on its Keyboard page, not Home. */
+@@ -1143,6 +1241,7 @@ class HexKeyboard : InputMethodService() {
+         bar?.removeCallbacks(pendingLeave)
+         viewing = false; watchClipboard()
+         taken.clear()
++        resetUndo()
+         clearInline(); clearDictationReview(); view?.reset(); view?.cancelGestures(); engine.leave(); nextEnglish = null; cancelAi()
+         if (fieldGone) capture.leave() else finishSpeech()
+         if (kept?.offered == true) { dropKept(); view?.notice(null) }
+@@ -1225,7 +1324,7 @@ class HexKeyboard : InputMethodService() {
+         cancelAi(); nanoAi.close(); aiWorker.shutdownNow()
+         viewing = false; watchClipboard()
+         clipKeeper.stop()
+-        ClipboardHistory.changed = null; expiry.removeCallbacks(expire); awaitExpiry(false)
++        ClipboardHistory.changed = null; expiry.removeCallbacks(expire); awaitExpiry(false); undoHandler.removeCallbacks(undoIdle)
+         bar?.removeCallbacks(pendingLeave)
+         view?.stopPosture(); view?.cancelGestures(); view = null; bar = null; engine.surface = null; capture.close(); super.onDestroy()
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 384902ff6..8d1217124 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -113,6 +113,9 @@ internal class KeyboardEngine(
+     private var pendingChip: Runnable? = null
+     private val steady = SteadyStrip()
+     var surface: KeyboardSurface? = null
++    /** Hex+ › Undo history: told just before (true) and just after (false) a delete slide or a snippet's expansion, so
++     * each is a step of its own. */
++    var editBoundary: (Boolean) -> Unit = {}
+     private val models = HashMap<String, SpatialDecoder>()
+     private var word: TypingWord? = null
+     private var editor: EditorInfo? = null
+@@ -1191,6 +1194,7 @@ internal class KeyboardEngine(
+             if (match != null) {
+                 val inserted = TextSnippets.expandedWithSpace(match.snippet.body)
+                 if (replace(match.matchedText, inserted)) {
++                    editBoundary(false)
+                     resetTyping()
+                     afterSpace(now, advanceBefore(b, match.matchedText.length, inserted))
+                     return
+@@ -1448,6 +1452,7 @@ internal class KeyboardEngine(
+      * cursor). */
+     fun deleteSlide(): DeleteSlide? {
+         if (emojiQuery != null || secure || keyEventEditor || selStart < 0 || selStart != selEnd || !target.connected) return null
++        editBoundary(true)
+         adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
+         return DeleteSlide(target, selStart, target.before(2000).orEmpty())
+     }
+@@ -1469,6 +1474,7 @@ internal class KeyboardEngine(
+         tracker.keyboardRemoved()
+         edited(); adaptive?.forget()
+         commitToTarget(""); resetTyping(); showStrip(emptyList())
++        editBoundary(false)
+     }
+ 
+     /** Dictation starts: the word in progress is left as typed. The signed dictation before still makes this
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+index e8ba243e5..ead9f483e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+@@ -4,7 +4,7 @@ import ly.anoma.hex.typing.TypingWord
+ import ly.anoma.hex.typing.UnfoldedWidth
+ 
+ /** A button the strip shows in its empty line (Labs › Keyboard › Keyboard tools), left to right. */
+-internal enum class StripTool { Emoji, Paste, Clipboard, Snippets, Literal, Settings, Undo }
++internal enum class StripTool { Emoji, Paste, Clipboard, Snippets, Literal, Settings, Undo, Redo }
+ 
+ /** Which tools the strip shows: none in a password field, while it has suggestions, Undo dictation, a
+  * notice, the menu or a dictation to show instead, or with the lab off. Emoji needs the letters page,
+@@ -14,7 +14,8 @@ internal enum class StripTool { Emoji, Paste, Clipboard, Snippets, Literal, Sett
+ internal object KeyboardTools {
+     fun tools(enabled: Boolean, busy: Boolean, secure: () -> Boolean, emoji: () -> Boolean,
+               canUndo: () -> Boolean, clipboard: () -> Boolean, history: () -> Boolean,
+-              literal: (() -> Boolean)? = null, snippets: (() -> Boolean)? = null): List<StripTool> {
++              literal: (() -> Boolean)? = null, snippets: (() -> Boolean)? = null,
++              canRedo: () -> Boolean = { false }): List<StripTool> {
+         if (!enabled || busy || secure()) return emptyList()
+         val letters = emoji()
+         val clip = clipboard()
+@@ -22,9 +23,12 @@ internal object KeyboardTools {
+         val undo = canUndo()
+         val lit = literal?.invoke() == true
+         val hasSnippets = snippets?.invoke() == true
++        // Hex+ › Undo history: Redo only once something was undone.
++        val redo = canRedo()
+         return StripTool.entries.filter {
+             (it != StripTool.Emoji || letters) && (it != StripTool.Paste || clip) && (it != StripTool.Clipboard || kept) &&
+-                (it != StripTool.Snippets || hasSnippets) && (it != StripTool.Literal || lit) && (it != StripTool.Undo || undo)
++                (it != StripTool.Snippets || hasSnippets) && (it != StripTool.Literal || lit) && (it != StripTool.Undo || undo) &&
++                (it != StripTool.Redo || redo)
+         }
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index bc211ad46..b66ad8eb2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -123,7 +123,11 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val toolSnippets = toolButton(R.drawable.ic_snippets, R.string.hexplus_snippets) { host.openSnippets() }
+     private val toolLiteral = toolButton(R.drawable.ic_literal, R.string.hexplus_literal_next_word) { ime.engine.toggleLiteralNextWord() }
+     private val toolSettings = toolButton(R.drawable.ic_settings, R.string.keyboard_tool_settings) { ime.openKeyboardSettings() }
+-    private val toolUndo = toolButton(R.drawable.ic_undo, R.string.keyboard_tool_undo) { ime.engine.undoAutocorrection() }
++    // Hex+ › Undo history: Undo reverts an autocorrection first, as before, then the field's last step; held, it redoes.
++    private val toolUndo = toolButton(R.drawable.ic_undo, R.string.keyboard_tool_undo) {
++        if (ime.engine.canUndoAutocorrection) ime.engine.undoAutocorrection() else ime.undoEdit()
++    }.apply { setOnLongClickListener { host.flushRollover(); ime.redoEdit(); true } }
++    private val toolRedo = toolButton(R.drawable.ic_redo, R.string.hexplus_tool_redo) { ime.redoEdit() }
+     private val clipboard = context.getSystemService(ClipboardManager::class.java)
+     // Labs › Keyboard › Keyboard tools between words: a key at the line's start that swaps the suggestions for the
+     // tools and back. The tools stay until the suggestions change (typing, a pick, another field).
+@@ -280,7 +284,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
+             background = InsetDrawable(shape(stripTonal, pill / 2f, host.paints.keyStroke), 0, groupInsetY, 0, groupInsetY)
+         }
+-        listOf(toolEmoji, toolPaste, toolClipboard, toolSnippets, toolLiteral, toolSettings, toolUndo).forEach {
++        listOf(toolEmoji, toolPaste, toolClipboard, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo).forEach {
+             toolsGroup.addView(it, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MAX_DP), -1))
+         }
+         toolsRow.addView(toolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+@@ -697,7 +701,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         showCopy(fresh)
+         val tools = if (reviewActive || (!splitStrip && (fresh != null || queueNext != null || literalActive))) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
+             busy = toolsBusy, secure = { ime.engine.secure },
+-            emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection },
++            emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection || ime.canUndoEdit },
++            canRedo = { ime.canRedoEdit },
+             clipboard = { ime.hasClipboard() || (allowClipPreview && ime.hasPasteQueue()) },
+             history = { ime.feedback.clipboardHistory && allowClipPreview },
+             literal = { !compact && ime.feedback.literalInStrip && ime.engine.literalEligible },
+@@ -752,6 +757,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolLiteral.isActivated = literalActive
+         toolSettings.visibility = if (StripTool.Settings in tools) VISIBLE else GONE
+         toolUndo.visibility = if (StripTool.Undo in tools) VISIBLE else GONE
++        toolRedo.visibility = if (StripTool.Redo in tools) VISIBLE else GONE
+         val showPrivate = idle && !reviewActive && ime.privateSession
+         privateBadge.visibility = if (showPrivate) VISIBLE else GONE
+         if (showPrivate) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/UndoHistory.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/UndoHistory.kt
+new file mode 100644
+index 000000000..79cb75443
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/UndoHistory.kt
+@@ -0,0 +1,71 @@
++package ly.anoma.hex.keyboard
++
++/** Hex+ › Undo history: what one step changed in the field, at [at] (a character offset), [removed] taken out and
++ * [inserted] put in. Undo puts [removed] back in place of [inserted]; Redo the other way. */
++internal data class TextEdit(val at: Int, val removed: String, val inserted: String) {
++    companion object {
++        /** The one change that turns [old] into [new]: everything between their common start and common end, never
++         * splitting an emoji's surrogate pair. Null when nothing changed. */
++        fun between(old: String, new: String): TextEdit? {
++            if (old == new) return null
++            val most = minOf(old.length, new.length)
++            var start = 0
++            while (start < most && old[start] == new[start]) start++
++            while (start > 0 && Character.isHighSurrogate(old[start - 1])) start--
++            var end = 0
++            while (end < most - start && old[old.length - 1 - end] == new[new.length - 1 - end]) end++
++            while (end > 0 && Character.isLowSurrogate(old[old.length - end])) end--
++            return TextEdit(start, old.substring(start, old.length - end), new.substring(start, new.length - end))
++        }
++
++        /** [text] with [expected] at [at] replaced by [with], or null when [expected] isn't there any more (the field
++         * changed in a way the history never saw), so a step is never applied to the wrong text. */
++        fun replace(text: String, at: Int, expected: String, with: String): String? {
++            if (at < 0 || at + expected.length > text.length || !text.regionMatches(at, expected, 0, expected.length)) return null
++            return text.substring(0, at) + with + text.substring(at + expected.length)
++        }
++    }
++}
++
++/** Hex+ › Undo history: the last [limit] steps in the field, in memory only, and the steps undone since, for Redo.
++ * A new step after an undo drops what could be redone, as in any editor. */
++internal class UndoHistory(private val limit: Int = LIMIT) {
++    private val undos = ArrayDeque<TextEdit>()
++    private val redos = ArrayDeque<TextEdit>()
++
++    val canUndo get() = undos.isNotEmpty()
++    val canRedo get() = redos.isNotEmpty()
++    val size get() = undos.size
++
++    fun record(edit: TextEdit) {
++        undos.addLast(edit)
++        while (undos.size > limit) undos.removeFirst()
++        redos.clear()
++    }
++
++    /** The step Undo reverts next; [undone] moves it to Redo once it was applied. */
++    fun nextUndo(): TextEdit? = undos.lastOrNull()
++    fun undone() { undos.removeLastOrNull()?.let { redos.addLast(it) } }
++
++    /** The step Redo applies next; [redone] moves it back to Undo once it was applied. */
++    fun nextRedo(): TextEdit? = redos.lastOrNull()
++    fun redone() { redos.removeLastOrNull()?.let { undos.addLast(it) } }
++
++    fun clear() { undos.clear(); redos.clear() }
++
++    companion object {
++        /** About 15 steps per field. */
++        const val LIMIT = 15
++        /** A pause this long in typing ends a step. */
++        const val IDLE_MS = 800L
++        /** After a paste, snippet, AI change or delete slide, the step ends as soon as the field reports it. */
++        const val SOON_MS = 60L
++        /** Fields longer than this are not tracked: reading them whole after each pause would cost too much. */
++        const val MAX_FIELD = 20_000
++
++        /** Whether the history runs: the setting on, and never in a password field, a field that asks not to be
++         * learned from, or during the private session. */
++        fun allowed(enabled: Boolean, secure: Boolean, learns: Boolean, privateSession: Boolean) =
++            enabled && !secure && learns && !privateSession
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index c146cdfb2..2ab341843 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -240,6 +240,12 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var offerCopied: Boolean
+         get() = prefs.getBoolean(OFFER_COPIED, false)
+         set(value) { prefs.edit().putBoolean(OFFER_COPIED, value).apply() }
++    /** Hex+ › Undo history: Undo and Redo step back through the field's last 15 edits (typing pauses, deletes,
++     * pastes and snippets), in memory only. On by default; never in password or no-learning fields or the private
++     * session ([ly.anoma.hex.keyboard.UndoHistory]). */
++    var undoHistory: Boolean
++        get() = prefs.getBoolean(UNDO_HISTORY, true)
++        set(value) { prefs.edit().putBoolean(UNDO_HISTORY, value).apply() }
+     /** Hex+ › Smart clipboard: with Clipboard history on, a fresh copy holding a one-time code shows as a strip chip
+      * that types only the code, and a held Clipboard tile offers Clean link, One line and Extract. On by default; it
+      * only reads what Clipboard history kept ([ly.anoma.hex.keyboard.SmartClip]). */
+@@ -479,6 +485,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val CLIPBOARD_HISTORY = "clipboardHistory"
+         const val OFFER_COPIED = "offerCopied"
+         const val SMART_CLIPBOARD = "hexPlusSmartClipboard"
++        const val UNDO_HISTORY = "hexPlusUndoHistory"
+         const val VOICE_ONLY = "voiceOnly"
+         const val VOICE_BAR_FROM_MENU = "voiceBarFromMenu"
+         const val VOICE_BAR_FIRST = "voiceBarFirst"
+diff --git a/android/app/src/main/res/drawable/ic_redo.xml b/android/app/src/main/res/drawable/ic_redo.xml
+new file mode 100644
+index 000000000..6c5ccf4a7
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_redo.xml
+@@ -0,0 +1,3 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:pathData="M15,6 L19.5,10.5 L15,15 M19.5,10.5 L9.5,10.5 A5,5 0 0,0 9.5,20.5 L13,20.5" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
++</vector>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index a4200e6cc..4a739f787 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -234,7 +234,7 @@
+     <string name="hexplus_action_emoji" translatable="false">Emoji</string>
+     <string name="hexplus_action_emoji_detail" translatable="false">Open the emoji picker</string>
+     <string name="hexplus_action_undo" translatable="false">Undo</string>
+-    <string name="hexplus_action_undo_detail" translatable="false">Revert the last autocorrection</string>
++    <string name="hexplus_action_undo_detail" translatable="false">Revert the last autocorrection, or with Undo history on, the last edit</string>
+     <string name="hexplus_action_private" translatable="false">Private session</string>
+     <string name="hexplus_action_private_detail" translatable="false">Pause learning, clipboard and AI</string>
+     <string name="hexplus_action_settings" translatable="false">Settings</string>
+@@ -722,4 +722,9 @@
+     <string name="hexplus_snippets_search" translatable="false">Search snippets</string>
+     <string name="hexplus_menu_search_none" translatable="false">No matches</string>
+     <string name="hexplus_menu_search_clear" translatable="false">Clear search</string>
++    <string name="hexplus_undo_history" translatable="false">Undo history</string>
++    <string name="hexplus_undo_history_detail" translatable="false">Undo in the toolbar and Action row steps back through the last 15 edits in this field (typing, deletes, pastes and snippets); hold it, or tap Redo, to step forward. Kept in memory only and cleared when you leave the field. Off in password fields, fields that ask not to learn, and the private session.</string>
++    <string name="hexplus_tool_redo" translatable="false">Redo</string>
++    <string name="hexplus_action_redo" translatable="false">Redo</string>
++    <string name="hexplus_action_redo_detail" translatable="false">Put back what Undo took away (needs Undo history)</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/UndoHistoryTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/UndoHistoryTest.kt
+new file mode 100644
+index 000000000..d369df46d
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/UndoHistoryTest.kt
+@@ -0,0 +1,116 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/** Hex+ › Undo history (UndoHistory.kt): the steps a field's readings make, and Undo and Redo through them. */
++class UndoHistoryTest {
++    /** A field the history reads after each step, with Undo and Redo applied the way the keyboard applies them. */
++    private class Field(var text: String = "") {
++        val history = UndoHistory()
++        private var base = text
++        fun step(next: String) { text = next; TextEdit.between(base, text)?.let(history::record); base = text }
++        fun undo(): Boolean {
++            val e = history.nextUndo() ?: return false
++            text = TextEdit.replace(text, e.at, e.inserted, e.removed) ?: return false
++            history.undone(); base = text; return true
++        }
++        fun redo(): Boolean {
++            val e = history.nextRedo() ?: return false
++            text = TextEdit.replace(text, e.at, e.removed, e.inserted) ?: return false
++            history.redone(); base = text; return true
++        }
++    }
++
++    @Test fun betweenFindsTheOneChangedSpan() {
++        assertEquals(TextEdit(5, "", " world"), TextEdit.between("hello", "hello world"))
++        assertEquals(TextEdit(0, "hello ", ""), TextEdit.between("hello world", "world"))
++        assertEquals(TextEdit(4, "brown", "red"), TextEdit.between("the brown fox", "the red fox"))
++        assertNull(TextEdit.between("same", "same"))
++    }
++
++    @Test fun betweenNeverSplitsAnEmoji() {
++        // 😀 and 😃 share their first UTF-16 unit; the step takes the whole emoji.
++        assertEquals(TextEdit(3, "😀", "😃"), TextEdit.between("hi 😀!", "hi 😃!"))
++        val e = TextEdit.between("a😀", "a😀😀")!!
++        assertEquals("a😀😀", TextEdit.replace("a😀", e.at, e.removed, e.inserted))
++    }
++
++    @Test fun replaceOnlyWhereTheTextStillIs() {
++        assertEquals("the red fox", TextEdit.replace("the brown fox", 4, "brown", "red"))
++        assertNull(TextEdit.replace("the brown fox", 4, "green", "red"))
++        assertNull(TextEdit.replace("short", 3, "longer", ""))
++        assertNull(TextEdit.replace("short", -1, "", "x"))
++    }
++
++    @Test fun undoAndRedoWalkTypingDeletesAndPastes() {
++        val f = Field()
++        f.step("Hello")                       // typing burst
++        f.step("Hello there")                 // another burst
++        f.step("Hello ")                      // delete slide
++        f.step("Hello https://example.com")   // paste
++        assertTrue(f.undo()); assertEquals("Hello ", f.text)
++        assertTrue(f.undo()); assertEquals("Hello there", f.text)
++        assertTrue(f.redo()); assertEquals("Hello ", f.text)
++        assertTrue(f.undo()); assertTrue(f.undo()); assertEquals("Hello", f.text)
++        assertTrue(f.undo()); assertEquals("", f.text)
++        assertFalse(f.undo())
++        assertTrue(f.redo()); assertTrue(f.redo()); assertTrue(f.redo()); assertTrue(f.redo())
++        assertEquals("Hello https://example.com", f.text)
++        assertFalse(f.redo())
++    }
++
++    @Test fun aNewStepAfterUndoDropsRedo() {
++        val f = Field()
++        f.step("one"); f.step("one two")
++        assertTrue(f.undo())
++        assertTrue(f.history.canRedo)
++        f.step("one three")
++        assertFalse(f.history.canRedo)
++        assertTrue(f.undo()); assertEquals("one", f.text)
++    }
++
++    @Test fun keepsOnlyTheLastFifteenSteps() {
++        val f = Field()
++        for (i in 1..20) f.step(f.text + i.toString().last())
++        assertEquals(UndoHistory.LIMIT, f.history.size)
++        while (f.undo()) Unit
++        // The first five steps are gone: what they typed stays.
++        assertEquals("12345", f.text)
++    }
++
++    @Test fun aStepTheFieldNoLongerHoldsIsNotApplied() {
++        val h = UndoHistory()
++        h.record(TextEdit(0, "", "abc"))
++        val e = h.nextUndo()!!
++        // The app changed the text behind the keyboard's back.
++        assertNull(TextEdit.replace("xyz", e.at, e.inserted, e.removed))
++    }
++
++    @Test fun clearEmptiesBothWays() {
++        val h = UndoHistory()
++        h.record(TextEdit(0, "", "a")); h.record(TextEdit(1, "", "b")); h.undone()
++        assertTrue(h.canUndo); assertTrue(h.canRedo)
++        h.clear()
++        assertFalse(h.canUndo); assertFalse(h.canRedo)
++        assertNull(h.nextUndo()); assertNull(h.nextRedo())
++    }
++
++    @Test fun offInPasswordAndNoLearningFieldsAndThePrivateSession() {
++        assertTrue(UndoHistory.allowed(enabled = true, secure = false, learns = true, privateSession = false))
++        assertFalse(UndoHistory.allowed(enabled = false, secure = false, learns = true, privateSession = false))
++        assertFalse(UndoHistory.allowed(enabled = true, secure = true, learns = true, privateSession = false))
++        assertFalse(UndoHistory.allowed(enabled = true, secure = false, learns = false, privateSession = false))
++        assertFalse(UndoHistory.allowed(enabled = true, secure = false, learns = true, privateSession = true))
++    }
++
++    @Test fun redoToolShowsOnlyAfterAnUndo() {
++        fun tools(canRedo: Boolean) = KeyboardTools.tools(enabled = true, busy = false, secure = { false }, emoji = { false },
++            canUndo = { true }, clipboard = { false }, history = { false }, canRedo = { canRedo })
++        assertEquals(listOf(StripTool.Settings, StripTool.Undo), tools(canRedo = false))
++        assertEquals(listOf(StripTool.Settings, StripTool.Undo, StripTool.Redo), tools(canRedo = true))
++    }
++}
