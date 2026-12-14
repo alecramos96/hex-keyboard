@@ -1,0 +1,36 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 175e1ea..a0c6857 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -245,6 +245,11 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         if (!splitStrip) idleRow.addView(toolsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         val suggestionsHost = if (splitStrip) dominantRow else idleRow
+         val toolsHost = if (splitStrip) otherRow else idleRow
++        // Hex+ › Retro deck knobs on the left so word suggestions sit on the right for right-handed swiping.
++        knobRow.addView(knobCursor, LinearLayout.LayoutParams(dp(36), dp(36)))
++        knobRow.addView(knobWord, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(2) })
++        knobRow.visibility = if (host.paints.knobs && !compact) VISIBLE else GONE
++        toolsHost.addView(knobRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1).apply { marginEnd = dp(6) })
+         privateBadge.apply {
+             useInter(HexWeights.CORRECTION); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
+             setTextColor(hexAccent.ink); gravity = Gravity.CENTER; includeFontPadding = false
+@@ -314,7 +319,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             slotRow.dividerPadding = barInsetY + dp(8)
+         }
+         suggestionsHost.addView(slotRow, LinearLayout.LayoutParams(0, -1, 1f).apply {
+-            if (retroPill != null) marginEnd = dp(6)
++            if (retroPill != null) marginEnd = dp(4)
+         })
+         inlineArea.orientation = LinearLayout.HORIZONTAL
+         inlineArea.gravity = Gravity.CENTER_VERTICAL
+@@ -463,10 +468,6 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setOnClickListener { host.flushRollover(); if (choosing) host.closeMenu() else host.openMenu() }
+             setPadding(dp(8), 0, dp(8), 0); isFocusable = true; minimumWidth = dp(40)
+         }
+-        knobRow.addView(knobCursor, LinearLayout.LayoutParams(dp(36), dp(36)))
+-        knobRow.addView(knobWord, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(2) })
+-        knobRow.visibility = if (host.paints.knobs && !compact) VISIBLE else GONE
+-        toolsHost.addView(knobRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1).apply { marginEnd = dp(2) })
+         toolsHost.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+         if (compact) menuKey.visibility = GONE
+         addView(idleRow, LayoutParams(-1, -1))
