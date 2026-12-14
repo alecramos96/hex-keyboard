@@ -1,0 +1,101 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index d2ea19b..6497823 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -27,7 +27,8 @@ internal enum class KeyColor(val key: String, val label: Int, val keys: KeyColor
+     Cobalt("cobalt", R.string.hexplus_key_color_cobalt, ModernKeyColors.cobalt),
+     /** Hex+ › Warm obsidian keyboard with bold vibrant coral accents. */
+     Coral("coral", R.string.hexplus_key_color_coral, ModernKeyColors.coral),
+-    /** Hex+ › Raised glossy graphite keys on near-black, with an always-cyan Return key (Raycast-style). */
++    /** Hex+ › Raised glossy graphite keys on near-black (white keys on light grey in light mode), with an always-cyan
++     * Return key (Raycast-style). */
+     Graphite("graphite", R.string.hexplus_key_color_graphite, ModernKeyColors.graphite),
+     GraphiteRed("graphite_red", R.string.hexplus_key_color_graphite_red, ModernKeyColors.graphiteRed),
+     GraphiteGreen("graphite_green", R.string.hexplus_key_color_graphite_green, ModernKeyColors.graphiteGreen),
+@@ -335,6 +336,30 @@ internal object ModernKeyColors {
+         quietColor = 0x9AB0DB,
+     )
+ 
++    /** Graphite in light mode: white raised keys on light grey, the same Return/accent colour as [dark]. */
++    fun graphiteLight(dark: KeyColorSet) = KeyColorSet(
++        darkLabels = true,
++        backgroundFill = 0xD5D8DE,
++        keyFill = 0xFCFCFD,
++        modifierFill = 0xBCC1C9,
++        keyPressedFill = 0xE1E4E9,
++        functionHeldFill = 0xA9AFB9,
++        bubbleFill = 0xFFFFFF,
++        accentSelectFill = dark.accentSelectFill,
++        choiceInkColor = dark.choiceInk,
++        actionFill = dark.actionFill,
++        actionPressedFill = dark.actionPressedFill,
++        actionInkColor = dark.actionInk,
++        inkColor = 0x15171B,
++        quietColor = 0x5A606A,
++        keyStrokeColor = 0x14000000,
++        glossy = true,
++        alwaysAction = true,
++    )
++
++    fun isGraphite(color: KeyColor) = color == KeyColor.Graphite || color == KeyColor.GraphiteRed ||
++        color == KeyColor.GraphiteGreen || color == KeyColor.GraphiteOrange || color == KeyColor.GraphitePurple
++
+     val graphite = graphite(0x1FB6E0, 0x1696BA, 0x04161C)
+     val graphiteRed = graphite(0xEF4444, 0xC93434, 0xFFFFFF)
+     val graphiteGreen = graphite(0x22C55E, 0x1AA34D, 0x04160B)
+@@ -432,14 +457,15 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+ 
+     companion object {
+         fun isAdaptive(color: KeyColor): Boolean = color == KeyColor.Dynamic || color == KeyColor.OledBlack ||
+-            color == KeyColor.Frosted || color == KeyColor.HighContrast
++            color == KeyColor.Frosted || color == KeyColor.HighContrast || ModernKeyColors.isGraphite(color)
+ 
+         private fun resolveSet(context: Context, color: KeyColor): KeyColorSet? = when (color) {
+             KeyColor.Dynamic -> DynamicKeyColors.resolve(context)
+             KeyColor.OledBlack -> OledBlackKeyColors.resolve(context)
+             KeyColor.Frosted -> ModernKeyColors.resolveFrosted(context)
+             KeyColor.HighContrast -> ModernKeyColors.resolveHighContrast(context)
+-            else -> color.keys
++            else -> if (ModernKeyColors.isGraphite(color) && !DynamicKeyColors.isDark(context))
++                ModernKeyColors.graphiteLight(color.keys!!) else color.keys
+         }
+         fun isAction(editorAction: Int) = editorAction == EditorInfo.IME_ACTION_SEND || editorAction == EditorInfo.IME_ACTION_GO ||
+             editorAction == EditorInfo.IME_ACTION_SEARCH || editorAction == EditorInfo.IME_ACTION_DONE
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
+index c77e955..fd3ae88 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
+@@ -17,7 +17,7 @@ internal object KeyGloss {
+         val lipPx = (LIP_DP * density).roundToInt()
+         val lip = GradientDrawable().apply {
+             cornerRadius = radius
+-            setColor(mix(fill, 0xFF000000.toInt(), 0.55f))
++            setColor(mix(fill, 0xFF000000.toInt(), if (light(fill)) 0.28f else 0.55f))
+         }
+         val face = GradientDrawable(
+             GradientDrawable.Orientation.TOP_BOTTOM,
+@@ -31,6 +31,9 @@ internal object KeyGloss {
+         }
+     }
+ 
++    private fun light(c: Int) =
++        (((c ushr 16) and 0xFF) * 299 + ((c ushr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000 > 160
++
+     /** [a] moved [t] of the way to [b], keeping [a]'s alpha. */
+     fun mix(a: Int, b: Int, t: Float): Int {
+         fun ch(shift: Int) = ((((a ushr shift) and 0xFF) * (1 - t)) + (((b ushr shift) and 0xFF) * t)).roundToInt()
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 3fcb20c..81eb4f0 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -573,8 +573,8 @@
+     <string name="hexplus_key_color_graphite_green" translatable="false">Graphite Green</string>
+     <string name="hexplus_key_color_graphite_orange" translatable="false">Graphite Orange</string>
+     <string name="hexplus_key_color_graphite_purple" translatable="false">Graphite Purple</string>
+-    <string name="hexplus_key_color_graphite_variant_detail" translatable="false">Graphite\'s raised keys with a coloured Return key</string>
+-    <string name="hexplus_key_color_graphite_detail" translatable="false">Raised glossy dark keys with a cyan Return key</string>
++    <string name="hexplus_key_color_graphite_variant_detail" translatable="false">Graphite\'s raised keys with a coloured Return key, dark or light with your phone</string>
++    <string name="hexplus_key_color_graphite_detail" translatable="false">Raised glossy keys with a cyan Return key, dark or light with your phone</string>
+     <string name="hexplus_key_color_cobalt" translatable="false">Cobalt</string>
+     <string name="hexplus_key_color_cobalt_detail" translatable="false">Midnight slate keys with bold cobalt accents</string>
+     <string name="hexplus_key_color_coral" translatable="false">Coral</string>
