@@ -1,0 +1,72 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index c0b978f..bf3c8cf 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -287,6 +287,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     LaunchedEffect(page) { if (page != Page.Labs) resettingTouch = false }
+     val autoCapitalize = remember(revision) { typing.autoCapitalize }
+     val shiftRecase = remember(revision) { typing.shiftRecase }
++    var literalInStrip by remember(revision) { mutableStateOf(typing.literalInStrip) }
+     val autocorrect = remember(revision) { typing.autocorrect }
+     val swearWords = remember(revision) { typing.suggestSwearWords }
+     val spatial = remember(revision) { typing.spatial }
+@@ -629,6 +630,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 // Hex+ › Tap Shift to recase word: single tap capitalizes the word before the cursor; double-tap makes it ALL CAPS.
+                                 Rule(); Toggle(stringResource(R.string.hexplus_shift_recase), stringResource(R.string.hexplus_shift_recase_detail),
+                                     shiftRecase) { typing.shiftRecase = it }
++                                Rule(); Toggle(stringResource(R.string.hexplus_literal_in_strip), stringResource(R.string.hexplus_literal_in_strip_detail),
++                                    literalInStrip) { typing.literalInStrip = it; literalInStrip = it }
+                                 Rule(); Toggle(stringResource(R.string.settings_autocorrect), stringResource(R.string.settings_autocorrect_detail), autocorrect) { typing.autocorrect = it }
+                                 // Shown under Autocorrect while it is on, as on iPhone (it was alone on an Experiments page, on by default).
+                                 if (autocorrect) { Rule(); Toggle(stringResource(R.string.settings_spatial), stringResource(R.string.settings_spatial_detail), spatial) { typing.spatial = it } }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index db8a987..c34bd3d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -698,7 +698,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection },
+             clipboard = { ime.hasClipboard() || (allowClipPreview && ime.hasPasteQueue()) },
+             history = { ime.feedback.clipboardHistory && allowClipPreview },
+-            literal = { !compact && ime.engine.literalEligible },
++            literal = { !compact && ime.feedback.literalInStrip && ime.engine.literalEligible },
+             snippets = { !compact && ime.hasSnippets() })
+             // The strip without keys has no page for the clipboard history or snippets (they open the Hex menu's page).
+             .filter { !compact || (it != StripTool.Clipboard && it != StripTool.Snippets) }
+@@ -766,7 +766,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         val hideLiteralForActionRow = ActionRow.suppressesStripButton(ime.shownActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.Literal)
+         val hideSnippetsForActionRow = ActionRow.suppressesStripButton(ime.shownActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.Snippets)
+         val hideAiForActionRow = ActionRow.suppressesStripButton(ime.shownActionRow, compact, ime.feedback.actionRowItems, ActionRowItem.AiQuickFix)
+-        literalKey.visibility = if (idle && !choosing && !reviewActive && !literalActive && !show && !chips && !undo && !noted && !compact && !hideLiteralForActionRow && ime.engine.literalEligible && StripTool.Literal !in tools) VISIBLE else GONE
++        literalKey.visibility = if (idle && !choosing && !reviewActive && !literalActive && !show && !chips && !undo && !noted && !compact && !hideLiteralForActionRow && ime.feedback.literalInStrip && ime.engine.literalEligible && StripTool.Literal !in tools) VISIBLE else GONE
+         snippetsKey.visibility = if (idle && !choosing && !reviewActive && !show && !chips && !undo && !noted && !compact && !hideSnippetsForActionRow && !ime.engine.secure && ime.hasSnippets() && StripTool.Snippets !in tools) VISIBLE else GONE
+         aiKey.visibility = if (idle && !choosing && !reviewActive && !chips && !compact && !hideAiForActionRow && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
+         menuKey.visibility = if (compact || reviewActive) GONE else VISIBLE
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 3fee725..f2aa4ec 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -56,6 +56,11 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         set(value) { prefs.edit().putBoolean(FLICK_DOWN_SYMBOLS, value).apply() }
+     /** Hex+ › Keyboard › Tap Shift to recase word: tapping Shift right after a word (or its single trailing space)
+      * capitalizes it; double-tapping makes it ALL CAPS. Off by default. */
++    /** Hex+ › Literal button in toolbar: the quotes button (Literal next word) in the strip. Off by default (Alec
++     * didn't use it); Literal stays in the Hex menu and the Action row. */
++    var literalInStrip: Boolean
++        get() = prefs.getBoolean("hexPlusLiteralInStrip", false)
++        set(value) { prefs.edit().putBoolean("hexPlusLiteralInStrip", value).apply() }
+     var shiftRecase: Boolean
+         get() = prefs.getBoolean(SHIFT_RECASE, false)
+         set(value) { prefs.edit().putBoolean(SHIFT_RECASE, value).apply() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 47ba28f..1ca2aba 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -114,6 +114,8 @@
+     <string name="settings_layout_follows">Follows dictation · %1$s</string>
+     <string name="settings_layout_automatic_detail">Follows your dictation language</string>
+     <string name="settings_keyboard_height">Height</string>
++    <string name="hexplus_literal_in_strip" translatable="false">Literal button in toolbar</string>
++    <string name="hexplus_literal_in_strip_detail" translatable="false">The quotes button: types your next word exactly as written, with no autocorrect</string>
+     <string name="hexplus_cover_screen_detail" translatable="false">Cover screen</string>
+     <string name="hexplus_cover_screen_active" translatable="false">Cover screen · Active now</string>
+     <string name="hexplus_unfolded_height" translatable="false">Unfolded height</string>
