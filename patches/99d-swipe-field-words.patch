@@ -1,0 +1,120 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 4e22b84..8e87817 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 14, 2026", listOf(
++            Item("Swipe knows words you already typed in this message, even ones no dictionary has (Superwall)", "Keyboard › Swipe typing"),
+             Item("Swipe test bench: record your swipes on this phone to score swipe improvements", "Settings › Keyboard › Swipe typing › Record my swipes for testing", "Keyboard"),
+             Item("Switch dictation style in one tap (✎ chip in the toolbar and voice mode): Polished for your boss, Casual for friends", "Settings › Keyboard › Style switch", "Keyboard"),
+             Item("Forget a learned word: long-press its suggestion, or delete it from the list", "Settings › Keyboard › Learned words", "LearnedWords"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 20c4ece..1e6d99f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -1722,7 +1722,9 @@ internal class KeyboardEngine(
+         // A word delete took back stays remembered for this swipe; anything else ends the Undo dictation offer.
+         if (dictated != null) offerUndo(null)
+         continuation.clear(); cancelChip(); forgetSwipe(); adaptive?.forget()
+-        val reader = w.decoder.swipe.also { it.prepare(feedback.suggestSwearWords) }
++        val reader = w.decoder.swipe.also { r ->
++            r.prepare(feedback.suggestSwearWords, if (feedback.swipeAccuracy && learnsTyping) r.fieldWords(target.before(2000).orEmpty()) else emptySet())
++        }
+         swiping = true
+         showStrip(emptyList())
+         val b = before()
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/SwipeDecoder.kt b/android/app/src/main/java/ly/anoma/hex/typing/SwipeDecoder.kt
+index 4d9bd03..9e1b1a4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/SwipeDecoder.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/SwipeDecoder.kt
+@@ -622,17 +622,31 @@ internal class SwipeReader(private val spatial: SpatialDecoder) {
+     private var builtFrom: PersonalWords? = null
+     private var built = false
+ 
+-    /** Swear words as Suggest swear words says, and the extra words again when your own words changed. */
+-    fun prepare(swears: Boolean) {
++    private var builtField: Set<String> = emptySet()
++
++    /** Swear words as Suggest swear words says, and the extra words again when your own words changed. Hex+ › Words in
++     * this field: [field] (words already typed in the field the model lacks, "Superwall") read as your own words too. */
++    fun prepare(swears: Boolean, field: Set<String> = emptySet()) {
+         decoder.swears = swears
+         val personal = spatial.personal
+-        if (built && personal === builtFrom) return
+-        built = true; builtFrom = personal
++        if (built && personal === builtFrom && field == builtField) return
++        built = true; builtFrom = personal; builtField = field
+         val words = (if (model.language == "en") contractions.map { SwipeDecoder.ExtraWords.Word(it, SwipeDecoder.costOfContraction(it), true) }
+-            else emptyList()) + personal?.words.orEmpty().map { SwipeDecoder.ExtraWords.Word(it, SwipeDecoder.OWN_WORD_COST) }
++            else emptyList()) + personal?.words.orEmpty().map { SwipeDecoder.ExtraWords.Word(it, SwipeDecoder.OWN_WORD_COST) } +
++            field.map { SwipeDecoder.ExtraWords.Word(it, SwipeDecoder.OWN_WORD_COST) }
+         decoder.extra = if (words.isEmpty()) null else SwipeDecoder.ExtraWords(model, words)
+     }
+ 
++    /** Hex+ › Words in this field: up to 40 words of 3+ letters in [text] that the model doesn't know, newest first. */
++    fun fieldWords(text: String): Set<String> {
++        val out = LinkedHashSet<String>()
++        for (w in Regex("[\\p{L}][\\p{L}'\u2019]{2,}").findAll(text).map { it.value }.toList().asReversed()) {
++            if (model.index(w.lowercase()) >= 0 || spatial.personal?.owns(w.lowercase()) == true) continue
++            out.add(w); if (out.size == 40) break
++        }
++        return out
++    }
++
+     fun decode(xs: DoubleArray, ys: DoubleArray, times: DoubleArray?, count: Int, grid: KeyGrid, previous: String?, limit: Int) =
+         decoder.read(xs, ys, times, count, grid, previous, limit)
+ 
+diff --git a/android/app/src/test/java/ly/anoma/hex/typing/FieldWordsSwipeTest.kt b/android/app/src/test/java/ly/anoma/hex/typing/FieldWordsSwipeTest.kt
+new file mode 100644
+index 0000000..c788025
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/typing/FieldWordsSwipeTest.kt
+@@ -0,0 +1,46 @@
++package ly.anoma.hex.typing
++
++import java.io.File
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/** Hex+ › Words in this field: a word already typed in the field that no dictionary knows can be swiped. */
++class FieldWordsSwipeTest {
++    private val pitchX = 107.2
++    private val pitchY = 155.0
++    private val grid: KeyGrid by lazy {
++        val rows = ly.anoma.hex.keyboard.KeyboardLetters.rows("en")
++        val columns = maxOf(rows[0].length, rows[1].length)
++        KeyGrid(buildMap {
++            for ((r, row) in rows.withIndex()) for ((i, c) in row.withIndex())
++                if (c.isLetter()) put(c, KeyPoint(((columns - row.length) / 2.0 + i + 0.5) * pitchX, (r + 0.5) * pitchY))
++        }, pitchX, pitchY)
++    }
++    private fun path(word: String): Triple<DoubleArray, DoubleArray, DoubleArray> {
++        val xs = ArrayList<Double>(); val ys = ArrayList<Double>(); val ts = ArrayList<Double>()
++        val keys = word.map { grid.centres[it]!! }
++        var t = 0.0
++        for (k in 1 until keys.size) for (s in 0 until 12) {
++            val f = s / 12.0
++            xs.add(keys[k - 1].x + (keys[k].x - keys[k - 1].x) * f); ys.add(keys[k - 1].y + (keys[k].y - keys[k - 1].y) * f); ts.add(t); t += 0.008
++        }
++        xs.add(keys.last().x); ys.add(keys.last().y); ts.add(t)
++        return Triple(xs.toDoubleArray(), ys.toDoubleArray(), ts.toDoubleArray())
++    }
++
++    @Test fun aWordTypedEarlierInTheFieldCanBeSwiped() {
++        val reader = SwipeReader(SpatialDecoder(TypingModel.file(File("src/main/assets/typing/en.hextm"), "en")))
++        val field = reader.fieldWords("We should ship the paywall with Superwall today")
++        assertTrue("Superwall" in field)
++        assertFalse("paywall".let { it in field && reader.model.index(it) >= 0 })
++        val (xs, ys, ts) = path("superwall")
++        reader.prepare(false)
++        val without = reader.readSwipe(xs, ys, ts, xs.size, grid, "with", 8, true, null)
++        reader.prepare(false, field)
++        val with = reader.readSwipe(xs, ys, ts, xs.size, grid, "with", 8, true, null)
++        println("superwall without field words: $without; with: $with")
++        assertEquals("superwall", with.first().lowercase())
++    }
++}
