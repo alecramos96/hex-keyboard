@@ -1,0 +1,107 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 405e789..4e3d58b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("The split toolbar fits a full style name or a tinted pencil button. Hold to read the style", "Keyboard › Split", "Keyboard"),
+             Item("AI adds Brief, Plan and Review to split and tabletop Chat. Customize with snippets named AI Brief, AI Plan or AI Review", "Keyboard › Split › AI", "Keyboard"),
+             Item("Split keyboards gain Edit, Write and Media tabs with draggable cursor keys", "Settings › Keyboard › Center console", "Keyboard"),
+             Item("Chat adds a prompt preview, hands-free dictation and formatting tools", "Tabletop › Laptop mode › Chat", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+index b44aebc..b29b25f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardTools.kt
+@@ -62,6 +62,9 @@ internal object ToolbarMetrics {
+     const val CONTAINER_PADDING_DP = 4
+     const val HEX_SEPARATION_DP = 4
+ 
++    fun showStyleName(available: Int, buttons: Int, minimum: Int, label: Int): Boolean =
++        available >= buttons * minimum + maxOf(minimum, label)
++
+     /** Width per tool button in dp given the toolbar area's available width and visible tool count. */
+     fun buttonWidthDp(availableDp: Float, visibleTools: Int): Int {
+         if (visibleTools <= 0) return TARGET_MAX_DP
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 5332176..56fa868 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -110,7 +110,23 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     }
+     private val splitExtraButtons = LinkedHashMap<ActionRowItem, FrameLayout>()
+     private var renderedSplitExtras: List<ActionRowItem> = emptyList()
++    private var fullStyle = ""
++    private fun fitStyle(group: LinearLayout, width: Int) {
++        if (!splitStrip || toolStyle.parent !== group || toolStyle.visibility != VISIBLE) return
++        var count = 0
++        for (i in 0 until group.childCount) {
++            val v = group.getChildAt(i)
++            if (v !== toolStyle && v.visibility != GONE) count++
++        }
++        val safe = width - dp(8) - group.paddingLeft - group.paddingRight
++        val need = kotlin.math.ceil(toolStyleText.paint.measureText(fullStyle)).toInt() +
++            toolStyle.paddingLeft + toolStyle.paddingRight
++        val full = ToolbarMetrics.showStyleName(safe, count, dp(ToolbarMetrics.TARGET_COMPACT_DP), need)
++        val label = if (full) fullStyle else "✎"
++        if (toolStyleText.text != label) toolStyleText.text = label
++    }
+     private fun measureToolsPill(available: Int, group: LinearLayout) {
++        fitStyle(group, available)
+         var visible = 0
+         var styleWidth = 0
+         for (i in 0 until group.childCount) {
+@@ -122,7 +138,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                 styleWidth = child.measuredWidth
+             } else visible++
+         }
+-        @Suppress("NAME_SHADOWING") val available = (available - styleWidth).coerceAtLeast(0)
++        val inset = if (splitStrip) dp(8) else 0
++        @Suppress("NAME_SHADOWING") val available = (available - styleWidth - inset).coerceAtLeast(0)
+         if (visible > 0 && available > 0) {
+             val desiredPx = dp(ToolbarMetrics.buttonWidthDp(available / density, visible))
+             val minTarget = dp(if (splitStrip) ToolbarMetrics.TARGET_COMPACT_DP else 28)
+@@ -191,6 +208,11 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         isFocusable = true
+         addView(toolStyleText, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT, Gravity.CENTER))
+         setPadding(dp(10), 0, dp(10), 0)
++        if (splitStrip) {
++            minimumWidth = dp(ToolbarMetrics.TARGET_COMPACT_DP)
++            background = InsetDrawable(shape(androidx.core.graphics.ColorUtils.blendARGB(stripTonal, hexAccent.fill, .17f), pill/2f, null),
++                0, dp(3), 0, dp(3))
++        }
+         setOnClickListener { host.flushRollover(); ime.cycleStyle() }
+     }
+     private val staticToolButtons = listOf(toolEmoji, toolGif, toolPhoto, toolPaste, toolClipboard, toolEdit, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo, toolVoice)
+@@ -953,7 +975,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolRedo.visibility = if (StripTool.Redo in tools) VISIBLE else GONE
+         toolVoice.visibility = if (StripTool.Voice in tools) VISIBLE else GONE
+         toolStyle.visibility = if (tools.isNotEmpty() && !compact && ime.feedback.styleSwitch) VISIBLE else GONE
+-        toolStyleText.text = if (splitStrip) "✎ " + ime.styleName().take(3) else "✎ " + ime.styleName()
++        val name = "✎ " + ime.styleName()
++        if (fullStyle != name) {
++            fullStyle = name
++            toolStyleText.text = name
++            toolStyle.tooltipText = ime.styleName()
++            toolsRow.requestLayout()
++        }
+         toolStyle.contentDescription = context.getString(R.string.hexplus_style_switch) + ": " + ime.styleName()
+         val splitRightIdle = splitStrip && idle && !choosing && !spoken && !compactReview &&
+             !literalActive && !show && !chips && !undo && !noted && fresh == null && queueNext == null
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+index 2062f54..3d60724 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+@@ -15,6 +15,11 @@ class DeskTest {
+         assertEquals("\n\nNotes: ", WorkPrompt.Brief.compose(saved, "Notes: ", "x", ""))
+         assertEquals("Review: x", WorkPrompt.Review.compose(saved, "Review: ", "\n\n", "x"))
+     }
++    @Test fun styleChipUsesWholeWordsOrIcon() {
++        assertEquals(false, ToolbarMetrics.showStyleName(240,5,36,75))
++        assertEquals(true, ToolbarMetrics.showStyleName(255,5,36,75))
++        assertEquals(true, ToolbarMetrics.showStyleName(300,5,36,92))
++    }
+     @Test fun extraSpaceStaysBelowCrease() {
+         assertEquals(180, TabletopPosture.deckExtra(200,220,380))
+         assertEquals(0, TabletopPosture.deckExtra(200,220,150))

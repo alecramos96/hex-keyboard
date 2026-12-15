@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zw-style-fit — The split toolbar fits a full style name or a tinted pencil button. Hold to read the style. Keyboard › Split.
 - 2026-12-15, Astra: 99zv-work-prompts — AI adds Brief, Plan and Review to split and tabletop Chat. Customize with snippets named AI Brief, AI Plan or AI Review. Keyboard › Split › AI.
 - 2026-12-15, Astra: 99zu-fold-workspace — Split keyboards gain Edit, Write and Media tabs with draggable cursor keys. Settings › Keyboard › Center console.
 - 2026-12-15, Astra: 99zt-chat-desk — Chat adds a prompt preview, hands-free dictation and formatting tools. Tabletop › Laptop mode › Chat.
