@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zg-precision — Precision typing keeps ambiguous spellings and predicts question marks on double-space. Settings › Keyboard.
 - 2026-12-15, Astra: 99zf-carbon — Carbon pairs forged texture with racing yellow controls. Settings › Themes.
 - 2026-12-15, Astra: 99ze-blueprint — Blueprint adds drafting grids and electric blue controls. Settings › Themes.
 - 2026-12-15, Astra: 99zd-aurora — Aurora layers dark glass over aqua and violet light. Settings › Themes.

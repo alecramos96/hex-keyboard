@@ -1,0 +1,168 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index b1b12ce..e165e6c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -335,6 +335,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var editTool by remember(revision) { mutableStateOf(typing.editTool) }
+     var laptopMode by remember(revision) { mutableStateOf(typing.laptopMode) }
+     var glassMotion by remember(revision) { mutableStateOf(typing.glassMotion) }
++    var smartTyping by remember(revision) { mutableStateOf(typing.smartTyping) }
+     var glyphLights by remember(revision) { mutableStateOf(typing.glyphLights) }
+     var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
+@@ -751,6 +752,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 // Hex+ › Text editing pad button and Emoji shortcodes.
+                                 Rule(); Toggle(stringResource(R.string.hexplus_glass_motion), stringResource(R.string.hexplus_glass_motion_detail),
+                                     glassMotion) { typing.glassMotion = it; glassMotion = it }
++                                Rule(); Toggle(stringResource(R.string.hexplus_smart_typing), stringResource(R.string.hexplus_smart_typing_detail),
++                                    smartTyping) { typing.smartTyping = it; smartTyping = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_glyph_lights), stringResource(R.string.hexplus_glyph_lights_detail),
+                                     glyphLights) { typing.glyphLights = it; glyphLights = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index ab56648..5b20dfa 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Precision typing keeps ambiguous spellings and predicts question marks on double-space", "Settings › Keyboard", "Keyboard"),
+             Item("Carbon pairs forged texture with racing yellow controls", "Settings › Themes", "KeyColors"),
+             Item("Blueprint adds drafting grids and electric blue controls", "Settings › Themes", "KeyColors"),
+             Item("Aurora layers dark glass over aqua and violet light", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 1e6d99f..2fbdafd 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -759,6 +759,7 @@ internal class KeyboardEngine(
+                         it.letterSpaces = feedback.letterSpaces
+                         it.shiftedWords = feedback.shiftedWords
+                         it.addsCapitals = feedback.autoCapitalize
++                        it.smartTyping = feedback.smartTyping
+                         it.adaptive = adaptive
+                         it.fastTaps = fast
+                     }
+@@ -1236,7 +1237,9 @@ internal class KeyboardEngine(
+             (word != null || (wordField && literalLayout)) && !exactField && sameAnchor(spaceAnchor, b) &&
+                 now - spaceAt <= SpaceRules.DOUBLE_SPACE_MS && SpaceRules.periodFits(b) -> {
+                 clearSpaces()
+-                if (replace(" ", ". ")) { resetTyping(); showPredictions(advanceBefore(b, 1, ". ")); inputDone(); return }
++                val ending = if (feedback.smartTyping && word?.decoder?.model?.language == "en")
++                    ly.anoma.hex.typing.PrecisionTyping.punctuation(b) else ". "
++                if (replace(" ", ending)) { resetTyping(); showPredictions(advanceBefore(b, 1, ending)); inputDone(); return }
+             }
+         }
+         // Space never changes a swiped word: it is a reading, not a typo (iPhone Hex).
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/PrecisionTyping.kt b/android/app/src/main/java/ly/anoma/hex/typing/PrecisionTyping.kt
+new file mode 100644
+index 0000000..2c75a97
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/typing/PrecisionTyping.kt
+@@ -0,0 +1,19 @@
++package ly.anoma.hex.typing
++
++internal object PrecisionTyping {
++    private val question = Regex("^(?:who|what|when|where|why|how) (?:is|are|was|were|do|does|did|can|will|would|should|could|has|have) .+", RegexOption.IGNORE_CASE)
++    private val request = Regex("^(?:can|could|would|will|did|do|are|have) you .+", RegexOption.IGNORE_CASE)
++
++    fun punctuation(before: String): String {
++        val line = before.trimEnd().substringAfterLast('\n').substringAfterLast(". ")
++            .substringAfterLast("! ").substringAfterLast("? ").trimStart()
++        return if (question.matches(line) || request.matches(line)) "? " else ". "
++    }
++
++    fun confident(decision: SpatialDecoder.Decision): Boolean {
++        val fix = decision.replace ?: return false
++        val best = decision.readings.firstOrNull { it.text == fix } ?: return false
++        val rival = decision.readings.minOfOrNull { if (it.text == fix) Double.POSITIVE_INFINITY else it.cost }
++        return rival == null || rival - best.cost >= 0.85
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 1dd5a26..1022bdd 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -429,6 +429,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         get() = prefs.getBoolean("hexPlusGlassMotion", false)
+         set(value) { prefs.edit().putBoolean("hexPlusGlassMotion", value).apply() }
+ 
++    var smartTyping: Boolean
++        get() = prefs.getBoolean("hexPlusSmartTyping", false)
++        set(value) { prefs.edit().putBoolean("hexPlusSmartTyping", value).apply() }
++
+     var glyphLights: Boolean
+         get() = prefs.getBoolean(GLYPH_LIGHTS, true)
+         set(value) { prefs.edit().putBoolean(GLYPH_LIGHTS, value).apply() }
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt
+index c0fa5c3..495798b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt
+@@ -45,6 +45,7 @@ internal data class Suggestion(val text: String, val kind: Kind) {
+ /** The current word, and the one a space just finished while the next is typed. Both the keyboard
+  * and replay feed the real tap at each letter. */
+ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
++    var smartTyping = false
+     private val model = decoder.model
+     var token = ""
+         private set
+@@ -480,7 +481,9 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
+         // A name, day or place typed in lowercase takes its capital ("mary" -> "Mary", "paros" -> "Paris"),
+         // a German noun takes its capital ("haus" -> "Haus"), English "i'm"/"i'll" take "I", and a word with
+         // a spelling of its own takes it ("github" -> "GitHub", "Chatgpt" -> "ChatGPT").
+-        val fix = decision().replace?.let { if (decoder.personal?.owns(it) == true) yours(it) else cased(it) } ?: return capitalised(token)
++        val result = decision()
++        if (smartTyping && !PrecisionTyping.confident(result)) return capitalised(token)
++        val fix = result.replace?.let { if (decoder.personal?.owns(it) == true) yours(it) else cased(it) } ?: return capitalised(token)
+         if (' ' in fix) {
+             val words = fix.split(' ')
+             return words.mapIndexed { i, w ->
+@@ -668,7 +671,9 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
+             val written = rest.lastOrNull() ?: return true
+             if (written == '\n') return true
+             rest = rest.trimEnd { it in "\"')]\u201D\u2019" }
+-            return rest.lastOrNull()?.let { it in ".!?" } ?: false
++            if (rest.endsWith('.') && rest.dropLast(1).takeLastWhile { it.isLetter() }.lowercase() in
++                setOf("mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st")) return false
++            return rest.lastOrNull()?.let { it in ".!?。！？" } ?: false
+         }
+         // After these German writes the noun with a capital ("das Haus", "im Haus", "mein Haus"), so
+         // a word the books write both ways is a noun here (iOS GermanCapitals.determiners).
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index bd24a83..16477ac 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1033,4 +1033,6 @@
+     <string name="hexplus_key_color_blueprint_detail" translatable="false">Electric blue grid with technical drafting marks</string>
+     <string name="hexplus_key_color_carbon" translatable="false">Carbon</string>
+     <string name="hexplus_key_color_carbon_detail" translatable="false">Forged carbon texture and racing-yellow controls</string>
++    <string name="hexplus_smart_typing" translatable="false">Precision typing</string>
++    <string name="hexplus_smart_typing_detail" translatable="false">Keep ambiguous spellings and use question marks for double-space after clear English questions</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/typing/PrecisionTypingTest.kt b/android/app/src/test/java/ly/anoma/hex/typing/PrecisionTypingTest.kt
+new file mode 100644
+index 0000000..48f28d5
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/typing/PrecisionTypingTest.kt
+@@ -0,0 +1,21 @@
++package ly.anoma.hex.typing
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class PrecisionTypingTest {
++    @Test fun questionsAndTitles() {
++        assertEquals("? ", PrecisionTyping.punctuation("Hi. Where are you "))
++        assertEquals(". ", PrecisionTyping.punctuation("I wonder where you are "))
++        assertFalse(TypingWord.startsSentence("Dr. "))
++        assertTrue(TypingWord.startsSentence("Really? "))
++    }
++
++    @Test fun ambiguousCandidatesStayLiteral() {
++        val best = SpatialDecoder.Reading("read", 2.0, 3)
++        fun test(cost: Double) = PrecisionTyping.confident(SpatialDecoder.Decision("read",
++            listOf(best, SpatialDecoder.Reading("real", cost, 2))))
++        assertFalse(test(2.2))
++        assertTrue(test(3.5))
++    }
++}
