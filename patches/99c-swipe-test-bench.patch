@@ -1,0 +1,344 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index f6a04a2..848274b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -861,6 +861,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                             stringResource(R.string.hexplus_swipe_words_count, swipeWordsCount), value = "",
+                                             action = { ly.anoma.hex.typing.SwipeWordsStore.clear(context); swipeWordsCount = 0 })
+                                     }
++                                    ly.anoma.hex.words.SwipeLogRows(typing, revision)
+                                 }
+                                 // Hex+ › Flick down for symbols: pull down on a letter key to type its secondary number or symbol.
+                                 Rule(); Toggle(stringResource(R.string.hexplus_flick_down), stringResource(R.string.hexplus_flick_down_detail),
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index f46be19..4e22b84 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 14, 2026", listOf(
++            Item("Swipe test bench: record your swipes on this phone to score swipe improvements", "Settings › Keyboard › Swipe typing › Record my swipes for testing", "Keyboard"),
+             Item("Switch dictation style in one tap (✎ chip in the toolbar and voice mode): Polished for your boss, Casual for friends", "Settings › Keyboard › Style switch", "Keyboard"),
+             Item("Forget a learned word: long-press its suggestion, or delete it from the list", "Settings › Keyboard › Learned words", "LearnedWords"),
+             Item("Highlight any word or words to add them to your personal dictionary from the strip", "Highlight text in any field"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 5cfd85f..5f450d1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -381,6 +381,8 @@ class HexKeyboard : InputMethodService() {
+             snippets = { feedback.snippets },
+             swipeWords = { if (feedback.swipeAccuracy) ly.anoma.hex.typing.SwipeWordsStore.get(this) else null })
+             .also { it.shortcodes = { q -> shortcodes(q, 3) } }
++            .also { e -> e.swipeLogSink = { r -> val dir = filesDir; kotlin.concurrent.thread(name = "hex-swipe-log") {
++                runCatching { ly.anoma.hex.typing.SwipeLog.append(dir, r) } } } }
+     }
+     /** Labs › Keyboard › Emoji search's index, read the first time a search opens. */
+     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
+@@ -1599,6 +1601,7 @@ class HexKeyboard : InputMethodService() {
+     private fun typesHardwareKeys() = bar == null && engine.hardwareTyping
+     override fun onFinishInputView(finishingInput: Boolean) { clearSelectionDictionary(); leaveEditor(finishingInput); super.onFinishInputView(finishingInput) }
+     override fun onFinishInput() {
++        runCatching { engine.flushSwipeLog() }
+         clearSelectionDictionary()
+         field.finished(); fieldPackage = null; fieldId = 0
+         leaveEditor(fieldGone = true); inField = false; super.onFinishInput()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 4254766..0e6df18 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -1543,6 +1543,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             slidTap = true; key.performClick(); slidTap = false
+             return
+         }
++        ime.engine.logSwipe(xs, st.ys, st.ts, st.count, grid, s.previous, readings)
+         ime.engine.endSwipe(readings)
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index d49a72a..20c4ece 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -1661,6 +1661,7 @@ internal class KeyboardEngine(
+     /** Any edit through the keys ends the Undo dictation offer, a signed dictation's effect on the next, and the
+      * last key press's read of the text after the cursor. */
+     private fun edited() {
++        resolveSwipeLog(false)
+         afterRead = false
+         edits++
+         recasePending = null
+@@ -1688,8 +1689,31 @@ internal class KeyboardEngine(
+     /** The layout has keys but no typing model yet (Русский): no word is read, so taps type as tapped. */
+     private var literalLayout = false
+ 
++    // Hex+ › Swipe test bench: the swipe about to go in ([swipeLogDraft]), then waiting for the word you keep.
++    var swipeLogSink: ((ly.anoma.hex.typing.SwipeLog.Record) -> Unit)? = null
++    private var swipeLogDraft: ly.anoma.hex.typing.SwipeLog.Record? = null
++    private var swipeLogPending: ly.anoma.hex.typing.SwipeLog.Record? = null
++    private var swipeLogTail = ""
++    /** A finished swipe's path, read as [readings] (KeyPlaneView, before [endSwipe]). */
++    fun logSwipe(xs: DoubleArray, ys: DoubleArray, ts: DoubleArray?, count: Int, grid: KeyGrid, previous: String?, readings: List<String>) {
++        if (!feedback.swipeLog || swipeLogSink == null || !learnsTyping || secure || readings.isEmpty()) return
++        val w = word ?: return
++        swipeLogDraft = ly.anoma.hex.typing.SwipeLog.Record("", previous, w.decoder.model.language, grid.pitchX, grid.pitchY,
++            grid.bottomY, grid.centres, xs.copyOf(count), ys.copyOf(count), ts?.copyOf(count), readings)
++    }
++    private fun resolveSwipeLog(moved: Boolean) {
++        val p = swipeLogPending ?: return
++        val kept = ly.anoma.hex.typing.SwipeLog.kept(before(), swipeLogTail, moved)
++        if (kept == null && !moved) return
++        swipeLogPending = null
++        if (kept != null) swipeLogSink?.invoke(p.copy(label = kept))
++    }
++    /** The field is closing: a swipe still waiting is labelled with what stands. */
++    fun flushSwipeLog() { resolveSwipeLog(true); swipeLogDraft = null }
++
+     /** A letter touch became a swipe: its key no longer types. Null when it can't be one here. */
+     fun beginSwipe(): SwipeContext? {
++        resolveSwipeLog(true)
+         if (!swipes) {
+             if (swipeUnreadable && !toldSwipe) { toldSwipe = true; swipeUnavailable() }
+             return null
+@@ -1736,6 +1760,8 @@ internal class KeyboardEngine(
+         clearSpaces(); resetTyping()
+         if (!commitToTarget(inserted)) return
+         swiped = Swiped(text, alternatives); takenBack = null
++        swipeLogDraft?.let { swipeLogPending = it; swipeLogTail = b.trimEnd().takeLast(16) }
++        swipeLogDraft = null
+         keptSwipe = if (feedback.swipeAccuracy && learnsTyping) w.decoder.model.language to ordered.first() else null
+         swipeAnchor = advanceBefore(b, 0, inserted)
+         showStrip(alternatives.map { Suggestion(it, Suggestion.Kind.Word) })
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/SwipeLog.kt b/android/app/src/main/java/ly/anoma/hex/typing/SwipeLog.kt
+new file mode 100644
+index 0000000..4b6376d
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/typing/SwipeLog.kt
+@@ -0,0 +1,91 @@
++package ly.anoma.hex.typing
++
++import java.io.File
++import java.util.Locale
++
++/** Hex+ › Swipe test bench: your own swipes, recorded on this phone only (Labs toggle, off by default), each with the
++ * word you kept, so [SwipeReplay] can score a reader against real swipes. One tab-separated line per swipe:
++ * label, previous word, language, pitchX, pitchY, bottomY, key centres (`a:x:y;…`), xs, ys, ts (comma lists),
++ * the readings the keyboard offered (`|`). Never uploaded; Export copies the file to Downloads. */
++internal object SwipeLog {
++    const val FILE = "hexplus-swipe-log.tsv"
++    const val CAP = 5000
++
++    data class Record(val label: String, val previous: String?, val language: String,
++                      val pitchX: Double, val pitchY: Double, val bottomY: Double, val centres: Map<Char, KeyPoint>,
++                      val xs: DoubleArray, val ys: DoubleArray, val ts: DoubleArray?, val readings: List<String>) {
++        fun grid() = KeyGrid(centres, pitchX, pitchY, bottomY = bottomY)
++        val count get() = xs.size
++    }
++
++    private fun num(d: Double) = String.format(Locale.ROOT, "%.1f", d)
++    private fun time(d: Double) = String.format(Locale.ROOT, "%.4f", d)
++    private fun clean(s: String) = s.replace('\t', ' ').replace('\n', ' ').replace('|', ' ')
++
++    fun encode(r: Record): String = listOf(
++        clean(r.label), clean(r.previous.orEmpty()), r.language, num(r.pitchX), num(r.pitchY), num(r.bottomY),
++        r.centres.entries.joinToString(";") { "${it.key}:${num(it.value.x)}:${num(it.value.y)}" },
++        r.xs.joinToString(",", transform = ::num), r.ys.joinToString(",", transform = ::num),
++        r.ts?.joinToString(",", transform = ::time).orEmpty(), r.readings.joinToString("|", transform = ::clean),
++    ).joinToString("\t")
++
++    fun decode(line: String): Record? = try {
++        val f = line.split('\t')
++        if (f.size < 11) null else {
++            fun doubles(s: String) = if (s.isEmpty()) DoubleArray(0) else s.split(',').map { it.toDouble() }.toDoubleArray()
++            val centres = f[6].split(';').filter { it.isNotEmpty() }.associate { e ->
++                val p = e.split(':'); p[0].first() to KeyPoint(p[1].toDouble(), p[2].toDouble())
++            }
++            val xs = doubles(f[7]); val ys = doubles(f[8]); val ts = doubles(f[9])
++            if (xs.size < 2 || ys.size != xs.size) null
++            else Record(f[0], f[1].ifEmpty { null }, f[2], f[3].toDouble(), f[4].toDouble(), f[5].toDouble(), centres,
++                xs, ys, ts.takeIf { it.size == xs.size }, f[10].split('|').filter { it.isNotEmpty() })
++        }
++    } catch (_: RuntimeException) { null }
++
++    fun file(dir: File) = File(dir, FILE)
++
++    /** Adds [r], keeping the newest [CAP]. */
++    @Synchronized fun append(dir: File, r: Record) {
++        val f = file(dir)
++        f.appendText(encode(r) + "\n")
++        if (f.length() > 40_000_000L || count(dir) > CAP * 1.2) {
++            val kept = f.readLines().takeLast(CAP)
++            f.writeText(kept.joinToString("\n", postfix = "\n"))
++        }
++    }
++
++    @Synchronized fun count(dir: File): Int = file(dir).takeIf { it.isFile }?.useLines { it.count() } ?: 0
++    @Synchronized fun clear(dir: File) { file(dir).delete() }
++
++    /** The word the person kept, read from the text before the cursor once they moved on: the last word, when the text
++     * before it still ends as it did before the swipe ([tail]). Null while they're still on it, or when it can't tell. */
++    fun kept(before: String, tail: String, moved: Boolean): String? {
++        val trimmed = before.trimEnd().trimEnd('.', ',', '!', '?', ';', ':', '"', ')', '”')
++        if (!moved && trimmed.length == before.length) return null
++        val word = trimmed.takeLastWhile { it.isLetter() || it == '\'' || it == '’' }
++        if (word.isEmpty()) return null
++        val rest = trimmed.dropLast(word.length).trimEnd()
++        return word.takeIf { rest.endsWith(tail.trimEnd()) }
++    }
++}
++
++/** Hex+ › Swipe test bench: scores a reader on recorded swipes, words right out of 100 (top 1 and top 3). */
++internal object SwipeReplay {
++    data class Score(val total: Int, val top1: Int, val top3: Int, val misses: List<Pair<String, String>>) {
++        val top1Pct get() = if (total == 0) 0.0 else 100.0 * top1 / total
++        val top3Pct get() = if (total == 0) 0.0 else 100.0 * top3 / total
++    }
++
++    fun score(records: List<SwipeLog.Record>, read: (SwipeLog.Record) -> List<String>): Score {
++        var t1 = 0; var t3 = 0
++        val misses = ArrayList<Pair<String, String>>()
++        for (r in records) {
++            val got = read(r).map { it.lowercase(Locale.ROOT) }
++            val want = r.label.lowercase(Locale.ROOT)
++            if (got.firstOrNull() == want) t1++ else misses.add(r.label to (got.firstOrNull() ?: "∅"))
++            if (want in got.take(3)) t3++
++        }
++        return Score(records.size, t1, t3, misses)
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 8421446..67f32ca 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -254,6 +254,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var swipeAccuracy: Boolean
+         get() = prefs.getBoolean(SWIPE_ACCURACY, true)
+         set(value) { prefs.edit().putBoolean(SWIPE_ACCURACY, value).apply() }
++    /** Hex+ › Swipe test bench: record your swipes and the word you kept, on this phone only. Off by default. */
++    var swipeLog: Boolean
++        get() = prefs.getBoolean("hexPlusSwipeLog", false)
++        set(value) { prefs.edit().putBoolean("hexPlusSwipeLog", value).apply() }
+     /** Hex+ › Swipe sensitivity (with Better swipe accuracy on): how far a letter touch travels before it becomes a
+      * swipe; "standard" is upstream's one key pitch ([ly.anoma.hex.typing.SwipeAccuracy.Sensitivity]). */
+     /** Hex+ › Swipe trail (Keyboard › Look): the trail's look; every default is upstream's trail
+diff --git a/android/app/src/main/java/ly/anoma/hex/words/SwipeLogRows.kt b/android/app/src/main/java/ly/anoma/hex/words/SwipeLogRows.kt
+new file mode 100644
+index 0000000..c5c98c2
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/words/SwipeLogRows.kt
+@@ -0,0 +1,53 @@
++package ly.anoma.hex.words
++
++import android.content.ContentValues
++import android.content.Context
++import android.provider.MediaStore
++import android.widget.Toast
++import androidx.compose.runtime.*
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++import ly.anoma.hex.Entry
++import ly.anoma.hex.R
++import ly.anoma.hex.Rule
++import ly.anoma.hex.Toggle
++import ly.anoma.hex.typing.SwipeLog
++import ly.anoma.hex.typing.TypingPreferences
++
++/** Hex+ › Swipe test bench rows under Swipe typing: record, export to Downloads, delete. */
++@Composable
++internal fun SwipeLogRows(typing: TypingPreferences, revision: Int) {
++    val context = LocalContext.current
++    val scope = rememberCoroutineScope()
++    var on by remember(revision) { mutableStateOf(typing.swipeLog) }
++    var count by remember(revision) { mutableIntStateOf(0) }
++    LaunchedEffect(revision, on) { count = withContext(Dispatchers.IO) { SwipeLog.count(context.filesDir) } }
++    Rule(); Toggle(stringResource(R.string.hexplus_swipe_log), stringResource(R.string.hexplus_swipe_log_detail), on,
++        noteLines = Int.MAX_VALUE) { typing.swipeLog = it; on = it }
++    if (count > 0) {
++        Rule(); Entry(stringResource(R.string.hexplus_swipe_log_export), stringResource(R.string.hexplus_swipe_log_count, count), value = "↓",
++            action = { scope.launch {
++                val ok = withContext(Dispatchers.IO) { export(context) }
++                Toast.makeText(context, if (ok) R.string.hexplus_swipe_log_exported else R.string.hexplus_swipe_log_export_failed, Toast.LENGTH_SHORT).show()
++            } })
++        Rule(); Entry(stringResource(R.string.hexplus_swipe_log_delete), null, value = "",
++            action = { scope.launch { withContext(Dispatchers.IO) { SwipeLog.clear(context.filesDir) }; count = 0 } })
++    }
++}
++
++/** Copies the recordings to Downloads/hexplus-swipe-log.tsv (a new copy each time). */
++private fun export(context: Context): Boolean = try {
++    val src = SwipeLog.file(context.filesDir)
++    val values = ContentValues().apply {
++        put(MediaStore.Downloads.DISPLAY_NAME, SwipeLog.FILE)
++        put(MediaStore.Downloads.MIME_TYPE, "text/tab-separated-values")
++    }
++    val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
++    if (uri == null) false else {
++        context.contentResolver.openOutputStream(uri)?.use { out -> src.inputStream().use { it.copyTo(out) } }
++        true
++    }
++} catch (_: Exception) { false }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 8fe1c09..8b56085 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -656,6 +656,13 @@
+     <string name="hexplus_themes_group_auto" translatable="false">Follow light and dark mode</string>
+     <string name="hexplus_themes_group_dark" translatable="false">Dark themes</string>
+     <string name="hexplus_themes_group_light" translatable="false">Light themes</string>
++    <string name="hexplus_swipe_log" translatable="false">Record my swipes for testing</string>
++    <string name="hexplus_swipe_log_detail" translatable="false">Saves each swipe\'s path and the word you kept, on this phone only, so swipe changes can be scored against how you really swipe. Nothing is uploaded. Paused in password and private fields</string>
++    <string name="hexplus_swipe_log_export" translatable="false">Export recordings to Downloads</string>
++    <string name="hexplus_swipe_log_count" translatable="false">%1$d swipes recorded</string>
++    <string name="hexplus_swipe_log_exported" translatable="false">Saved to Downloads</string>
++    <string name="hexplus_swipe_log_export_failed" translatable="false">Couldn\'t save the recordings</string>
++    <string name="hexplus_swipe_log_delete" translatable="false">Delete recordings</string>
+     <string name="hexplus_style_now" translatable="false">Dictation style: %1$s</string>
+     <string name="hexplus_style_switch" translatable="false">Style switch</string>
+     <string name="hexplus_style_switch_detail" translatable="false">A ✎ chip in the toolbar and voice mode names the dictation style. Tap it for the next one; it lasts until you leave the app</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/typing/SwipeLogTest.kt b/android/app/src/test/java/ly/anoma/hex/typing/SwipeLogTest.kt
+new file mode 100644
+index 0000000..d4d0fac
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/typing/SwipeLogTest.kt
+@@ -0,0 +1,39 @@
++package ly.anoma.hex.typing
++
++import java.io.File
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Assume.assumeTrue
++import org.junit.Test
++
++class SwipeLogTest {
++    @Test fun roundTrips() {
++        val r = SwipeLog.Record("hello", "say", "en", 107.2, 155.0, 387.5, mapOf('h' to KeyPoint(1.0, 2.0), 'e' to KeyPoint(3.5, 4.0)),
++            doubleArrayOf(1.0, 2.0, 3.0), doubleArrayOf(4.0, 5.0, 6.0), doubleArrayOf(0.0, 0.01, 0.02), listOf("hello", "jello"))
++        val back = SwipeLog.decode(SwipeLog.encode(r))!!
++        assertEquals("hello", back.label); assertEquals("say", back.previous); assertEquals(3, back.count)
++        assertEquals(listOf("hello", "jello"), back.readings); assertEquals(3.5, back.centres['e']!!.x, 0.01)
++    }
++
++    @Test fun keptWordOnceTheyMoveOn() {
++        assertNull(SwipeLog.kept("Hi there wor", "Hi there", false))
++        assertEquals("world", SwipeLog.kept("Hi there world ", "Hi there", false))
++        assertEquals("Superwall", SwipeLog.kept("I use Superwall.", "I use", false))
++        assertEquals("world", SwipeLog.kept("Hi there world", "Hi there", true))
++        assertNull(SwipeLog.kept("Something else entirely ", "Hi there", false))
++    }
++
++    /** Scores the readers on Alec's exported recordings: HEX_SWIPE_LOG=/path/hexplus-swipe-log.tsv. Skipped without it. */
++    @Test fun replayRecordedSwipes() {
++        val path = System.getenv("HEX_SWIPE_LOG")
++        assumeTrue(path != null && File(path).isFile)
++        val records = File(path!!).readLines().mapNotNull(SwipeLog::decode).filter { it.language == "en" }
++        val reader = SwipeReader(SpatialDecoder(TypingModel.file(File("src/main/assets/typing/en.hextm"), "en"))).also { it.prepare(false) }
++        val stock = SwipeReplay.score(records) { reader.readSwipe(it.xs, it.ys, it.ts, it.count, it.grid(), it.previous, 8, false, null) }
++        val hexPlus = SwipeReplay.score(records) { reader.readSwipe(it.xs, it.ys, it.ts, it.count, it.grid(), it.previous, 8, true, SwipeWords()) }
++        val shipped = SwipeReplay.score(records) { it.readings }
++        fun line(name: String, s: SwipeReplay.Score) = "%-10s top1 %5.1f%%  top3 %5.1f%%  (%d swipes)".format(name, s.top1Pct, s.top3Pct, s.total)
++        println("SWIPE BENCH\n" + line("stock", stock) + "\n" + line("hex+", hexPlus) + "\n" + line("on phone", shipped))
++        println("misses (wanted -> got): " + hexPlus.misses.take(60).joinToString { "${it.first}->${it.second}" })
++    }
++}
