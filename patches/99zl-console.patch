@@ -1,0 +1,164 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index e10db54..ea9bfc2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -338,6 +338,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var smartTyping by remember(revision) { mutableStateOf(typing.smartTyping) }
+     var voiceIsland by remember(revision) { mutableStateOf(typing.voiceIsland) }
+     var voiceCommands by remember(revision) { mutableStateOf(typing.voiceCommands) }
++    var foldConsole by remember(revision) { mutableStateOf(typing.foldConsole) }
+     var glyphLights by remember(revision) { mutableStateOf(typing.glyphLights) }
+     var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
+@@ -760,6 +761,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     voiceIsland) { typing.voiceIsland = it; voiceIsland = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_voice_commands), stringResource(R.string.hexplus_voice_commands_detail),
+                                     voiceCommands) { typing.voiceCommands = it; voiceCommands = it }
++                                Rule(); Toggle(stringResource(R.string.hexplus_fold_console), stringResource(R.string.hexplus_fold_console_detail),
++                                    foldConsole) { typing.foldConsole = it; foldConsole = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_glyph_lights), stringResource(R.string.hexplus_glyph_lights_detail),
+                                     glyphLights) { typing.glyphLights = it; glyphLights = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index f595e01..e309610 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("The split center console puts editing, clipboard and playback beside the microphone", "Settings › Keyboard", "Keyboard"),
+             Item("Theme Studio lets you design, save and share keyboard presets", "Settings › Themes", "KeyColors"),
+             Item("Voice commands undo the last dictation or request a shorter rewrite", "Settings › Keyboard", "Keyboard"),
+             Item("Dictation Island adds local rolling captions and gestures for locking, language and cancel", "Settings › Keyboard", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index e1eff39..b4e812f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -420,6 +420,7 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.HEIGHT || key == TypingPreferences.UNFOLDED_HEIGHT ||
+             key == TypingPreferences.CUSTOM_HEIGHT || key == TypingPreferences.CUSTOM_HEIGHT_PERCENT) resize()
+         if (key == TypingPreferences.UNFOLDED_WIDTH || key == TypingPreferences.SPLIT_HALF_DP) relayout()
++        if (key == "hexPlusFoldConsole" && capture.phase == SpeechPhase.Idle) rebuildView()
+         if (key == TypingPreferences.EXPRESSIVE_SHAPES || key == "hexPlusGlassMotion") reshape()
+         if (key == TypingPreferences.REFINED_SPACING) respace()
+         if (key == TypingPreferences.TABLETOP_POSTURE) view?.tabletopChanged()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 1320388..b9fed97 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -127,7 +127,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private val keysColumn = LinearLayout(context).apply { orientation = VERTICAL }
+     /** Hex+ › Split dictation stage: idle mic button and live dictation visualizer centred inside the split gap. */
+     private val splitStage: SplitDictationStageView? = if (split > 0) {
+-        SplitDictationStageView(context, ime, host.paints, ::flushRollover).apply { visibility = GONE }
++        SplitDictationStageView(context, ime, host.paints, ::flushRollover, host).apply { visibility = GONE }
+     } else null
+     private val keyArea = object : FrameLayout(context) {
+         private var stageTop = 0
+@@ -140,7 +140,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             val stage = splitStage ?: return
+             val cols = current?.takeIf { it.pad == null }?.let { KeyboardMetrics.columns(it.lines).toFloat() } ?: 10f
+             val metrics = SplitDictationStageLayout.measure(
+-                enabled = ime.feedback.splitDictationStage,
++                enabled = ime.feedback.splitDictationStage || ime.feedback.foldConsole,
+                 viewWidthPx = w,
+                 keyPlaneHeightPx = h,
+                 splitPx = split,
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
+index 4f8f1b2..0e9f0ca 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
+@@ -131,10 +131,43 @@ internal class SplitDictationStageView(
+     private val ime: HexKeyboard,
+     private val paints: KeyPaints,
+     private val flushRollover: () -> Unit,
++    private val host: KeyboardView,
+ ) : FrameLayout(context) {
+     private val density = resources.displayMetrics.density
+     private fun dp(value: Int) = (value * density).roundToInt()
+ 
++    private val console = arrayListOf<View>()
++    private fun addConsoleButton(label: Int, icon: String?, gravity: Int, action: () -> Unit) {
++        val button = TextView(context).apply {
++            contentDescription = context.getString(label)
++            text = icon ?: contentDescription
++            textSize = 13f
++            this.gravity = Gravity.CENTER
++            setTextColor(paints.stripInk)
++            background = cardPressable(paints.stripWell, paints.stripPressed, dp(12).toFloat(), paints.keyStroke)
++            setOnClickListener { flushRollover(); action() }
++        }
++        addView(button, LayoutParams(dp(48),dp(42),gravity))
++        console.add(button)
++    }
++
++    private fun media(code: Int) {
++        val audio = context.getSystemService(android.media.AudioManager::class.java) ?: return
++        audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,code))
++        audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,code))
++    }
++
++    private fun updateConsole() {
++        val show = ime.feedback.foldConsole && phase == SpeechPhase.Idle && !ime.engine.secure &&
++            !ime.privateSession && measuredWidth >= dp(100) && measuredHeight >= dp(160)
++        console.forEach { it.visibility = if (show) VISIBLE else GONE }
++    }
++
++    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
++        super.onSizeChanged(w,h,oldw,oldh)
++        updateConsole()
++    }
++
+     private val idleButton = FrameLayout(context)
+     private val idleFace = View(context)
+     private val idleIcon = ImageView(context)
+@@ -202,6 +235,10 @@ internal class SplitDictationStageView(
+         })
+         addView(stageCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+ 
++        addConsoleButton(R.string.hexplus_console_clip,null,Gravity.TOP or Gravity.START) { host.openClipboard() }
++        addConsoleButton(R.string.hexplus_console_edit,null,Gravity.TOP or Gravity.END) { host.openEditPad() }
++        addConsoleButton(R.string.hexplus_console_play,"▶Ⅱ",Gravity.BOTTOM or Gravity.START) { media(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
++        addConsoleButton(R.string.hexplus_console_next,"▶▶",Gravity.BOTTOM or Gravity.END) { media(android.view.KeyEvent.KEYCODE_MEDIA_NEXT) }
+         setPhase(SpeechPhase.Idle)
+     }
+ 
+@@ -226,6 +263,7 @@ internal class SplitDictationStageView(
+ 
+     fun setPhase(next: SpeechPhase) {
+         phase = next
++        updateConsole()
+         val active = next != SpeechPhase.Idle
+         idleButton.visibility = if (active) GONE else VISIBLE
+         stageCard.visibility = if (active) VISIBLE else GONE
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index d1ef81b..e2d5835 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -441,6 +441,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         get() = prefs.getBoolean("hexPlusVoiceCommands", false)
+         set(value) { prefs.edit().putBoolean("hexPlusVoiceCommands", value).apply() }
+ 
++    var foldConsole: Boolean
++        get() = prefs.getBoolean("hexPlusFoldConsole", false)
++        set(value) { prefs.edit().putBoolean("hexPlusFoldConsole", value).apply() }
++
+     var glyphLights: Boolean
+         get() = prefs.getBoolean(GLYPH_LIGHTS, true)
+         set(value) { prefs.edit().putBoolean(GLYPH_LIGHTS, value).apply() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index fb09b52..921dd57 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1063,4 +1063,10 @@
+     <string name="hexplus_studio_type" translatable="false">Typeface</string>
+     <string name="hexplus_studio_sound" translatable="false">Click</string>
+     <string name="hexplus_studio_haptics" translatable="false">Haptics</string>
++    <string name="hexplus_fold_console" translatable="false">Center console</string>
++    <string name="hexplus_fold_console_detail" translatable="false">Clipboard, editing and media controls around the microphone in wide split layouts</string>
++    <string name="hexplus_console_clip" translatable="false">Clips</string>
++    <string name="hexplus_console_edit" translatable="false">Edit</string>
++    <string name="hexplus_console_play" translatable="false">Play or pause media</string>
++    <string name="hexplus_console_next" translatable="false">Next track</string>
+ </resources>
