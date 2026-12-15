@@ -1,0 +1,443 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index f0c08fb..e10db54 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -1378,6 +1378,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             ThemeSlot(stringResource(R.string.hexplus_themes_dark_slot), pickedDark, stringResource(pickedDark.label),
+                                 keyColorsDark, Modifier.weight(1f)) { keyColorsDark = true }
+                         }
++                        ThemeStudio()
+                         val groups = KeyColor.entries.groupBy {
+                             when {
+                                 it == KeyColor.Automatic || ly.anoma.hex.keyboard.KeyPaints.isAdaptive(it) -> 0
+diff --git a/android/app/src/main/java/ly/anoma/hex/ThemeStudio.kt b/android/app/src/main/java/ly/anoma/hex/ThemeStudio.kt
+new file mode 100644
+index 0000000..12d09e7
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/ThemeStudio.kt
+@@ -0,0 +1,134 @@
++package ly.anoma.hex
++
++import android.content.ClipData
++import android.content.ClipboardManager
++import android.graphics.Typeface
++import androidx.activity.compose.rememberLauncherForActivityResult
++import androidx.activity.result.contract.ActivityResultContracts
++import androidx.compose.foundation.*
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.text.BasicTextField
++import androidx.compose.runtime.*
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.colorResource
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.TextStyle
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import ly.anoma.hex.keyboard.*
++import ly.anoma.hex.typing.TypingPreferences
++import kotlinx.coroutines.*
++
++@Composable internal fun ThemeStudio() {
++    val context = LocalContext.current
++    val prefs = remember { context.getSharedPreferences("typing", 0) }
++    var open by remember { mutableStateOf(false) }
++    var draft by remember { mutableStateOf(Studio.read(context)) }
++    var saved by remember { mutableStateOf(prefs.getStringSet(Studio.SAVED, emptySet()).orEmpty().toList()) }
++    var code by remember { mutableStateOf("") }
++    var note by remember { mutableIntStateOf(0) }
++    val scope = rememberCoroutineScope()
++    val font = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
++        if (uri != null) scope.launch {
++            val ok = withContext(Dispatchers.IO) {
++                runCatching {
++                    val tmp = java.io.File.createTempFile("font", ".tmp", context.cacheDir)
++                    try {
++                        context.contentResolver.openInputStream(uri)!!.use { input ->
++                            tmp.outputStream().use { output ->
++                                val chunk = ByteArray(8192)
++                                var total = 0
++                                while (true) {
++                                    val n = input.read(chunk)
++                                    if (n < 0) break
++                                    total += n
++                                    require(total <= 8 * 1024 * 1024)
++                                    output.write(chunk,0,n)
++                                }
++                            }
++                        }
++                        require(Typeface.Builder(tmp).build() != null)
++                        check(tmp.renameTo(context.filesDir.resolve("studio.ttf")))
++                    } finally { tmp.delete() }
++                }.isSuccess
++            }
++            if (ok) draft = draft.copy(font = "Custom")
++            note = if (ok) R.string.hexplus_studio_font_ready else R.string.hexplus_studio_font_bad
++        }
++    }
++    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
++        Action(stringResource(R.string.hexplus_studio)) { open = !open }
++        if (!open) return@Column
++        Label(stringResource(R.string.hexplus_studio_detail), muted = true, size = 13, lines = 2)
++        Studio.options.forEachIndexed { i, choices ->
++            Label(stringResource(listOf(R.string.hexplus_studio_material, R.string.hexplus_studio_depth,
++                R.string.hexplus_studio_lighting, R.string.hexplus_studio_type, R.string.hexplus_studio_sound,
++                R.string.hexplus_studio_haptics)[i]), size = 13, muted = true)
++            Row(Modifier.horizontalScroll(rememberScrollState())) {
++                for (choice in choices) Action(if (choice == draft.fields[i]) "✓ $choice" else choice) {
++                    draft = when (i) {
++                        0 -> draft.copy(material = choice)
++                        1 -> draft.copy(depth = choice)
++                        2 -> draft.copy(lighting = choice)
++                        3 -> draft.copy(font = choice)
++                        4 -> draft.copy(sound = choice)
++                        else -> draft.copy(haptic = choice)
++                    }
++                }
++            }
++        }
++        if (draft.font == "Custom") Action(stringResource(R.string.hexplus_studio_font)) {
++            font.launch(arrayOf("font/*","application/x-font-ttf","application/octet-stream"))
++        }
++        Action((if (draft.wallpaper) "✓ " else "") + stringResource(R.string.hexplus_studio_wall)) {
++            draft = draft.copy(wallpaper = !draft.wallpaper)
++        }
++        if (!draft.wallpaper) StudioField(R.string.hexplus_studio_hex,draft.accent) {
++            draft = draft.copy(accent = it.trimStart('#').take(6))
++        }
++        Row(Modifier.horizontalScroll(rememberScrollState())) {
++            Action(stringResource(R.string.hexplus_studio_save)) {
++                if (Studio.parse(draft.code()) == null) note = R.string.hexplus_studio_bad else {
++                    saved = (listOf(draft.code()) + saved).distinct().take(32)
++                    prefs.edit().putStringSet(Studio.SAVED, saved.toSet()).putString(Studio.PREF,draft.code()).apply()
++                    val typing = TypingPreferences(context)
++                    if (typing.dayNightColors && DynamicKeyColors.isDark(context)) typing.keyColorDark = KeyColor.Studio
++                    else typing.keyColor = KeyColor.Studio
++                    typing.keyColors = true
++                    note = R.string.hexplus_studio_ready
++                }
++            }
++            Action(stringResource(R.string.hexplus_studio_copy)) {
++                if (Studio.parse(draft.code()) != null) {
++                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Hex+", draft.code()))
++                    code = draft.code()
++                } else note = R.string.hexplus_studio_bad
++            }
++        }
++        StudioField(R.string.hexplus_studio_code,code) { code = it.take(160) }
++        Action(stringResource(R.string.hexplus_studio_import)) {
++            val design = Studio.parse(code.trim())
++            if (design == null) note = R.string.hexplus_studio_bad else { draft = design; note = 0 }
++        }
++        if (note != 0) Label(stringResource(note), size = 13)
++        if (saved.isNotEmpty()) Label(stringResource(R.string.hexplus_studio_saved))
++        for (preset in saved) {
++            val design = Studio.parse(preset) ?: continue
++            Row(Modifier.horizontalScroll(rememberScrollState())) {
++                Action("${design.material} · ${design.depth} · #${design.accent}") { draft = design }
++                Action(stringResource(R.string.hexplus_studio_clear)) {
++                    saved = saved - preset
++                    prefs.edit().putStringSet(Studio.SAVED, saved.toSet()).apply()
++                }
++            }
++        }
++    }
++}
++
++@Composable private fun StudioField(label: Int, value: String, change: (String) -> Unit) {
++    Label(stringResource(label), size = 13, muted = true)
++    val ink = colorResource(R.color.ink)
++    BasicTextField(value, change, singleLine = true, textStyle = TextStyle(color = ink, fontSize = 16.sp),
++        modifier = Modifier.fillMaxWidth().border(1.dp,ink.copy(alpha=.3f)).padding(12.dp))
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 3437b46..f595e01 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Theme Studio lets you design, save and share keyboard presets", "Settings › Themes", "KeyColors"),
+             Item("Voice commands undo the last dictation or request a shorter rewrite", "Settings › Keyboard", "Keyboard"),
+             Item("Dictation Island adds local rolling captions and gestures for locking, language and cancel", "Settings › Keyboard", "Keyboard"),
+             Item("Adaptive touch learns each split thumb separately and shows your local touch map", "Settings › Labs › Keyboard › Adaptive touch", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 68dcb5d..e1eff39 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -394,7 +394,7 @@ class HexKeyboard : InputMethodService() {
+     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
+     private val typingChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+         if (key == TypingPreferences.SUGGEST_SWEAR_WORDS) engine.swearWordsChanged()
+-        if (key == TypingPreferences.KEY_COLORS || key == TypingPreferences.KEY_COLOR ||
++        if (key == Studio.PREF || key == TypingPreferences.KEY_COLORS || key == TypingPreferences.KEY_COLOR ||
+             key == TypingPreferences.DAY_NIGHT_COLORS || key == TypingPreferences.KEY_COLOR_DARK) recolor()
+         if (key == TypingPreferences.NUMBER_ROW || key == TypingPreferences.UNFOLDED_NUMBER_ROW) engine.numberRowChanged()
+         if (key == TypingPreferences.FLICK_DOWN_SYMBOLS) engine.flickDownChanged()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index fdc0392..7890642 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -178,10 +178,12 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+         if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+             downAt = event.eventTime
+-            tap(context, haptics(), Tap.Press, vibrationPercent(), subtleHaptics(), hapticRole)
++            val studio = paints.studio
++            val strength = studio?.strength(sound) ?: vibrationPercent()
++            tap(context, haptics() && studio?.haptic != "Off", Tap.Press, strength, subtleHaptics(), hapticRole)
+             // Hex+ › Typing sounds: the chosen modern sound, else Android's own click.
+             val percent = clickPercent()
+-            if (!TypingSounds.play(context, sound, if (percent == null) 0.7f else KeyClick.scalar(percent)))
++            if (studio?.sound != "Muted" && !TypingSounds.play(context, sound, if (percent == null) 0.7f else KeyClick.scalar(percent), studio?.voice()))
+                 KeyClick.play(context, sound, percent)
+         }
+         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_POINTER_UP) liftAt = event.eventTime
+@@ -190,7 +192,7 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+     /** A key that acts as it lifts lifted: Gboard's second, lighter tick, only after a press of
+      * [KeyboardMetrics.RELEASE_TICK_MS] or more (Gboard: none at 190 ms, one at 200 ms). */
+     fun typedOnLift() {
+-        if (liftAt - downAt >= KeyboardMetrics.RELEASE_TICK_MS) tap(context, haptics(), Tap.Release, vibrationPercent(), subtleHaptics(), hapticRole)
++        if (liftAt - downAt >= KeyboardMetrics.RELEASE_TICK_MS) tap(context, haptics() && paints.studio?.haptic != "Off", Tap.Release, vibrationPercent(), subtleHaptics(), hapticRole)
+     }
+     /** Row 1's digit, small in the corner, quiet enough that the key still reads as its letter. */
+     fun hint(text: String?) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index fc958ef..87176c0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -39,6 +39,7 @@ internal enum class KeyColor(val key: String, val label: Int, val keys: KeyColor
+     Aurora("aurora", R.string.hexplus_key_color_aurora, AstraThemes.auroraDark),
+     Blueprint("blueprint", R.string.hexplus_key_color_blueprint, AstraThemes.blueprintDark),
+     Carbon("carbon", R.string.hexplus_key_color_carbon, AstraThemes.carbonDark),
++    Studio("studio", R.string.hexplus_studio, null),
+     /** Hex+ › Warm neutral Pixel-style sand/porcelain palette with bronze accents. */
+     WarmSand("warm_sand", R.string.hexplus_key_color_warm_sand, ModernKeyColors.warmSand),
+     /** Hex+ › Deep midnight slate keyboard with bold electric cobalt accents. */
+@@ -480,6 +481,7 @@ internal object ModernKeyColors {
+ 
+ /** What the keys are drawn with: a theme's colours, or Automatic's own (the resources, light or dark with the phone). */
+ internal class KeyPaints(context: Context, val color: KeyColor) {
++    val studio = if (color == KeyColor.Studio) Studio.read(context) else null
+     private val set = resolveSet(context, color)
+     /** Whether this theme supplies its own keyboard background colour. */
+     val hasCustomBackground = set?.backgroundFill != null
+@@ -496,7 +498,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     val keyStroke: Int? = set?.keyStroke
+     val pressedStroke: Int? = set?.pressedStroke
+     /** Hex+ › Raised glossy keycaps (Graphite, TE OP-1). */
+-    val glassFace = ly.anoma.hex.typing.TypingPreferences(context).glassMotion
++    val glassFace = studio?.let { it.material in listOf("Glass", "Resin") } ?: ly.anoma.hex.typing.TypingPreferences(context).glassMotion
+     val travelDp = set?.travelDp ?: 0f
+     val glossy = set?.glossy == true
+     /** Hex+ › Sculpted keywell-framed keycaps (Retro deck). */
+@@ -507,7 +509,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     val globeStyle: KeyRoleStyle? = set?.globeStyle
+     val spaceStyle: KeyRoleStyle? = set?.spaceStyle
+     val dotMatrix: Boolean = set?.dotMatrix == true
+-    val dotMatrixTypeface: android.graphics.Typeface? = if (dotMatrix) DotMatrix.get(context) else null
++    val dotMatrixTypeface: android.graphics.Typeface? = studio?.typeface(context) ?: if (dotMatrix) DotMatrix.get(context) else null
+     val cornerScale: Float = set?.cornerScale ?: 1f
+     val labelScale: Float = set?.labelScale ?: 1f
+     val boardPattern: BoardPattern = set?.boardPattern ?: BoardPattern.None
+@@ -540,7 +542,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+ 
+     /** Whether these paints still match [choice] and, for wallpaper- or mode-adaptive themes, the current state. */
+     fun matches(context: Context, choice: KeyColor): Boolean {
+-        if (color != choice) return false
++        if (color != choice || (studio != null && studio != Studio.read(context))) return false
+         if (!isAdaptive(color)) return true
+         val current = resolveSet(context, color)
+         return background == (current?.backgroundFill ?: context.getColor(R.color.keyboard)) &&
+@@ -571,6 +573,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+             color == KeyColor.Aurora ||
+             color == KeyColor.Blueprint ||
+             color == KeyColor.Carbon ||
++            color == KeyColor.Studio ||
+             color == KeyColor.RetroDeck || color == KeyColor.NothingRefined
+ 
+         private fun resolveSet(context: Context, color: KeyColor): KeyColorSet? = when (color) {
+@@ -597,6 +600,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+             KeyColor.Aurora -> if (DynamicKeyColors.isDark(context)) AstraThemes.auroraDark else AstraThemes.auroraLight
+             KeyColor.Blueprint -> if (DynamicKeyColors.isDark(context)) AstraThemes.blueprintDark else AstraThemes.blueprintLight
+             KeyColor.Carbon -> if (DynamicKeyColors.isDark(context)) AstraThemes.carbonDark else AstraThemes.carbonLight
++            KeyColor.Studio -> Studio.read(context).palette(context)
+             KeyColor.NothingRefined -> if (DynamicKeyColors.isDark(context)) GlyphThemes.refined else GlyphThemes.refinedLight
+             else -> if (ModernKeyColors.isGraphite(color) && !DynamicKeyColors.isDark(context))
+                 ModernKeyColors.graphiteLight(color.keys!!) else color.keys
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 651ced4..a61da06 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -196,7 +196,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** Whether these keys are still the size Settings asks for: a new height needs a new view. */
+     fun sized(height: KeyboardHeight) = size.height == height && size.share == ime.activeShare
+     fun colored(color: KeyColor) = paints.matches(context, color)
+-    fun shaped(expressive: Boolean) = expressiveShapes == expressive && paints.glassFace == ime.feedback.glassMotion
++    fun shaped(expressive: Boolean) = expressiveShapes == expressive && (paints.studio != null || paints.glassFace == ime.feedback.glassMotion)
+     fun spaced(refined: Boolean) = refinedSpacing == refined
+ 
+     private var glass: GlassMotion? = null
+@@ -459,7 +459,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** Hex+ › Glyph lights: every finger down on the keyboard flashes a Nothing board's lights. */
+     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+         val down = ev.actionMasked == android.view.MotionEvent.ACTION_DOWN || ev.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN
+-        if (down && ime.feedback.glassMotion && !ime.engine.secure && KeyMotion.animationsEnabled()) {
++        if (down && (paints.studio?.let { it.lighting == "Reactive" } ?: ime.feedback.glassMotion) && !ime.engine.secure && KeyMotion.animationsEnabled()) {
+             val index = ev.actionIndex
+             val y = ev.getY(index)
+             if (y >= keys.top && y <= keys.bottom) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/Studio.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/Studio.kt
+new file mode 100644
+index 0000000..7f099d3
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/Studio.kt
+@@ -0,0 +1,82 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import android.graphics.Color
++import android.graphics.Typeface
++import android.media.AudioManager
++
++internal data class Studio(val material: String = "Glass", val depth: String = "Raised",
++    val lighting: String = "Reactive", val font: String = "Inter", val sound: String = "System",
++    val haptic: String = "Crisp", val accent: String = "7654F5", val wallpaper: Boolean = false) {
++    val fields get() = listOf(material, depth, lighting, font, sound, haptic)
++    fun code() = (listOf("HEX1") + fields + accent + if (wallpaper) "1" else "0").joinToString("|")
++    fun voice() = when (sound) {
++        "Mechanical" -> TypingSound.Clicky
++        "Digital" -> TypingSound.Glass
++        "Analog" -> TypingSound.Thock
++        else -> TypingSound.System
++    }
++    fun strength(fx: Int) = when (haptic) {
++        "Soft" -> 20
++        "Deep" -> 95
++        "Per key" -> when (fx) {
++            AudioManager.FX_KEYPRESS_RETURN -> 95
++            AudioManager.FX_KEYPRESS_SPACEBAR -> 65
++            AudioManager.FX_KEYPRESS_DELETE -> 48
++            else -> 26
++        }
++        else -> 55
++    }
++    fun typeface(context: Context): Typeface? = when (font) {
++        "Mono" -> Typeface.MONOSPACE
++        "Custom" -> runCatching { Typeface.createFromFile(context.filesDir.resolve("studio.ttf")) }.getOrNull()
++        else -> null
++    }
++    fun palette(context: Context): KeyColorSet {
++        val night = DynamicKeyColors.isDark(context)
++        val a = if (wallpaper) DynamicKeyColors.resolveAccent(context).fill else Color.parseColor("#$accent")
++        val on = if (Color.luminance(a) > .18f) Color.BLACK else Color.WHITE
++        val face = when (material) {
++            "Aluminum" -> if (night) 0x40454A else 0xD2D8DE
++            "Rubber" -> if (night) 0x24252B else 0xDEDEE7
++            "Ceramic" -> if (night) 0x14161C else 0xFFFFFF
++            "Resin" -> if (night) 0xB2223542.toInt() else 0xCDE1F8FF.toInt()
++            else -> if (night) 0x344457 else 0xF0F7FF
++        }
++        val body = if (night) 0x101821 else 0xD5DFE7
++        val press = androidx.core.graphics.ColorUtils.blendARGB(face or Color.BLACK, a, .34f)
++        val rim = when (lighting) {
++            "Edge" -> a
++            "Ambient" -> (a and 0xFFFFFF) or 0x66000000
++            else -> if (night) 0x42FFFFFF else 0x33000000
++        }
++        return KeyColorSet(darkLabels = !night, alwaysAction = true, keyFill = face, backgroundFill = body,
++            modifierFill = if (night) 0x202835 else 0xC3CDD9, keyPressedFill = press, functionHeldFill = press,
++            bubbleFill = face or Color.BLACK, actionFill = a, accentSelectFill = a, actionInkColor = on,
++            actionPressedFill = androidx.core.graphics.ColorUtils.blendARGB(a, Color.BLACK, .14f),
++            choiceInkColor = on, keyStrokeColor = rim, pressedStrokeColor = a, dotMatrix = font == "Dot",
++            cornerScale = if (material == "Aluminum") .65f else if (material == "Rubber") 1.55f else 1.1f,
++            glossy = material in listOf("Glass", "Resin", "Ceramic") && depth != "Flat",
++            travelDp = when (depth) { "Raised" -> 1.2f; "Mechanical" -> 2f; else -> 0f },
++            boardPattern = when (material) {
++                "Resin" -> if (night) BoardPattern.IonClearDark else BoardPattern.IonClearLight
++                "Aluminum" -> if (night) BoardPattern.TitaniumDark else BoardPattern.TitaniumLight
++                else -> BoardPattern.None
++            })
++    }
++    companion object {
++        const val PREF = "hexPlusStudio"
++        const val SAVED = "hexPlusStudioPresets"
++        val options = listOf(listOf("Glass","Ceramic","Aluminum","Rubber","Resin"),
++            listOf("Flat","Raised","Mechanical"), listOf("Ambient","Reactive","Edge"),
++            listOf("Inter","Mono","Dot","Custom"), listOf("System","Mechanical","Muted","Digital","Analog"),
++            listOf("Off","Soft","Crisp","Deep","Per key"))
++        fun parse(raw: String?): Studio? {
++            val f = raw?.takeIf { it.length < 160 }?.split('|') ?: return null
++            if (f.size != 9 || f[0] != "HEX1" || f[8] !in listOf("0","1") ||
++                !f[7].matches(Regex("[a-fA-F0-9]{6}")) || options.indices.any { f[it+1] !in options[it] }) return null
++            return Studio(f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8]=="1")
++        }
++        fun read(context: Context) = parse(context.getSharedPreferences("typing", 0).getString(PREF,null)) ?: Studio()
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt
+index 4a3d23b..0c7f414 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt
+@@ -143,8 +143,8 @@ internal object TypingSounds {
+         context.getSharedPreferences("typing", Context.MODE_PRIVATE).getString(TypingSound.PREF, null))
+ 
+     /** Plays [sound]'s key [fx] (an AudioManager FX_KEYPRESS_* constant) and returns true, or false to use the system click. */
+-    fun play(context: Context, fx: Int, volume: Float): Boolean {
+-        val sound = chosen(context)
++    fun play(context: Context, fx: Int, volume: Float, overrideSound: TypingSound? = null): Boolean {
++        val sound = overrideSound ?: chosen(context)
+         if (sound == TypingSound.System) return false
+         val audio = context.getSystemService(AudioManager::class.java)
+         if (audio != null && audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) return true
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index c057519..fb09b52 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1042,4 +1042,25 @@
+     <string name="hexplus_island_locked" translatable="false">Locked · tap the check to finish</string>
+     <string name="hexplus_voice_commands" translatable="false">Voice commands</string>
+     <string name="hexplus_voice_commands_detail" translatable="false">Say “delete that” alone to undo the last dictation, or “make that shorter” for enabled AI rewriting</string>
++    <string name="hexplus_studio" translatable="false">Theme Studio</string>
++    <string name="hexplus_studio_detail" translatable="false">Build, save and exchange your own keyboard</string>
++    <string name="hexplus_studio_save" translatable="false">Save and use</string>
++    <string name="hexplus_studio_import" translatable="false">Load code</string>
++    <string name="hexplus_studio_copy" translatable="false">Copy preset</string>
++    <string name="hexplus_studio_bad" translatable="false">Invalid preset or accent</string>
++    <string name="hexplus_studio_font" translatable="false">Load font</string>
++    <string name="hexplus_studio_hex" translatable="false">Accent · six hex digits</string>
++    <string name="hexplus_studio_code" translatable="false">Preset code</string>
++    <string name="hexplus_studio_wall" translatable="false">Wallpaper accent</string>
++    <string name="hexplus_studio_saved" translatable="false">Saved designs</string>
++    <string name="hexplus_studio_clear" translatable="false">Remove</string>
++    <string name="hexplus_studio_ready" translatable="false">Saved</string>
++    <string name="hexplus_studio_font_bad" translatable="false">Could not load font</string>
++    <string name="hexplus_studio_font_ready" translatable="false">Custom font loaded</string>
++    <string name="hexplus_studio_material" translatable="false">Material</string>
++    <string name="hexplus_studio_depth" translatable="false">Travel</string>
++    <string name="hexplus_studio_lighting" translatable="false">Lighting</string>
++    <string name="hexplus_studio_type" translatable="false">Typeface</string>
++    <string name="hexplus_studio_sound" translatable="false">Click</string>
++    <string name="hexplus_studio_haptics" translatable="false">Haptics</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/StudioTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/StudioTest.kt
+new file mode 100644
+index 0000000..4216ca6
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/StudioTest.kt
+@@ -0,0 +1,14 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class StudioTest {
++    @Test fun palettesRoundTripAndRejectMalformedSettings() {
++        val s = Studio(wallpaper = true, material = "Ceramic", depth = "Mechanical")
++        assertEquals(s, Studio.parse(s.code()))
++        assertNull(Studio.parse(s.code().replace("Ceramic","unknown")))
++        assertNull(Studio.parse(s.code() + "|extra"))
++        assertNull(Studio.parse(s.copy(accent="xyz").code()))
++    }
++}

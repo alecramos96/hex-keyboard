@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zk-studio — Theme Studio lets you design, save and share keyboard presets. Settings › Themes.
 - 2026-12-15, Astra: 99zj-voice-commands — Voice commands undo the last dictation or request a shorter rewrite. Settings › Keyboard.
 - 2026-12-15, Astra: 99zi-island — Dictation Island adds local rolling captions and gestures for locking, language and cancel. Settings › Keyboard.
 - 2026-12-15, Astra: 99zh-thumb-map — Adaptive touch learns each split thumb separately and shows your local touch map. Settings › Labs › Keyboard › Adaptive touch.
