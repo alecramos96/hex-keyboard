@@ -1,0 +1,229 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+index 00d3cc3..283b5c4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+@@ -50,6 +50,9 @@ internal val HexDictationStyle.label get() = when (this) {
+     HexDictationStyle.LiquidMetal -> R.string.hexplus_dictation_style_liquid
+     HexDictationStyle.HexPulse -> R.string.hexplus_dictation_style_hex_pulse
+     HexDictationStyle.SignalDots -> R.string.hexplus_dictation_style_signal_dots
++    HexDictationStyle.LiquidLens -> R.string.hexplus_dictation_style_liquid_lens
++    HexDictationStyle.StudioTrace -> R.string.hexplus_dictation_style_studio_trace
++    HexDictationStyle.Lightwave -> R.string.hexplus_dictation_style_lightwave
+     HexDictationStyle.BreathingRing -> R.string.hexplus_dictation_style_breathing_ring
+     HexDictationStyle.PulseLine -> R.string.hexplus_dictation_style_pulse_line
+     HexDictationStyle.DnaHelix -> R.string.hexplus_dictation_style_dna
+@@ -80,6 +83,9 @@ private val HexDictationStyle.detail get() = when (this) {
+     HexDictationStyle.LiquidMetal -> R.string.hexplus_dictation_style_liquid_detail
+     HexDictationStyle.HexPulse -> R.string.hexplus_dictation_style_hex_pulse_detail
+     HexDictationStyle.SignalDots -> R.string.hexplus_dictation_style_signal_dots_detail
++    HexDictationStyle.LiquidLens -> R.string.hexplus_dictation_style_liquid_lens_detail
++    HexDictationStyle.StudioTrace -> R.string.hexplus_dictation_style_studio_trace_detail
++    HexDictationStyle.Lightwave -> R.string.hexplus_dictation_style_lightwave_detail
+     HexDictationStyle.BreathingRing -> R.string.hexplus_dictation_style_breathing_ring_detail
+     HexDictationStyle.PulseLine -> R.string.hexplus_dictation_style_pulse_line_detail
+     HexDictationStyle.DnaHelix -> R.string.hexplus_dictation_style_dna_detail
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 6b2ea77..f4d8060 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Try Lightwave ribbons, Studio Trace peaks and Liquid Lens ripples", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("A three-dot indicator stays visible after the dictation animation closes", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Refined key spacing now honors your choice on Keyloom and Quillbit", "Settings › Keyboard › Look", "Keyboard"),
+             Item("Try typing in Light, Dark and split previews without changing your theme", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+index a85b2eb..fcd227b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+@@ -57,7 +57,10 @@ internal enum class HexDictationStyle {
+     GravityOrbit,
+     PulseLine,
+     BreathingRing,
+-    SignalDots;
++    SignalDots,
++    Lightwave,
++    StudioTrace,
++    LiquidLens;
+ 
+     companion object {
+         fun matching(name: String?) = entries.firstOrNull { it.name == name } ?: Honeycomb
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+index 0ffe697..aa53d05 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+@@ -20,6 +20,11 @@ import kotlin.math.sqrt
+ 
+ /** Hex+ › Pure geometry, level smoothing and reduced-motion math for [HexScopeView]. */
+ internal object HexDictationMotion {
++    fun ease(progress: Float): Float {
++        val x = progress.coerceIn(0f, 1f)
++        return x*x*(3f - 2f*x)
++    }
++
+     const val HISTORY_SIZE = 48
+     private const val ATTACK_RATE = 20f
+     private const val RELEASE_RATE = 7.5f
+@@ -458,6 +463,8 @@ internal class HexScopeView(
+             HexDictationStyle.SonarRadar -> drawSonarRadar(canvas, waveStartX, endX, cy, density, animated)
+             HexDictationStyle.Spirograph -> drawSpirograph(canvas, waveStartX, endX, cy, density, animated)
+             HexDictationStyle.SoundRain -> drawSoundRain(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.Lightwave, HexDictationStyle.StudioTrace, HexDictationStyle.LiquidLens ->
++                drawVoiceArt(canvas, waveStartX, endX, cy, density, animated)
+             HexDictationStyle.PulseLine, HexDictationStyle.BreathingRing, HexDictationStyle.SignalDots ->
+                 drawVoiceMark(canvas, cy, density, animated)
+             HexDictationStyle.GravityOrbit -> drawGravityOrbit(canvas, waveStartX, endX, cy, density, animated)
+@@ -1735,6 +1742,105 @@ internal class HexScopeView(
+         wavePath.close()
+     }
+ 
++    private val artPen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        strokeCap = Paint.Cap.ROUND
++        strokeJoin = Paint.Join.ROUND
++    }
++    private val artPath = Path()
++
++    private fun drawVoiceArt(canvas: Canvas, left: Float, right: Float, cy: Float, dp: Float, animated: Boolean) {
++        val closing = phase == SpeechPhase.Transcribing
++        if (closing) {
++            drawProcessing(canvas, cy, dp, animated)
++            if (!animated || phaseSec - finishStart >= 0.38f) return
++        }
++        val t = if (animated) phaseSec else 0f
++        val scale = when {
++            closing -> 1f - HexDictationMotion.ease((t - finishStart) / 0.32f)
++            animated -> HexDictationMotion.ease(t / 0.28f)
++            else -> 1f
++        }
++        if (scale <= 0f) return
++        val center = (left + right) / 2f
++        val half = (right - left) * 0.48f * scale
++        val h = minOf(cy * 0.85f, half * 0.88f)
++        val voice = if (animated) liveLevel else 0.58f
++        val pen = artPen
++        fun stroke(color: Int, alpha: Int, weight: Float) {
++            pen.style = Paint.Style.STROKE
++            pen.color = color
++            pen.alpha = (alpha * scale).roundToInt()
++            pen.strokeWidth = weight * dp
++        }
++        when (style) {
++            HexDictationStyle.Lightwave -> {
++                for (layer in 0..3) {
++                    artPath.rewind()
++                    for (i in 0..88) {
++                        val x = i / 44f - 1f
++                        val envelope = (1f - x*x) * (1f - x*x)
++                        val wave = sin(6f*x - t*3.7f + layer*0.91f) * 0.7f +
++                            sin(11f*x + t*2.2f - layer*0.6f) * 0.3f
++                        val y = cy + h * envelope * wave * (0.17f + 0.83f * voice)
++                        if (i == 0) artPath.moveTo(left + (right-left)/2f - half, y)
++                        else artPath.lineTo(center + half*x, y)
++                    }
++                    val color = tint(0.12f + layer * 0.25f)
++                    stroke(color, 30, 5f)
++                    canvas.drawPath(artPath, pen)
++                    stroke(color, 115 + layer * 45, 1.2f + layer*0.22f)
++                    canvas.drawPath(artPath, pen)
++                    artPath.close()
++                    pen.style = Paint.Style.FILL
++                    pen.alpha = (scale * 28).roundToInt()
++                    canvas.drawPath(artPath, pen)
++                }
++            }
++            HexDictationStyle.StudioTrace -> {
++                val count = (half * 2f / (dp * 4.5f)).toInt().coerceIn(5, 64)
++                val dx = half * 2f / count
++                for (i in 0 until count) {
++                    val f = i.toFloat() / (count - 1)
++                    val index = (smoothLevels.lastIndex * f).roundToInt()
++                    val level = if (animated) smoothLevels[index] else 0.4f + 0.32f*sin(f*21f)
++                    val peak = if (animated) rawLevels[index] else level
++                    val x = center - half + dx * (i + 0.5f)
++                    val y = maxOf(dp, level*h*0.86f)
++                    stroke(tint(f), 105 + (145 * f).toInt(), minOf(2.6f, dx * 0.56f / dp))
++                    canvas.drawLine(x, cy-y, x, cy+y, pen)
++                    if (peak > level + 0.07f) {
++                        pen.color = tint(0.9f)
++                        pen.alpha = (scale * 220).roundToInt()
++                        canvas.drawPoint(x, cy - peak*h, pen)
++                    }
++                }
++            }
++            else -> {
++                val radius = h * (0.48f + 0.22f*voice + 0.035f*sin(3f*t))
++                for (i in 0..2) {
++                    val age = (t*0.62f + i/3f) % 1f
++                    val rx = radius + age * (half-radius)
++                    val ry = radius + age * (h-radius)
++                    stroke(tint(age), ((1f-age) * (65f + 130f*voice)).toInt(), 1.3f)
++                    canvas.drawOval(center-rx, cy-ry, center+rx, cy+ry, pen)
++                }
++                for (i in 8 downTo 1) {
++                    val f = i/8f
++                    pen.style = Paint.Style.FILL
++                    pen.color = tint(f)
++                    pen.alpha = (scale * (16f + 30f*f)).roundToInt()
++                    canvas.drawCircle(center, cy + radius*(1f-f)*0.32f, radius*f, pen)
++                }
++                stroke(tint(0.85f), 230, 1.2f)
++                canvas.drawCircle(center, cy, radius, pen)
++                val r = radius * 0.77f
++                stroke(0xFFFFFFFF.toInt(), 212, 1.8f)
++                canvas.drawArc(center-r, cy-r, center+r, cy+r, 201f+12f*sin(t*2f), 54f, false, pen)
++            }
++        }
++    }
++
++
+     private fun drawProcessing(canvas: Canvas, cy: Float, dp: Float, animated: Boolean) {
+         val elapsed = phaseSec - finishStart
+         val reveal = if (animated) ((elapsed - 0.25f) / 0.13f).coerceIn(0f, 1f) else 1f
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 39c2eb8..742fe68 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -988,4 +988,10 @@
+     <string name="hexplus_key_color_studiodial_detail" translatable="false">Warm studio caps with blue Shift, ochre Delete and orange Return.</string>
+     <string name="hexplus_key_color_iongreen" translatable="false">Ion Green</string>
+     <string name="hexplus_key_color_iongreen_detail" translatable="false">Translucent green shells over a layered circuit board with lime edges.</string>
++    <string name="hexplus_dictation_style_lightwave" translatable="false">Lightwave</string>
++    <string name="hexplus_dictation_style_lightwave_detail" translatable="false">Layers of light intertwine and swell with each syllable</string>
++    <string name="hexplus_dictation_style_studio_trace" translatable="false">Studio Trace</string>
++    <string name="hexplus_dictation_style_studio_trace_detail" translatable="false">A scrolling studio waveform with fine peak markers</string>
++    <string name="hexplus_dictation_style_liquid_lens" translatable="false">Liquid Lens</string>
++    <string name="hexplus_dictation_style_liquid_lens_detail" translatable="false">A floating glass lens sends ripples across the stage</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
+index 6cdcfee..1aa5831 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
+@@ -9,18 +9,24 @@ import kotlin.math.PI
+ import kotlin.math.abs
+ 
+ class HexDictationFxTest {
++    @Test fun voiceArtEaseClampsAndSettles() {
++        assertEquals(0f, HexDictationMotion.ease(-1f), 0f)
++        assertEquals(0.5f, HexDictationMotion.ease(0.5f), 0.001f)
++        assertEquals(1f, HexDictationMotion.ease(2f), 0f)
++    }
++
+     @Test fun newStylesAreChoosableByName() {
+         val names = listOf(
+             "Orb", "Aurora", "SpectrumRing", "Particles", "Flame", "Constellation",
+             "GlyphMatrix", "TapeReels", "VuMeter", "Oscilloscope",
+             "CircuitPulse", "BraunBars", "LiquidMetal", "HexPulse",
+             "DnaHelix", "SonarRadar", "Spirograph", "SoundRain", "GravityOrbit",
+-            "PulseLine", "BreathingRing", "SignalDots",
++            "PulseLine", "BreathingRing", "SignalDots", "Lightwave", "StudioTrace", "LiquidLens",
+         )
+         for (name in names) {
+             assertEquals(name, HexDictationStyle.matching(name).name)
+         }
+-        assertEquals(27, HexDictationStyle.entries.size)
++        assertEquals(30, HexDictationStyle.entries.size)
+     }
+ 
+     @Test fun orbBreathesAndSwellsButHoldsStillWithAnimationsOff() {
