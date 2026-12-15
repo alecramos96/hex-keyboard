@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zd-aurora — Aurora layers dark glass over aqua and violet light. Settings › Themes.
 - 2026-12-15, Astra: 99zc-titanium — Titanium adds machined keys with fine brushed grain. Settings › Themes.
 - 2026-12-15, Astra: 99zb-atomic-purple — Atomic Purple adds violet shells over circuitry. Settings › Themes.
 - 2026-12-15, Astra: 99zaa-custom-height — Custom keyboard height works with display and app overrides. Settings › Labs › Keyboard.
