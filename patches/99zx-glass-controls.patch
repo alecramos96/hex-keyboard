@@ -1,0 +1,271 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/GlassControls.kt b/android/app/src/main/java/ly/anoma/hex/GlassControls.kt
+new file mode 100644
+index 0000000..29192c8
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/GlassControls.kt
+@@ -0,0 +1,33 @@
++package ly.anoma.hex
++
++import androidx.compose.runtime.*
++import androidx.compose.foundation.layout.*
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalConfiguration
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.viewinterop.AndroidView
++import ly.anoma.hex.keyboard.*
++
++@Composable internal fun GlassControls(color: KeyColor) {
++    val context = LocalContext.current
++    val night = DayNightColors.night(LocalConfiguration.current.uiMode)
++    var open by remember { mutableStateOf(false) }
++    var draft by remember(color) { mutableStateOf(Frost.read(context,color)) }
++    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
++        Action(stringResource(R.string.hexplus_frost) + " · " + stringResource(color.label)) { open = !open }
++        if (!open) return@Column
++        Label(stringResource(R.string.hexplus_frost_detail), muted = true, size = 13, lines = 3)
++        key(color,night,draft) {
++            AndroidView(modifier = Modifier.fillMaxWidth().height(176.dp), factory = {
++                tryoutBoard(it, color, night, false, draft) {}
++            })
++        }
++        StepSlider(stringResource(R.string.hexplus_frost_clear), "${draft.clear}%", draft.clear,0,75,5,
++            change = { draft = draft.copy(clear = it) }, done = { draft.save(context,color) })
++        StepSlider(stringResource(R.string.hexplus_frost_blur), "${draft.blur} dp", draft.blur,0,24,2,
++            change = { draft = draft.copy(blur = it) }, done = { draft.save(context,color) })
++        Action(stringResource(R.string.hexplus_frost_reset)) { draft = Frost(); draft.save(context,color) }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index ed5e031..4b41cde 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -1398,6 +1398,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             ThemeSlot(stringResource(R.string.hexplus_themes_dark_slot), pickedDark, stringResource(pickedDark.label),
+                                 keyColorsDark, Modifier.weight(1f)) { keyColorsDark = true }
+                         }
++                        GlassControls(if (dayNight && keyColorsDark) pickedDark else pickedLight)
+                         ThemeStudio()
+                         val groups = KeyColor.entries.groupBy {
+                             when {
+diff --git a/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt b/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt
+index d049039..d5bb707 100644
+--- a/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt
++++ b/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt
+@@ -65,19 +65,18 @@ import kotlin.math.roundToInt
+     Label(text, size = 14, mod = Modifier.clickable(role = Role.Button, onClick = click).padding(12.dp))
+ }
+ 
+-private fun tryoutBoard(base: Context, color: KeyColor, dark: Boolean, split: Boolean, type: (String) -> Unit): View {
++internal fun tryoutBoard(base: Context, color: KeyColor, dark: Boolean, split: Boolean, frost: Frost = Frost.read(base, color), type: (String) -> Unit): View {
+     val context = base.createConfigurationContext(Configuration(base.resources.configuration).apply {
+         uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+             (if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
+     })
+-    val paints = KeyPaints(context, color)
++    val paints = KeyPaints(context, color, frost)
+     val caps = KeyCaps(context, paints, 47f, { false })
+     val refined = ly.anoma.hex.typing.TypingPreferences(base).spacingFor(color)
+     val gap = ((if (refined) 2f else 2.67f) * context.resources.displayMetrics.density).roundToInt()
+     val board = LinearLayout(context).apply {
+         orientation = LinearLayout.VERTICAL
+-        background = IndustrialThemes.boardDrawable(context, paints.boardPattern)
+-            ?: android.graphics.drawable.ColorDrawable(paints.background)
++        background = paints.backplate(context, IndustrialThemes.boardDrawable(context, paints.boardPattern))
+     }
+     var upper = false
+     val letters = mutableListOf<KeyCap>()
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 4e3d58b..a678dcd 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Tune transparency and blur per theme with a live keyboard preview", "Settings › Themes › Liquid glass", "KeyColors"),
+             Item("The split toolbar fits a full style name or a tinted pencil button. Hold to read the style", "Keyboard › Split", "Keyboard"),
+             Item("AI adds Brief, Plan and Review to split and tabletop Chat. Customize with snippets named AI Brief, AI Plan or AI Review", "Keyboard › Split › AI", "Keyboard"),
+             Item("Split keyboards gain Edit, Write and Media tabs with draggable cursor keys", "Settings › Keyboard › Center console", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/Frost.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/Frost.kt
+new file mode 100644
+index 0000000..c459fea
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/Frost.kt
+@@ -0,0 +1,71 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import android.graphics.*
++import android.graphics.drawable.ColorDrawable
++import android.graphics.drawable.Drawable
++import android.graphics.drawable.DrawableWrapper
++import kotlin.math.roundToInt
++
++internal data class Frost(val clear: Int = 0, val blur: Int = 0) {
++    val enabled get() = clear > 0 || blur > 0
++    fun tint(fill: Int, letter: Boolean): Int {
++        val opacity = (100 - clear.coerceIn(0, if (letter) 75 else 40)) / 100f
++        return (fill and 0xFFFFFF) or (((fill ushr 24) * opacity).roundToInt() shl 24)
++    }
++    fun save(context: Context, color: KeyColor) {
++        context.getSharedPreferences("typing",0).edit().putInt(PREFIX + color.key, clear * 100 + blur).apply()
++    }
++    companion object {
++        const val PREFIX = "hexPlusFrost."
++        fun read(context: Context, color: KeyColor): Frost {
++            val code = context.getSharedPreferences("typing",0).getInt(PREFIX + color.key,0)
++            return Frost((code / 100).coerceIn(0,75), (code % 100).coerceIn(0,24))
++        }
++    }
++}
++
++internal fun KeyPaints.backplate(context: Context, board: Drawable?): Drawable {
++    val base = board ?: ColorDrawable(background)
++    if (!frost.enabled) return base
++    return FrostPlate(base, hexAccent.fill, context.resources.displayMetrics.density * frost.blur)
++}
++
++/** Record only keyboard artwork. The editor, key labels and suggestions never enter this layer. */
++private class FrostPlate(private val base: Drawable, accent: Int, radius: Float) : DrawableWrapper(base), GlyphGlow {
++    private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val color = (accent and 0xFFFFFF) or 0x55000000
++    private val node = if (radius > 0) RenderNode("Theme artwork").apply {
++        setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
++    } else null
++    private var dirty = true
++    override fun pulse() { (base as? GlyphGlow)?.pulse() }
++    override fun level(value: Float) { (base as? GlyphGlow)?.level(value) }
++    override fun invalidateDrawable(who: Drawable) {
++        dirty = true
++        super.invalidateDrawable(who)
++    }
++    override fun onBoundsChange(bounds: Rect) {
++        super.onBoundsChange(bounds)
++        dirty = true
++        if (bounds.isEmpty) return
++        node?.setPosition(0,0,bounds.width(),bounds.height())
++        glow.shader = LinearGradient(0f,0f,bounds.width().toFloat(),bounds.height().toFloat(),
++            intArrayOf(0,color,0,0x22FFFFFF,0,color,0),floatArrayOf(0f,.19f,.36f,.42f,.49f,.82f,1f),Shader.TileMode.CLAMP)
++    }
++    private fun artwork(canvas: Canvas) {
++        base.draw(canvas)
++        canvas.drawRect(bounds,glow)
++    }
++    override fun draw(canvas: Canvas) {
++        if (bounds.isEmpty) return
++        val layer = node
++        if (layer == null || !canvas.isHardwareAccelerated) { artwork(canvas); return }
++        if (dirty || !layer.hasDisplayList()) {
++            dirty = false
++            val target = layer.beginRecording()
++            try { artwork(target) } finally { layer.endRecording() }
++        }
++        canvas.drawRenderNode(layer)
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 57415d5..73344ab 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -398,7 +398,7 @@ class HexKeyboard : InputMethodService() {
+     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
+     private val typingChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+         if (key == TypingPreferences.SUGGEST_SWEAR_WORDS) engine.swearWordsChanged()
+-        if (key == Studio.PREF || key == TypingPreferences.KEY_COLORS || key == TypingPreferences.KEY_COLOR ||
++        if (key?.startsWith(Frost.PREFIX) == true || key == Studio.PREF || key == TypingPreferences.KEY_COLORS || key == TypingPreferences.KEY_COLOR ||
+             key == TypingPreferences.DAY_NIGHT_COLORS || key == TypingPreferences.KEY_COLOR_DARK) recolor()
+         if (key == TypingPreferences.NUMBER_ROW || key == TypingPreferences.UNFOLDED_NUMBER_ROW) engine.numberRowChanged()
+         if (key == TypingPreferences.FLICK_DOWN_SYMBOLS) engine.flickDownChanged()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index 7890642..cdca303 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -26,7 +26,7 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+                       private val vibrationPercent: () -> Int?, private val cornerDp: Float = KeyboardMetrics.CORNER,
+                       private val subtleHaptics: () -> Boolean = { false },
+                       click: () -> Unit) : FrameLayout(context) {
+-    private val glassFace = paints.glassFace
++    private val glassFace = paints.glassFace || paints.frost.enabled
+     private val slop = ViewConfiguration.get(context).scaledTouchSlop
+     var label: TextView? = null
+     /** The label's size in dp at Gboard's letter keycap; the drawn size follows this key's keycap ([KeyLabels]). */
+@@ -91,7 +91,12 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+                     ),
+                 ).apply { cornerRadius = effectiveCornerPx }.let { bevel ->
+                     android.graphics.drawable.LayerDrawable(arrayOf(shape(
+-                        if (glassFace && !down) (c and 0xFFFFFF) or (minOf(214, c ushr 24) shl 24) else c, rim), bevel)).apply {
++                        when {
++                            down -> c
++                            paints.frost.enabled -> paints.frost.tint(c, c == paints.key)
++                            glassFace -> (c and 0xFFFFFF) or (minOf(214, c ushr 24) shl 24)
++                            else -> c
++                        }, rim ?: if (paints.frost.enabled) 0x55FFFFFF else null), bevel)).apply {
+                         setPaddingMode(android.graphics.drawable.LayerDrawable.PADDING_MODE_STACK)
+                     }
+                 }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index 87176c0..620cd92 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -480,7 +480,7 @@ internal object ModernKeyColors {
+ }
+ 
+ /** What the keys are drawn with: a theme's colours, or Automatic's own (the resources, light or dark with the phone). */
+-internal class KeyPaints(context: Context, val color: KeyColor) {
++internal class KeyPaints(context: Context, val color: KeyColor, val frost: Frost = Frost.read(context, color)) {
+     val studio = if (color == KeyColor.Studio) Studio.read(context) else null
+     private val set = resolveSet(context, color)
+     /** Whether this theme supplies its own keyboard background colour. */
+@@ -543,6 +543,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     /** Whether these paints still match [choice] and, for wallpaper- or mode-adaptive themes, the current state. */
+     fun matches(context: Context, choice: KeyColor): Boolean {
+         if (color != choice || (studio != null && studio != Studio.read(context))) return false
++        if (frost != Frost.read(context, choice)) return false
+         if (!isAdaptive(color)) return true
+         val current = resolveSet(context, color)
+         return background == (current?.backgroundFill ?: context.getColor(R.color.keyboard)) &&
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 9e3edd9..5864a30 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -110,7 +110,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+             insets
+         }
+         val board = IndustrialThemes.boardDrawable(context, paints.boardPattern)
+-        if (board != null) background = board else setBackgroundColor(paints.background)
++        background = paints.backplate(context, board)
+         addView(strip, LayoutParams(LayoutParams.MATCH_PARENT, strip.stripHeight))
+         addView(actionRow, LayoutParams(LayoutParams.MATCH_PARENT, actionRow.rowHeight))
+         addView(tabletopGap, LayoutParams(LayoutParams.MATCH_PARENT, 0))
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index c82cdc1..50015f3 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1135,4 +1135,9 @@
+     <string name="hexplus_work_brief_body" translatable="false">Turn these notes into a concise work update with decisions, blockers, and next steps. Flag missing details.\n\nNotes: </string>
+     <string name="hexplus_work_plan_body" translatable="false">Build a step-by-step plan. Include dependencies, risks, and how to verify each step.\n\nGoal: </string>
+     <string name="hexplus_work_review_body" translatable="false">Review this for errors, assumptions, and missing evidence. Prioritize concrete fixes.\n\nMaterial: </string>
++    <string name="hexplus_frost" translatable="false">Liquid glass</string>
++    <string name="hexplus_frost_clear" translatable="false">Key transparency</string>
++    <string name="hexplus_frost_blur" translatable="false">Backdrop blur</string>
++    <string name="hexplus_frost_reset" translatable="false">Restore theme</string>
++    <string name="hexplus_frost_detail" translatable="false">Adjust the keyboard artwork behind the keys. Text and icons stay sharp.</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+index 3d60724..8d4595c 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+@@ -20,6 +20,11 @@ class DeskTest {
+         assertEquals(true, ToolbarMetrics.showStyleName(255,5,36,75))
+         assertEquals(true, ToolbarMetrics.showStyleName(300,5,36,92))
+     }
++    @Test fun translucentSurfacesPreserveActionContrastAndRgb() {
++        assertEquals(0x40123456, Frost(75,12).tint(0xff123456.toInt(),true))
++        assertEquals(0x99123456.toInt(), Frost(75,12).tint(0xff123456.toInt(),false))
++        assertEquals(false, Frost().enabled)
++    }
+     @Test fun extraSpaceStaysBelowCrease() {
+         assertEquals(180, TabletopPosture.deckExtra(200,220,380))
+         assertEquals(0, TabletopPosture.deckExtra(200,220,150))
