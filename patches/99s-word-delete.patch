@@ -1,0 +1,104 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index f4d8060..a5fe1f7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Word deletion keeps joined emoji together and swipe-delete handles rejected selections", "Keyboard › Backspace", "Keyboard"),
+             Item("Try Lightwave ribbons, Studio Trace peaks and Liquid Lens ripples", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("A three-dot indicator stays visible after the dictation animation closes", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Refined key spacing now honors your choice on Keyloom and Quillbit", "Settings › Keyboard › Look", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/DeleteSlide.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/DeleteSlide.kt
+index ad7c0e7..c363cc0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/DeleteSlide.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/DeleteSlide.kt
+@@ -33,9 +33,13 @@ internal class DeleteSlide(private val target: KeyboardTextTarget, cursor: Int,
+     fun select(count: Int): Boolean {
+         val next = count.coerceIn(0, lengths.size)
+         if (next == words) return false
+-        words = next
+         val from = if (next == 0) anchor else (anchor - lengths[next - 1]).coerceIn(0, anchor)
+-        target.setSelection(from, anchor)
++        // A rejected update must not arm deletion of an older selection on lift.
++        if (!target.setSelection(from, anchor)) {
++            words = 0
++            return false
++        }
++        words = next
+         return true
+     }
+ 
+@@ -49,21 +53,24 @@ internal class DeleteSlide(private val target: KeyboardTextTarget, cursor: Int,
+         /** Cumulative UTF-16 lengths of the last words of [before], nearest first. */
+         fun wordLengths(before: String): IntArray {
+             val out = ArrayList<Int>()
+-            var i = before.length
+-            while (i > 0) {
+-                while (i > 0 && !isWordCharacter(before, i)) i = previous(before, i)
+-                while (i > 0 && isWordCharacter(before, i)) i = previous(before, i)
+-                out.add(before.length - i)
++            val boundaries = java.text.BreakIterator.getCharacterInstance().apply { setText(before) }
++            var end = boundaries.last()
++            var inWord = false
++            while (end > 0) {
++                val start = boundaries.previous()
++                val cp = before.codePointAt(start)
++                // Classify the whole grapheme by its base. A joiner, skin tone or accent
++                // inside it can never become a selection boundary.
++                val word = Character.isLetterOrDigit(cp) || cp == '_'.code ||
++                    cp == 39 || cp == '’'.code || Character.getType(cp) == Character.OTHER_SYMBOL.toInt() ||
++                    Character.getType(cp) == Character.NON_SPACING_MARK.toInt()
++                if (inWord && !word) out.add(before.length - end)
++                inWord = word
++                end = start
+             }
++            if (before.isNotEmpty()) out.add(before.length)
+             return out.toIntArray()
+         }
+-        private fun previous(text: String, i: Int) = if (i >= 2 && Character.isLowSurrogate(text[i - 1]) && Character.isHighSurrogate(text[i - 2])) i - 2 else i - 1
+-        /** Letters, digits, emoji and the apostrophe inside "don't" belong to a word. */
+-        private fun isWordCharacter(text: String, end: Int): Boolean {
+-            val c = text.codePointBefore(end)
+-            return Character.isLetterOrDigit(c) || c == '_'.code || c == '\''.code || c == '’'.code ||
+-                Character.getType(c) == Character.OTHER_SYMBOL.toInt() || Character.getType(c) == Character.NON_SPACING_MARK.toInt()
+-        }
+     }
+ }
+ 
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyboardAuditFixesTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyboardAuditFixesTest.kt
+index 2e9c211..2a8182f 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyboardAuditFixesTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyboardAuditFixesTest.kt
+@@ -301,6 +301,30 @@ class KeyboardAuditFixesTest {
+         assertEquals(3 to 7, selEditor.selections.last())
+     }
+ 
++    @Test fun wordDeleteNeverSplitsAnEmojiOrAccent() {
++        for (word in listOf("👩🏽‍💻", "👨‍👩‍👧‍👦", "🇯🇵", "café", "👍🏽👍🏽")) {
++            val text = "keep $word! "
++            assertEquals(listOf(word.length + 2, text.length), DeleteSlide.wordLengths(text).toList())
++        }
++        assertTrue(DeleteSlide.wordLengths("").isEmpty())
++    }
++
++    @Test fun rejectedSelectionDisarmsSlideUntilTheEditorAcceptsIt() {
++        val base = FakeEditor("one two")
++        var accept = true
++        val editor = object : KeyboardTextTarget by base {
++            override fun setSelection(start: Int, end: Int) = accept && base.setSelection(start, end)
++        }
++        val slide = DeleteSlide(editor, 7, "one two")
++        assertTrue(slide.select(1))
++        accept = false
++        assertFalse(slide.select(2))
++        assertEquals(0, slide.words)
++        accept = true
++        assertTrue(slide.select(2))
++        assertEquals(2, slide.words)
++    }
++
+     @Test fun slidesReportOnlyRealStepsForTheirTicks() {
+         // Labs › Keyboard › Tick while sliding (#3453) ticks only when a step changed something.
+         val editor = FakeEditor("ab cd", selStart = 5, selEnd = 5)
