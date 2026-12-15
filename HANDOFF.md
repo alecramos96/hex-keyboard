@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99i-foldscript — Foldscript adds gently raised slate keys, larger labels and blue Space keys. Settings › Themes.
 - 2026-12-15, Astra: 99h-keyloom — Keyloom pairs flat linen keys with plum Shift and Enter. Settings › Themes.
 - 2026-12-15, Astra: 99g-glidewell — Glidewell adds raised sea-glass keys with teal Space and Enter. Settings › Themes.
 - 2026-12-15, Astra: 99f-dictation-marks — Pulse Line, Breathing Ring and Signal Dots respond to your voice in both keyboard layouts. Settings › Dictation › Animation style and colors.

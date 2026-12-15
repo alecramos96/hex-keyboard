@@ -1,0 +1,98 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index cc90638..d8ba352 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -1386,6 +1386,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                         KeyColor.NothingGlyphLight -> stringResource(R.string.hexplus_key_color_nothing_glyph_light_detail)
+                                         KeyColor.Glidewell -> stringResource(R.string.hexplus_key_color_glidewell_detail)
+                                         KeyColor.Keyloom -> stringResource(R.string.hexplus_key_color_keyloom_detail)
++                                        KeyColor.Foldscript -> stringResource(R.string.hexplus_key_color_foldscript_detail)
+                                         KeyColor.NothingRefined -> stringResource(R.string.hexplus_key_color_nothing_refined_detail)
+                                         KeyColor.NothingRefinedLight -> stringResource(R.string.hexplus_key_color_nothing_refined_light_detail)
+                                         KeyColor.NothingMono -> stringResource(R.string.hexplus_key_color_nothing_mono_detail)
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index f00e40e..83022bc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Foldscript adds gently raised slate keys, larger labels and blue Space keys", "Settings › Themes", "KeyColors"),
+             Item("Keyloom pairs flat linen keys with plum Shift and Enter", "Settings › Themes", "KeyColors"),
+             Item("Glidewell adds raised sea-glass keys with teal Space and Enter", "Settings › Themes", "KeyColors"),
+             Item("Pulse Line, Breathing Ring and Signal Dots respond to your voice in both keyboard layouts", "Settings › Dictation › Animation style and colors", "DictationLook"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt
+index 354614a..080d5d6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt
+@@ -53,4 +53,30 @@ internal object AstraThemes {
+         spaceStyle = KeyRoleStyle(0xFF30232E.toInt(), 0xFF503D4A.toInt(), 0xFFFFF2E9.toInt()),
+         shiftStyle = KeyRoleStyle(0xFFF2A9CD.toInt(), 0xFFDC8FB7.toInt(), 0xFF39112A.toInt()),
+     )
++
++    val foldscriptLight = KeyColorSet(
++        darkLabels = true, alwaysAction = true,
++        backgroundFill = 0xDFE6F2, keyFill = 0xF8FAFF, keyPressedFill = 0xC3D4F1,
++        modifierFill = 0xD0DBED, functionHeldFill = 0xB7C9E7, bubbleFill = 0xFFFFFF,
++        actionFill = 0x244FB0, accentSelectFill = 0x244FB0, actionPressedFill = 0x173C91,
++        actionInkColor = 0xFFFFFF, choiceInkColor = 0xFFFFFF,
++        inkColor = 0x172947, modifierInkColor = 0x172947, quietColor = 0x425675,
++        keyStrokeColor = 0x33213864, pressedStrokeColor = 0xFF244FB0.toInt(),
++        cornerScale = 1f, labelScale = 1.04f,
++        spaceStyle = KeyRoleStyle(0xFFB7C9E7.toInt(), 0xFFC3D4F1.toInt(), 0xFF172947.toInt()),
++        travelDp = 1f,
++    )
++
++    val foldscriptDark = KeyColorSet(
++        darkLabels = false, alwaysAction = true,
++        backgroundFill = 0x101B30, keyFill = 0x202F49, keyPressedFill = 0x344A6C,
++        modifierFill = 0x18263D, functionHeldFill = 0x405679, bubbleFill = 0x293C59,
++        actionFill = 0x9BBEFF, accentSelectFill = 0x9BBEFF, actionPressedFill = 0x78A4F3,
++        actionInkColor = 0x0D2146, choiceInkColor = 0x0D2146,
++        inkColor = 0xEDF4FF, modifierInkColor = 0xEDF4FF, quietColor = 0xB1C3DF,
++        keyStrokeColor = 0x388DACDB, pressedStrokeColor = 0xFF9BBEFF.toInt(),
++        cornerScale = 1f, labelScale = 1.04f,
++        spaceStyle = KeyRoleStyle(0xFF405679.toInt(), 0xFF344A6C.toInt(), 0xFFEDF4FF.toInt()),
++        travelDp = 1f,
++    )
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index 2acd325..88de2a6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -23,6 +23,7 @@ internal enum class KeyColor(val key: String, val label: Int, val keys: KeyColor
+     HighContrast("high_contrast", R.string.hexplus_key_color_high_contrast, null),
+     Glidewell("glidewell", R.string.hexplus_key_color_glidewell, AstraThemes.glidewellDark),
+     Keyloom("keyloom", R.string.hexplus_key_color_keyloom, AstraThemes.keyloomDark),
++    Foldscript("foldscript", R.string.hexplus_key_color_foldscript, AstraThemes.foldscriptDark),
+     /** Hex+ › Warm neutral Pixel-style sand/porcelain palette with bronze accents. */
+     WarmSand("warm_sand", R.string.hexplus_key_color_warm_sand, ModernKeyColors.warmSand),
+     /** Hex+ › Deep midnight slate keyboard with bold electric cobalt accents. */
+@@ -535,6 +536,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+             color == KeyColor.Frosted || color == KeyColor.HighContrast || ModernKeyColors.isGraphite(color) ||
+             color == KeyColor.Glidewell ||
+             color == KeyColor.Keyloom ||
++            color == KeyColor.Foldscript ||
+             color == KeyColor.RetroDeck || color == KeyColor.NothingRefined
+ 
+         private fun resolveSet(context: Context, color: KeyColor): KeyColorSet? = when (color) {
+@@ -545,6 +547,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+             KeyColor.RetroDeck -> if (DynamicKeyColors.isDark(context)) RetroThemes.dark else RetroThemes.light
+             KeyColor.Glidewell -> if (DynamicKeyColors.isDark(context)) AstraThemes.glidewellDark else AstraThemes.glidewellLight
+             KeyColor.Keyloom -> if (DynamicKeyColors.isDark(context)) AstraThemes.keyloomDark else AstraThemes.keyloomLight
++            KeyColor.Foldscript -> if (DynamicKeyColors.isDark(context)) AstraThemes.foldscriptDark else AstraThemes.foldscriptLight
+             KeyColor.NothingRefined -> if (DynamicKeyColors.isDark(context)) GlyphThemes.refined else GlyphThemes.refinedLight
+             else -> if (ModernKeyColors.isGraphite(color) && !DynamicKeyColors.isDark(context))
+                 ModernKeyColors.graphiteLight(color.keys!!) else color.keys
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index b9a7ffb..2ba0bd7 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -976,4 +976,6 @@
+     <string name="hexplus_key_color_glidewell_detail" translatable="false">Sea glass on a pale tide line, with a continuous teal path from Space to Enter.</string>
+     <string name="hexplus_key_color_keyloom" translatable="false">Keyloom</string>
+     <string name="hexplus_key_color_keyloom_detail" translatable="false">A linen board with plum thread running through Shift and the return key.</string>
++    <string name="hexplus_key_color_foldscript" translatable="false">Foldscript</string>
++    <string name="hexplus_key_color_foldscript_detail" translatable="false">Two slate panels with matching blue thumb rests frame the fold like an open folio.</string>
+ </resources>
