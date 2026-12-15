@@ -1,0 +1,454 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index e91e034..3bfd928 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -336,6 +336,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var laptopMode by remember(revision) { mutableStateOf(typing.laptopMode) }
+     var glassMotion by remember(revision) { mutableStateOf(typing.glassMotion) }
+     var smartTyping by remember(revision) { mutableStateOf(typing.smartTyping) }
++    var voiceIsland by remember(revision) { mutableStateOf(typing.voiceIsland) }
+     var glyphLights by remember(revision) { mutableStateOf(typing.glyphLights) }
+     var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
+@@ -754,6 +755,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     glassMotion) { typing.glassMotion = it; glassMotion = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_smart_typing), stringResource(R.string.hexplus_smart_typing_detail),
+                                     smartTyping) { typing.smartTyping = it; smartTyping = it }
++                                Rule(); Toggle(stringResource(R.string.hexplus_voice_island), stringResource(R.string.hexplus_voice_island_detail),
++                                    voiceIsland) { typing.voiceIsland = it; voiceIsland = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_glyph_lights), stringResource(R.string.hexplus_glyph_lights_detail),
+                                     glyphLights) { typing.glyphLights = it; glyphLights = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 6e48231..8be96dd 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Dictation Island adds local rolling captions and gestures for locking, language and cancel", "Settings › Keyboard", "Keyboard"),
+             Item("Adaptive touch learns each split thumb separately and shows your local touch map", "Settings › Labs › Keyboard › Adaptive touch", "Keyboard"),
+             Item("Precision typing keeps ambiguous spellings and predicts question marks on double-space", "Settings › Keyboard", "Keyboard"),
+             Item("Carbon pairs forged texture with racing yellow controls", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+index aa53d05..c3db9ca 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+@@ -349,7 +349,7 @@ internal class HexScopeView(
+     private fun syncTicker() {
+         val animate = isAttachedToWindow &&
+             visibility == VISIBLE &&
+-            hexEnabled() &&
++            (hexEnabled() || islandHost?.feedback?.voiceIsland == true) &&
+             HexDictationMotion.shouldAnimate(KeyMotion.animationsEnabled(), phase)
+         if (!animate) {
+             stopAnimation()
+@@ -361,7 +361,7 @@ internal class HexScopeView(
+             duration = 1000L
+             repeatCount = ValueAnimator.INFINITE
+             addUpdateListener {
+-                if (!KeyMotion.animationsEnabled() || !hexEnabled() || phase == SpeechPhase.Idle) {
++                if (!KeyMotion.animationsEnabled() || (!hexEnabled() && islandHost?.feedback?.voiceIsland != true) || phase == SpeechPhase.Idle) {
+                     stopAnimation()
+                     invalidate()
+                     return@addUpdateListener
+@@ -406,7 +406,88 @@ internal class HexScopeView(
+         }
+     }
+ 
++    var islandHost: HexKeyboard? = null
++    private var captionText = ""
++    private var originX = 0f
++    private var originY = 0f
++    private val islandPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG)
++
++    fun caption(value: String) {
++        captionText = value
++        invalidate()
++    }
++
++    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
++        val host = islandHost ?: return false
++        if (!host.feedback.voiceIsland || phase != SpeechPhase.Listening) return false
++        when (event.actionMasked) {
++            android.view.MotionEvent.ACTION_DOWN -> {
++                originX = event.x
++                originY = event.y
++                parent?.requestDisallowInterceptTouchEvent(true)
++            }
++            android.view.MotionEvent.ACTION_UP -> {
++                val dx = event.x - originX
++                val dy = event.y - originY
++                if (stageMode && kotlin.math.hypot(dx,dy) < resources.displayMetrics.density * 8f) host.finishSpeech()
++                else host.islandGesture(dx,dy)
++            }
++        }
++        return true
++    }
++
++    private fun island(canvas: Canvas) {
++        val dp = resources.displayMetrics.density
++        val cy = height / 2f
++        val cx = width / 2f
++        val motion = KeyMotion.animationsEnabled()
++        val level = if (motion) liveLevel else 0.4f
++        val bloom = if (motion) HexDictationMotion.ease(phaseSec / 0.26f) else 1f
++        val half = cx * (0.68f + 0.27f*bloom + 0.05f*level)
++        val r = minOf(cy * (0.78f + 0.19f*level), dp * 34f)
++        val pen = islandPaint
++        pen.style = Paint.Style.FILL
++        pen.color = accentColor
++        pen.alpha = 38
++        canvas.drawRoundRect(cx-half, cy-r, cx+half, cy+r, r, r, pen)
++        pen.style = Paint.Style.STROKE
++        pen.strokeWidth = dp
++        pen.alpha = 140
++        canvas.drawRoundRect(cx-half, cy-r, cx+half, cy+r, r, r, pen)
++        if (phase == SpeechPhase.Transcribing) {
++            drawProcessing(canvas, cy, dp, motion)
++            return
++        }
++        val text = captionText
++        val waveY = if (text.isEmpty()) cy else cy+r*0.61f
++        for (layer in 0..2) {
++            pulsePath.rewind()
++            for (i in 0..56) {
++                val t = i/28f - 1f
++                val x = cx + t*half*.82f
++                val amplitude = r * (if (text.isEmpty()) .78f else .26f) * (.18f + .82f*level)
++                val y = waveY + amplitude*(1-t*t)*sin(t*8f + layer*1.8f + if (motion) phaseSec*5f else 0f)
++                if (i==0) pulsePath.moveTo(x,y) else pulsePath.lineTo(x,y)
++            }
++            pen.color = tint(layer*.42f)
++            pen.alpha = 115 + layer*60
++            canvas.drawPath(pulsePath, pen)
++        }
++        if (text.isNotEmpty()) {
++            pen.style = Paint.Style.FILL
++            pen.color = inkColor
++            pen.textAlign = Paint.Align.CENTER
++            pen.textSize = minOf(16f*dp, r*.88f)
++            val shown = android.text.TextUtils.ellipsize(text, pen, half*1.68f, android.text.TextUtils.TruncateAt.START)
++            canvas.drawText(shown, 0, shown.length, cx, cy - r*.12f - (pen.ascent()+pen.descent())/2, pen)
++        }
++    }
++
+     override fun onDraw(canvas: Canvas) {
++        if (islandHost?.feedback?.voiceIsland == true && phase != SpeechPhase.Idle && width > 0 && height > 0) {
++            island(canvas)
++            return
++        }
+         if (width <= 0 || height <= 0) return
+         if (!hexEnabled()) {
+             drawClassicDots(canvas)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 688461b..2b4f6ee 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -824,7 +824,8 @@ class HexKeyboard : InputMethodService() {
+         getSharedPreferences("typing", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(typingChanged)
+         contentResolver.registerContentObserver(UserDictionary.Words.CONTENT_URI, true, dictionaryChanged)
+         capture = MicCapture(applicationContext, LocalSpeech(applicationContext), DictationPlace.Keyboard, update = ::showStatus, meter = ::showLevel,
+-            insert = ::commitSpeech)
++            insert = ::commitSpeech, captionsEnabled = { feedback.voiceIsland && !engine.secure && !privateSession },
++            caption = { view?.caption(it); bar?.caption(it) })
+         // The lab off is the keyboard it always was: never touch the system's subtype list for it.
+         if (feedback.voiceOnly) VoiceOnly.setEnabled(this, true)
+         resetCollapsedForNextShow()
+@@ -1338,6 +1339,29 @@ class HexKeyboard : InputMethodService() {
+     internal fun finishSpeech() {
+         if (capture.phase == SpeechPhase.Listening || capture.phase == SpeechPhase.Opening) capture.finish()
+     }
++    private var islandLocked = false
++    internal fun releaseSpeechHold() { if (!islandLocked) finishSpeech() }
++    internal fun islandGesture(dx: Float, dy: Float) {
++        if (!feedback.voiceIsland || capture.phase != SpeechPhase.Listening) return
++        val threshold = 30 * resources.displayMetrics.density
++        when {
++            -dy > threshold && -dy > kotlin.math.abs(dx) -> {
++                islandLocked = true
++                view?.caption(getString(R.string.hexplus_island_locked))
++            }
++            dx < -threshold -> cancelSpeech()
++            dx > threshold -> {
++                val languages = (listOf(preferences.spoken) + preferences.recentLanguages +
++                    preferences.automaticCandidates + ly.anoma.hex.speech.DictationLanguage.entries).distinct()
++                languageStep = (languageStep + 1) % languages.size
++                val language = languages[languageStep]
++                capture.changeLanguage(language)
++                view?.caption(language.label)
++            }
++        }
++    }
++    private var languageStep = 0
++
+     internal fun cancelSpeech() = capture.cancelLatest()
+ 
+     /** The bar records as it appears, with [beginSpeech]'s guards: a field or microphone that can't dictate
+@@ -1416,6 +1440,11 @@ class HexKeyboard : InputMethodService() {
+     }
+     private fun showStatus(phase: SpeechPhase, note: String?) {
+         // Hands-free dictation can outlast the display timeout; a hidden IME would cancel it.
++        if (phase != SpeechPhase.Listening) {
++            islandLocked = false
++            languageStep = 0
++            view?.caption("")
++        }
+         window?.window.keepAwake(phase)
+         val spoken = speechNote(note)
+         val voice = bar
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 3f76855..1320388 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -431,7 +431,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             if (talkingSpace && talkingSpaceKey === v) {
+                 talkingSpace = false
+                 talkingSpaceKey = null
+-                ime.finishSpeech()
++                ime.releaseSpeechHold()
+                 return
+             }
+             val typed = pressed && (searching || !isActive || spaceGesture.up())
+@@ -1756,6 +1756,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     fun setDictationPhase(phase: SpeechPhase) {
+         splitStage?.setPhase(phase)
+     }
++    fun caption(text: String) { splitStage?.caption(text) }
+     fun setDictationLevel(value: Float) {
+         splitStage?.setLevel(value)
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 49a6976..651ced4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -675,6 +675,12 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun syncSplitStage() = strip.setSplitStageVisible(keys.splitStageVisible)
+     /** Hex+ › Photo picker button: setting or editor MIME support changed. */
+     fun refreshPhotoKey() = keys.refreshPhotoKey()
++    fun caption(text: String) {
++        if (laptop.visibility == VISIBLE) laptop.live(text)
++        strip.caption(text)
++        keys.caption(text)
++    }
++
+     fun setLevel(value: Float) {
+         if (ime.feedback.glyphLights) (background as? GlyphGlow)?.level(value)
+         if (laptop.visibility == VISIBLE) laptop.level(value)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
+index 886dca1..4f8f1b2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
+@@ -177,6 +177,7 @@ internal class SplitDictationStageView(
+         stageCard.background = cardPressable(paints.stripWell, paints.stripPressed, dp(20).toFloat(), paints.keyStroke)
+         stageCard.clipToOutline = true
+         stageCard.visibility = GONE
++        scope.islandHost = ime
+         scope.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+         scope.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+         stageCard.addView(scope, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
+@@ -249,6 +250,7 @@ internal class SplitDictationStageView(
+         })
+     }
+ 
++    fun caption(text: String) { scope.caption(text) }
+     fun setLevel(value: Float) {
+         if (visibility == VISIBLE && phase != SpeechPhase.Idle) scope.push(value)
+     }
+@@ -308,7 +310,7 @@ internal class SplitDictationStageView(
+                 val wasTracking = tracking
+                 held = false
+                 tracking = false
+-                if (wasHeld) ime.finishSpeech()
++                if (wasHeld) ime.releaseSpeechHold()
+                 else if (wasTracking) performClick()
+                 return true
+             }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 104a39c..5332176 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -556,6 +556,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         well.addView(scope, LayoutParams(-1, -1).apply { marginStart = dp(10); marginEnd = dp(10) })
+         // TalkBack says "Recording" as the bar appears and "Transcribing" when it changes (a live region:
+         // a pane title would stay behind as the keyboard window's name).
++        scope.islandHost = ime
+         scope.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+         scope.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+         addView(well, LayoutParams(-1, pill, Gravity.CENTER_VERTICAL))
+@@ -712,7 +713,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             }
+             MotionEvent.ACTION_UP -> {
+                 removeCallbacks(hold); v.isPressed = false
+-                if (held) ime.finishSpeech() else if (tracking) v.performClick()
++                if (held) ime.releaseSpeechHold() else if (tracking) v.performClick()
+                 held = false; tracking = false
+             }
+             MotionEvent.ACTION_CANCEL -> {
+@@ -1137,6 +1138,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     }
+     /** Before [status]: this phase's hint and whether it is idle, so the caller can close the menu first. */
+     fun prepare(phase: SpeechPhase, hint: String) { this.hint = hint; idle = phase == SpeechPhase.Idle }
++    fun caption(text: String) { scope.caption(text) }
+     fun setLevel(value: Float) { if (!splitStageVisible) scope.push(value) }
+     /** Hex+ › Split dictation stage: hide the strip's duplicate waveform well while the centre stage owns the visual. */
+     fun setSplitStageVisible(visible: Boolean) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index d941857..b5ef007 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -295,6 +295,7 @@ internal class VoiceBarView(
+                 cancel()
+             }
+         }
++        waveform.islandHost = ime
+         waveform.apply {
+             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+             contentDescription = context.getString(R.string.keyboard_recording)
+@@ -366,6 +367,7 @@ internal class VoiceBarView(
+         }
+ 
+         if (!active) {
++            waveform.caption("")
+             waveform.clear()
+             refreshProfile()
+         }
+@@ -380,6 +382,7 @@ internal class VoiceBarView(
+         )
+     }
+ 
++    fun caption(text: String) { waveform.caption(text) }
+     fun setLevel(value: Float) = waveform.push(value)
+ 
+     /** Hex+ › Photo picker button: shows the small photo key in the idle bottom row when the editor accepts images. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt b/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
+index d93f244..58e9efc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
+@@ -139,9 +139,14 @@ internal class MicCapture(
+     /** The text, what was heard, the options it was written with and the field number [start] was given. */
+     private val insert: (String, String, SpeechOptions, Int) -> Unit,
+     /** Speech began in a recording started with a [SpeechEnd] (Labs › Dictation › Speech recognizer for apps). */
++    private val caption: ((String) -> Unit)? = null,
++    private val captionsEnabled: () -> Boolean = { false },
+     private val speaking: () -> Unit = {},
+ ) {
+-    private class Ticket(val options: SpeechOptions, val field: Int, val end: SpeechEnd?, val audio: Context?) {
++    private class Ticket(@Volatile var options: SpeechOptions, val field: Int, val end: SpeechEnd?, val audio: Context?) {
++        @Volatile var previewEnabled = false
++        @Volatile var previewJob = 0L
++        var nextPreview = 24_000
+         val job = jobs.incrementAndGet()
+         @Volatile var finish = false
+         @Volatile var cancelled = false
+@@ -195,6 +200,7 @@ internal class MicCapture(
+         if (active != null) return
+         val ticket = Ticket(options, field, end, audio)
+         DictationSounds.prepare(context)?.let { ticket.sounds = true; ticket.guardMs = it; ticket.startPending = true }
++        ticket.previewEnabled = caption != null && captionsEnabled()
+         active = ticket
+         publish(SpeechPhase.Opening)
+         // The model loads while the person speaks, not after they let go.
+@@ -216,10 +222,49 @@ internal class MicCapture(
+ 
+     /** ✓, a hold's release, or the keyboard hiding with its field still there: the microphone stops now and what
+      * was heard is transcribed. */
++    fun changeLanguage(language: DictationLanguage) {
++        val ticket = active ?: return
++        ticket.options = ticket.options.copy(spoken = language, candidates = emptyList(), translate = false, fastEnglish = false)
++        abortPreview(ticket)
++    }
++
++    private fun abortPreview(ticket: Ticket) {
++        val job = ticket.previewJob
++        if (job != 0L) recognizer.abort(job)
++    }
++
++    // Only one local preview at a time, on the existing inference queue. Partial text never enters the editor.
++    private fun preview(ticket: Ticket, pcm: ShortArray, count: Int) {
++        if (!ticket.previewEnabled || ticket.finish || ticket.cancelled || count < ticket.nextPreview ||
++            ticket.previewJob != 0L) return
++        ticket.nextPreview = count + 24_000
++        val clip = pcm.copyOfRange(maxOf(0, count - 96_000), count)
++        val job = jobs.incrementAndGet()
++        val options = ticket.options
++        ticket.previewJob = job
++        transcriber.execute {
++            try {
++                if (ticket.cancelled || ticket.finish || options !== ticket.options) return@execute
++                val words = recognizer.decode(clip, clip.size, options, job).text?.trim().orEmpty()
++                if (words.isNotEmpty()) main.post {
++                    if (active === ticket && !ticket.cancelled && !ticket.finish && !ticket.left &&
++                        ticket.options === options && captionsEnabled()) caption?.invoke(words)
++                }
++            } catch (_: Exception) {
++                ticket.previewEnabled = false
++            } catch (_: UnsatisfiedLinkError) {
++                ticket.previewEnabled = false
++            } finally {
++                ticket.previewJob = 0
++            }
++        }
++    }
++
+     fun finish() {
+         val ticket = active ?: return
+         if (ticket.tickAt == 0L) ticket.tickAt = System.nanoTime()
+         ticket.finish = true
++        abortPreview(ticket)
+         publish(SpeechPhase.Transcribing)
+     }
+ 
+@@ -231,6 +276,7 @@ internal class MicCapture(
+             // Like the stop sound, only once the start sound has played.
+             if (ticket.sounds && ticket.startSounded) DictationSounds.play(SoundCue.Cancel)
+             ticket.cancelled = true
++            abortPreview(ticket)
+             active = null
+             publish(current())
+         } else cancel(sound = true)
+@@ -250,7 +296,7 @@ internal class MicCapture(
+         // A recording counts once its start sound played, like the stop sound; a transcribing one already sounded both.
+         val discarded = active?.takeIf { it.startSounded } ?: queue.firstOrNull()
+         if (sound && discarded?.sounds == true) DictationSounds.play(SoundCue.Cancel)
+-        active?.cancelled = true
++        active?.let { it.cancelled = true; abortPreview(it) }
+         active = null
+         queue.forEach { it.cancelled = true }
+         queue.clear()
+@@ -449,6 +495,7 @@ internal class MicCapture(
+                 if (rms > .004) voiced += n
+                 edges.block(count, n, rms > .004)
+                 count += n
++                if (rms > .004 && ticket.previewEnabled) preview(ticket, pcm, count)
+                 val end = ticket.end
+                 if (end != null) {
+                     if (!spoke && edges.first >= 0) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 1022bdd..44457e6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -433,6 +433,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         get() = prefs.getBoolean("hexPlusSmartTyping", false)
+         set(value) { prefs.edit().putBoolean("hexPlusSmartTyping", value).apply() }
+ 
++    var voiceIsland: Boolean
++        get() = prefs.getBoolean("hexPlusVoiceIsland", false)
++        set(value) { prefs.edit().putBoolean("hexPlusVoiceIsland", value).apply() }
++
+     var glyphLights: Boolean
+         get() = prefs.getBoolean(GLYPH_LIGHTS, true)
+         set(value) { prefs.edit().putBoolean(GLYPH_LIGHTS, value).apply() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 44b8845..fbe2494 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1037,4 +1037,7 @@
+     <string name="hexplus_smart_typing_detail" translatable="false">Keep ambiguous spellings and use question marks for double-space after clear English questions</string>
+     <string name="hexplus_touch_summary" translatable="false">%1$d learned taps · %2$d corrections · %3$d grip profiles</string>
+     <string name="hexplus_touch_help" translatable="false">Touch offset map · Warmer keys need a larger adjustment. Based on local averages only.</string>
++    <string name="hexplus_voice_island" translatable="false">Dictation Island</string>
++    <string name="hexplus_voice_island_detail" translatable="false">Local live captions. Swipe left to cancel, right for language, up to lock. Tap the check to finish.</string>
++    <string name="hexplus_island_locked" translatable="false">Locked · tap the check to finish</string>
+ </resources>
