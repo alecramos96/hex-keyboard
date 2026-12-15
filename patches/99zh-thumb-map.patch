@@ -1,0 +1,93 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index e165e6c..e91e034 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -1199,6 +1199,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                         R.string.adaptive_touch_learning, minOf(taps, AdaptiveTouchModel.ACTIVE_TAPS), AdaptiveTouchModel.ACTIVE_TAPS),
+                                         muted = true, size = 13, mod = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+                                 }
++                                if (adaptiveTouch) TouchMap(AdaptiveTouchStore.get(context))
+                                 if (adaptiveTouch || touchStored) {
+                                     Rule()
+                                     if (resettingTouch) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/TouchMap.kt b/android/app/src/main/java/ly/anoma/hex/TouchMap.kt
+new file mode 100644
+index 0000000..acf5cc2
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/TouchMap.kt
+@@ -0,0 +1,35 @@
++package ly.anoma.hex
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import ly.anoma.hex.typing.AdaptiveTouch
++import kotlin.math.hypot
++
++@Composable internal fun TouchMap(touch: AdaptiveTouch) {
++    val model = touch.model
++    val profiles = model.contexts.filter { it.accepted > 0 }
++    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
++        Label(stringResource(R.string.hexplus_touch_summary, profiles.sumOf { it.accepted },
++            profiles.sumOf { it.strong }, profiles.size), size = 13, lines = 2)
++        val plane = touch.plane ?: return@Column
++        val id = model.contexts.indices.filter { model.contexts[it].geometry == plane.key && model.contexts[it].hasSnapshot }
++            .maxByOrNull { model.contexts[it].lastUsed } ?: return@Column
++        Label(stringResource(R.string.hexplus_touch_help), size = 12, muted = true, lines = 3)
++        for (group in plane.letters.indices.groupBy { plane.rows[it] % 16 }.toSortedMap().values) {
++            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
++                for (i in group.sortedBy { plane.caps[it].left }) {
++                    val amount = (hypot(model.offsetX(id,i), model.offsetY(id,i)) * 4f).coerceIn(0f, 1f)
++                    Label(plane.letters[i].uppercase(), size = 12, mod = Modifier.weight(1f)
++                        .background(Color(0xFFE98733).copy(alpha = 0.06f + amount*0.63f), RoundedCornerShape(5.dp))
++                        .padding(horizontal = 3.dp, vertical = 6.dp))
++                }
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 5b20dfa..6e48231 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Adaptive touch learns each split thumb separately and shows your local touch map", "Settings › Labs › Keyboard › Adaptive touch", "Keyboard"),
+             Item("Precision typing keeps ambiguous spellings and predicts question marks on double-space", "Settings › Keyboard", "Keyboard"),
+             Item("Carbon pairs forged texture with racing yellow controls", "Settings › Themes", "KeyColors"),
+             Item("Blueprint adds drafting grids and electric blue controls", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 8878ee6..3f76855 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -1726,7 +1726,11 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         val signature = "${(width / density / 10).roundToInt()}|${if (landscape) "landscape" else "portrait"}|" +
+             (if (current?.digits != null) "digits" else "") + splitTag
+         return TouchPlane(signature, keys.map { it.first }.toCharArray(), caps.toTypedArray(), cells.toTypedArray(),
+-            keys.map { (c, _) -> lines.indexOfFirst { c in it } }.toIntArray(), pitchX, pitchY)
++            keys.map { (c, cap) ->
++                // Learn a separate row prior per thumb. Do not pool opposing errors across the hinge.
++                val right = split > 0 && capCentre(cap).x >= width / 2.0
++                lines.indexOfFirst { c in it } + if (right) 16 else 0
++            }.toIntArray(), pitchX, pitchY)
+     }
+     /** Hex+ › Docked pad: docks numeric, phone and date pads to the thumb edge on wide screens. */
+     private fun applyPadDock(pad: Pad?, availableWidthPx: Int) {
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 16477ac..44b8845 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1035,4 +1035,6 @@
+     <string name="hexplus_key_color_carbon_detail" translatable="false">Forged carbon texture and racing-yellow controls</string>
+     <string name="hexplus_smart_typing" translatable="false">Precision typing</string>
+     <string name="hexplus_smart_typing_detail" translatable="false">Keep ambiguous spellings and use question marks for double-space after clear English questions</string>
++    <string name="hexplus_touch_summary" translatable="false">%1$d learned taps · %2$d corrections · %3$d grip profiles</string>
++    <string name="hexplus_touch_help" translatable="false">Touch offset map · Warmer keys need a larger adjustment. Based on local averages only.</string>
+ </resources>
