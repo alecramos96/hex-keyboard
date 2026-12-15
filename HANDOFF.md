@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zm-profiles — Screen profiles remember a separate height and width per display and orientation. Settings › Keyboard.
 - 2026-12-15, Astra: 99zl-console — The split center console puts editing, clipboard and playback beside the microphone. Settings › Keyboard.
 - 2026-12-15, Astra: 99zk-studio — Theme Studio lets you design, save and share keyboard presets. Settings › Themes.
 - 2026-12-15, Astra: 99zj-voice-commands — Voice commands undo the last dictation or request a shorter rewrite. Settings › Keyboard.

@@ -1,0 +1,182 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index ea9bfc2..b2ea7ce 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -682,6 +682,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 Entry(stringResource(R.string.hexplus_keyboard_name), stringResource(R.string.hexplus_keyboard_name_detail),
+                                     value = keyboardName.displayName, action = { open(Page.KeyboardName) })
+                                 // Hex+ › Expressive key shapes: 10 dp letters, 14 dp modifiers, pill Space and Enter (drawn faces only).
++                                Rule()
++                                ScreenProfiles(typing)
+                                 Rule(); Toggle(stringResource(R.string.hexplus_expressive_shapes), stringResource(R.string.hexplus_expressive_shapes_detail),
+                                     expressiveShapes) { typing.expressiveShapes = it }
+                                 // Hex+ › Refined key spacing: 4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal portrait keys.
+diff --git a/android/app/src/main/java/ly/anoma/hex/ScreenProfiles.kt b/android/app/src/main/java/ly/anoma/hex/ScreenProfiles.kt
+new file mode 100644
+index 0000000..46f0ab8
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/ScreenProfiles.kt
+@@ -0,0 +1,41 @@
++package ly.anoma.hex
++
++import androidx.compose.foundation.horizontalScroll
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.runtime.*
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import ly.anoma.hex.keyboard.KeyboardHeight
++import ly.anoma.hex.typing.TypingPreferences
++import ly.anoma.hex.typing.UnfoldedWidth
++
++@Composable internal fun ScreenProfiles(typing: TypingPreferences) {
++    var open by remember { mutableStateOf(false) }
++    Column(Modifier.padding(horizontal = 16.dp)) {
++        Action(stringResource(R.string.hexplus_layout_profiles)) { open = !open }
++        if (!open) return@Column
++        Label(stringResource(R.string.hexplus_layout_profiles_detail), size = 13, muted = true, lines = 3)
++        for (wide in listOf(false,true)) for (land in listOf(false,true)) {
++            val id = (if (wide) "Inner" else "Cover") + if (land) "Land" else "Portrait"
++            val widths = listOf(null) + UnfoldedWidth.entries.filter { wide || it != UnfoldedWidth.Split }
++            val heights = listOf(null) + KeyboardHeight.entries
++            var width by remember(id) { mutableStateOf(typing.profileWidth(id)) }
++            var height by remember(id) { mutableStateOf(typing.profileHeight(id)) }
++            val name = stringResource(if (wide) R.string.hexplus_profile_inner else R.string.hexplus_profile_cover)
++            val orientation = stringResource(if (land) R.string.hexplus_profile_land else R.string.hexplus_profile_portrait)
++            Label("$name · $orientation", size = 14)
++            Row(Modifier.horizontalScroll(rememberScrollState())) {
++                Action("↔ " + (width?.name ?: stringResource(R.string.hexplus_profile_default))) {
++                    width = widths[(widths.indexOf(width)+1)%widths.size]
++                    typing.saveProfile(id,width,height)
++                }
++                Action("↕ " + (height?.name ?: stringResource(R.string.hexplus_profile_default))) {
++                    height = heights[(heights.indexOf(height)+1)%heights.size]
++                    typing.saveProfile(id,width,height)
++                }
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index e309610..c87409f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Screen profiles remember a separate height and width per display and orientation", "Settings › Keyboard", "Keyboard"),
+             Item("The split center console puts editing, clipboard and playback beside the microphone", "Settings › Keyboard", "Keyboard"),
+             Item("Theme Studio lets you design, save and share keyboard presets", "Settings › Themes", "KeyColors"),
+             Item("Voice commands undo the last dictation or request a shorter rewrite", "Settings › Keyboard", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index b4e812f..f99d238 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -180,11 +180,13 @@ class HexKeyboard : InputMethodService() {
+         get() = AppProfiles.normalizePackage(fieldPackage ?: currentInputEditorInfo?.packageName)
+     internal fun currentAppProfile(): AppProfile? = activePackage?.let { feedback.appProfiles[it] }
+     /** Hex+ › Active unfolded layout, respecting any per-app override. */
++    internal val screenSlot get() = (if (wideScreen) "Inner" else "Cover") +
++        (if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) "Land" else "Portrait")
+     internal val activeUnfoldedWidth: UnfoldedWidth
+-        get() = AppProfiles.resolveLayout(activePackage, feedback.appProfiles, feedback.unfoldedWidth)
++        get() = AppProfiles.resolveLayout(activePackage, feedback.appProfiles, feedback.profileWidth(screenSlot) ?: feedback.unfoldedWidth)
+     /** Hex+ › Per-screen keyboard height for the active display, respecting any per-app override. */
+     internal val profileHeight: KeyboardHeight
+-        get() = AppProfiles.resolveHeight(activePackage, feedback.appProfiles, feedback.heightFor(wideScreen))
++        get() = AppProfiles.resolveHeight(activePackage, feedback.appProfiles, feedback.profileHeight(screenSlot) ?: feedback.heightFor(wideScreen))
+     /** The height the keys are built at: [profileHeight], or Hex+ › Tabletop posture's smaller step while it lasts. */
+     internal val activeHeight: KeyboardHeight
+         get() = profileHeight.let { height -> tabletopHeight?.takeIf { it.share < height.share } ?: height }
+@@ -192,7 +194,7 @@ class HexKeyboard : InputMethodService() {
+     private var tabletopHeight: KeyboardHeight? = null
+     internal val activeShare: Float
+         get() {
+-            val overridden = activePackage?.let { feedback.appProfiles[it]?.height } != null
++            val overridden = feedback.profileHeight(screenSlot) != null || activePackage?.let { feedback.appProfiles[it]?.height } != null
+             val share = if (!overridden && feedback.useCustomHeight(wideScreen)) feedback.heightShare else profileHeight.share
+             return minOf(share, tabletopHeight?.share ?: share)
+         }
+@@ -358,7 +360,9 @@ class HexKeyboard : InputMethodService() {
+         if (currentAppProfile() != null) {
+             updateCurrentAppProfile { it.copy(unfoldedWidth = value) }
+         } else {
+-            feedback.unfoldedWidth = value
++            if (feedback.profileWidth(screenSlot) != null)
++                feedback.saveProfile(screenSlot,value,feedback.profileHeight(screenSlot))
++            else feedback.unfoldedWidth = value
+             relayout()
+         }
+     }
+@@ -421,6 +425,7 @@ class HexKeyboard : InputMethodService() {
+             key == TypingPreferences.CUSTOM_HEIGHT || key == TypingPreferences.CUSTOM_HEIGHT_PERCENT) resize()
+         if (key == TypingPreferences.UNFOLDED_WIDTH || key == TypingPreferences.SPLIT_HALF_DP) relayout()
+         if (key == "hexPlusFoldConsole" && capture.phase == SpeechPhase.Idle) rebuildView()
++        if (key?.startsWith("hexPlusScreen") == true && capture.phase == SpeechPhase.Idle) rebuildView()
+         if (key == TypingPreferences.EXPRESSIVE_SHAPES || key == "hexPlusGlassMotion") reshape()
+         if (key == TypingPreferences.REFINED_SPACING) respace()
+         if (key == TypingPreferences.TABLETOP_POSTURE) view?.tabletopChanged()
+@@ -848,7 +853,7 @@ class HexKeyboard : InputMethodService() {
+             bar?.status(current, barText(current))
+         }
+         if (view != null && (compactShown != hardwareStrip() || view?.colored(drawnKeyColor) == false ||
+-                view?.sized(activeHeight) == false || view?.wide != wideScreen)) rebuildView()
++                view?.sized(activeHeight) == false || view?.wide != wideScreen || view?.unfolded != activeUnfoldedWidth)) rebuildView()
+         else view?.tabletopChanged()
+         matchNavigationBar()
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index a61da06..2ad1e0e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -183,10 +183,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+ 
+     /** The side paddings that keep the keys a phone's width on a wide screen, beside the system's own [left] and [right]. */
+     private fun unfoldedSides(left: Int, right: Int): Pair<Int, Int> {
+-        if (unfoldedChoice == UnfoldedWidth.Full || unfoldedChoice == UnfoldedWidth.Split || resources.configuration.smallestScreenWidthDp < UnfoldedWidth.WIDE_DP)
++        if (unfoldedChoice == UnfoldedWidth.Full || unfoldedChoice == UnfoldedWidth.Split || (!wide && ime.feedback.profileWidth(ime.screenSlot) == null))
+             return left to right
+         val metrics = resources.displayMetrics
+-        val spare = (metrics.widthPixels - left - right - (UnfoldedWidth.KEYS_DP * metrics.density).toInt()).coerceAtLeast(0)
++        val spare = (metrics.widthPixels - left - right - minOf((UnfoldedWidth.KEYS_DP * metrics.density).toInt(), (metrics.widthPixels * .82f).toInt())).coerceAtLeast(0)
+         return when (unfoldedChoice) {
+             UnfoldedWidth.Left -> left to right + spare
+             UnfoldedWidth.Right -> left + spare to right
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index e2d5835..98e9dcc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -445,6 +445,15 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         get() = prefs.getBoolean("hexPlusFoldConsole", false)
+         set(value) { prefs.edit().putBoolean("hexPlusFoldConsole", value).apply() }
+ 
++    fun profileWidth(slot: String): UnfoldedWidth? =
++        prefs.getString("hexPlusScreenWidth$slot",null)?.let(UnfoldedWidth::of)
++    fun profileHeight(slot: String): KeyboardHeight? =
++        prefs.getString("hexPlusScreenHeight$slot",null)?.let(KeyboardHeight::of)
++    fun saveProfile(slot: String, width: UnfoldedWidth?, height: KeyboardHeight?) {
++        prefs.edit().putString("hexPlusScreenWidth$slot", width?.key)
++            .putString("hexPlusScreenHeight$slot", height?.key).apply()
++    }
++
+     var glyphLights: Boolean
+         get() = prefs.getBoolean(GLYPH_LIGHTS, true)
+         set(value) { prefs.edit().putBoolean(GLYPH_LIGHTS, value).apply() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 921dd57..82e5b51 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1069,4 +1069,11 @@
+     <string name="hexplus_console_edit" translatable="false">Edit</string>
+     <string name="hexplus_console_play" translatable="false">Play or pause media</string>
+     <string name="hexplus_console_next" translatable="false">Next track</string>
++    <string name="hexplus_layout_profiles" translatable="false">Screen profiles</string>
++    <string name="hexplus_layout_profiles_detail" translatable="false">Choose a width and height for each screen and orientation. App profiles take priority.</string>
++    <string name="hexplus_profile_cover" translatable="false">Cover</string>
++    <string name="hexplus_profile_inner" translatable="false">Inner</string>
++    <string name="hexplus_profile_land" translatable="false">Landscape</string>
++    <string name="hexplus_profile_portrait" translatable="false">Portrait</string>
++    <string name="hexplus_profile_default" translatable="false">Default</string>
+ </resources>
