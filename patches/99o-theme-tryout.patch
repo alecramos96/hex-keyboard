@@ -1,0 +1,156 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt b/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt
+index 8d036b6..c3defb6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt
++++ b/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt
+@@ -55,6 +55,11 @@ internal data class KeySwatch(val background: Int, val key: Int, val modifier: I
+             Label(title, weight = FontWeight.Medium)
+             if (note != null) Label(note, size = 13, muted = true, lines = 2)
+         }
++        val preview = remember(color) { androidx.compose.runtime.mutableStateOf(false) }
++        Label("Preview", size = 14, mod = Modifier.clickable(role = Role.Button) {
++            preview.value = true
++        }.padding(vertical = 14.dp, horizontal = 4.dp))
++        if (preview.value) ThemeTryout(color, title) { preview.value = false }
+         if (chosen) Label("✓", muted = true, size = 15)
+     }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt b/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt
+new file mode 100644
+index 0000000..a950294
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt
+@@ -0,0 +1,122 @@
++package ly.anoma.hex
++
++import android.content.Context
++import android.content.res.Configuration
++import android.view.View
++import android.widget.LinearLayout
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.runtime.*
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalConfiguration
++import androidx.compose.ui.res.colorResource
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.viewinterop.AndroidView
++import androidx.compose.ui.window.Dialog
++import androidx.compose.ui.window.DialogProperties
++import ly.anoma.hex.keyboard.*
++import kotlin.math.roundToInt
++
++@Composable internal fun ThemeTryout(color: KeyColor, title: String, close: () -> Unit) {
++    val night = DayNightColors.night(LocalConfiguration.current.uiMode)
++    var dark by remember { mutableStateOf(night) }
++    var split by remember { mutableStateOf(false) }
++    var sample by remember { mutableStateOf("") }
++    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
++        Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(8.dp)
++            .background(colorResource(R.color.page), RoundedCornerShape(20.dp))
++            .verticalScroll(rememberScrollState()).padding(10.dp)) {
++            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
++                Label(title, weight = FontWeight.Medium, mod = Modifier.weight(1f).padding(10.dp))
++                TryoutButton("Done", close)
++            }
++            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
++                TryoutButton(if (dark) "Light" else "✓ Light") { dark = false }
++                TryoutButton(if (dark) "✓ Dark" else "Dark") { dark = true }
++                TryoutButton(if (split) "✓ Split" else "Split") { split = !split }
++            }
++            Row(Modifier.fillMaxWidth()) {
++                Label(sample.ifEmpty { "Try typing here" }, muted = sample.isEmpty(), lines = 2,
++                    mod = Modifier.weight(1f).padding(10.dp))
++                TryoutButton("Clear") { sample = "" }
++            }
++            key(color, dark, split) {
++                AndroidView(modifier = Modifier.fillMaxWidth().height(196.dp), factory = { context ->
++                    tryoutBoard(context, color, dark, split) { value ->
++                        sample = when (value) {
++                            "⌫" -> sample.dropLast(1)
++                            "↵" -> sample + "\n"
++                            else -> sample + value
++                        }.takeLast(48)
++                    }
++                })
++            }
++        }
++    }
++}
++
++@Composable private fun TryoutButton(text: String, click: () -> Unit) {
++    Label(text, size = 14, mod = Modifier.clickable(role = Role.Button, onClick = click).padding(12.dp))
++}
++
++private fun tryoutBoard(base: Context, color: KeyColor, dark: Boolean, split: Boolean, type: (String) -> Unit): View {
++    val context = base.createConfigurationContext(Configuration(base.resources.configuration).apply {
++        uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
++            (if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
++    })
++    val paints = KeyPaints(context, color)
++    val caps = KeyCaps(context, paints, 47f, { false })
++    val gap = (2 * context.resources.displayMetrics.density).roundToInt()
++    val board = LinearLayout(context).apply {
++        orientation = LinearLayout.VERTICAL
++        background = IndustrialThemes.boardDrawable(context, paints.boardPattern)
++            ?: android.graphics.drawable.ColorDrawable(paints.background)
++    }
++    var upper = false
++    val letters = mutableListOf<KeyCap>()
++    for (keys in listOf("qwertyuiop", "asdfghjkl", "⇧zxcvbnm⌫", if (split) "  ↵" else " ↵")) {
++        val row = LinearLayout(context)
++        board.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
++        fun spacer(weight: Float) = row.addView(View(context), LinearLayout.LayoutParams(0, -1, weight))
++        if (keys.first() == 'a') spacer(.5f)
++        for ((index, ch) in keys.withIndex()) {
++            if (split && index == keys.length / 2) spacer(1.5f)
++            val role = when (ch) {
++                '⇧' -> paints.shiftStyle
++                '⌫' -> paints.deleteStyle
++                ' ' -> paints.spaceStyle
++                '↵' -> KeyRoleStyle(paints.hexAccent.fill, paints.hexAccent.pressed, paints.hexAccent.ink)
++                else -> null
++            }
++            val text = if (ch == ' ') "Space" else ch.toString()
++            val fill = role?.fill ?: if (ch.isLetter()) paints.key else paints.modifier
++            val cap = caps.cap(text, text, fill, if (ch == ' ') 16f else 23f) {
++                if (ch == '⇧') {
++                    upper = !upper
++                    for (letter in letters) letter.label?.let { it.text = if (upper) it.text.toString().uppercase() else it.text.toString().lowercase() }
++                } else type(if (upper) ch.uppercase() else ch.toString())
++            }
++            if (ch.isLetter()) letters.add(cap)
++            cap.setPadding(gap, gap, gap, gap * 2)
++            if (role != null) {
++                cap.fill(role.fill, role.pressed)
++                cap.label?.setTextColor(role.ink)
++            }
++            val weight = when (ch) {
++                '⇧', '⌫' -> 1.5f
++                ' ' -> if (split) 4f else 8f
++                '↵' -> 2f
++                else -> 1f
++            }
++            row.addView(cap, LinearLayout.LayoutParams(0, -1, weight))
++        }
++        if (keys.first() == 'a') spacer(.5f)
++    }
++    return board
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 39b0390..d3dd73c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Try typing in Light, Dark and split previews without changing your theme", "Settings › Themes", "KeyColors"),
+             Item("Ion Green layers translucent green keycaps over a circuit board with bright lime edges", "Settings › Themes", "KeyColors"),
+             Item("Studio Dial adds raised studio keys with blue Shift, yellow Delete and orange Return", "Settings › Themes", "KeyColors"),
+             Item("Dot Relay adds monochrome keys, dot-matrix labels and a red Return key", "Settings › Themes", "KeyColors"),
