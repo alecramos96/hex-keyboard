@@ -1,0 +1,228 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index c1e472e..1924f3c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -332,6 +332,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var photoTool by remember(revision) { mutableStateOf(typing.photoTool) }
+     var editTool by remember(revision) { mutableStateOf(typing.editTool) }
+     var laptopMode by remember(revision) { mutableStateOf(typing.laptopMode) }
++    var glassMotion by remember(revision) { mutableStateOf(typing.glassMotion) }
+     var glyphLights by remember(revision) { mutableStateOf(typing.glyphLights) }
+     var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
+@@ -746,6 +747,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 Rule(); Toggle(stringResource(R.string.hexplus_photo_tool), stringResource(R.string.hexplus_photo_tool_detail),
+                                     photoTool) { typing.photoTool = it; photoTool = it }
+                                 // Hex+ › Text editing pad button and Emoji shortcodes.
++                                Rule(); Toggle(stringResource(R.string.hexplus_glass_motion), stringResource(R.string.hexplus_glass_motion_detail),
++                                    glassMotion) { typing.glassMotion = it; glassMotion = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_glyph_lights), stringResource(R.string.hexplus_glyph_lights_detail),
+                                     glyphLights) { typing.glyphLights = it; glyphLights = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index a5fe1f7..87186de 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Liquid glass adds translucent caps, reactive light and smoother layout changes", "Settings › Keyboard", "Keyboard"),
+             Item("Word deletion keeps joined emoji together and swipe-delete handles rejected selections", "Keyboard › Backspace", "Keyboard"),
+             Item("Try Lightwave ribbons, Studio Trace peaks and Liquid Lens ripples", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("A three-dot indicator stays visible after the dictation animation closes", "Settings › Dictation › Animation style and colors", "DictationLook"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/GlassMotion.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/GlassMotion.kt
+new file mode 100644
+index 0000000..8239346
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/GlassMotion.kt
+@@ -0,0 +1,52 @@
++package ly.anoma.hex.keyboard
++
++import android.graphics.*
++import android.os.SystemClock
++import android.view.View
++
++/** Short lived, bounded touch lighting. No bitmaps, timers or input interception. */
++internal class GlassMotion(private val host: View, accent: Int) {
++    private val dp = host.resources.displayMetrics.density
++    private val light = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
++    private val glow = RadialGradient(0f, 0f, 1f, intArrayOf(0x55FFFFFF, (accent and 0xFFFFFF) or 0x41000000,
++        accent and 0xFFFFFF), null, Shader.TileMode.CLAMP)
++    private val matrix = Matrix()
++    private class Wave(var x: Float = 0f, var y: Float = 0f, var pressure: Float = 0f, var at: Long = -1000)
++    private val waves = Array(4) { Wave() }
++    private var next = 0
++
++    fun tap(x: Float, y: Float, pressure: Float) {
++        val wave = waves[next]
++        next = (next + 1) % waves.size
++        wave.x = x
++        wave.y = y
++        wave.pressure = pressure.coerceIn(0.1f, 1.5f)
++        wave.at = SystemClock.uptimeMillis()
++        host.postInvalidateOnAnimation()
++    }
++
++    fun draw(canvas: Canvas): Boolean {
++        val now = SystemClock.uptimeMillis()
++        var active = false
++        for (w in waves) {
++            val t = (now - w.at) / 360f
++            if (t !in 0f..1f) continue
++            active = true
++            val fade = (1f-t)*(1f-t)
++            val radius = dp * (18f + (1f-fade)*(68f+24f*w.pressure))
++            matrix.setScale(radius, radius)
++            matrix.postTranslate(w.x, w.y)
++            glow.setLocalMatrix(matrix)
++            light.shader = glow
++            light.alpha = (fade * (105f + 100f*w.pressure)).toInt()
++            canvas.drawCircle(w.x, w.y, radius, light)
++            rim.color = 0xFFFFFFFF.toInt()
++            rim.alpha = (fade * 95f).toInt()
++            rim.strokeWidth = dp * (0.6f + w.pressure)
++            canvas.drawCircle(w.x, w.y, radius * 0.77f, rim)
++        }
++        if (active) host.postInvalidateOnAnimation()
++        return active
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index d3dc4df..6623d4f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -413,7 +413,7 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.PASSWORD_MANAGER_SUGGESTIONS) clearInline()
+         if (key == TypingPreferences.HEIGHT || key == TypingPreferences.UNFOLDED_HEIGHT) resize()
+         if (key == TypingPreferences.UNFOLDED_WIDTH || key == TypingPreferences.SPLIT_HALF_DP) relayout()
+-        if (key == TypingPreferences.EXPRESSIVE_SHAPES) reshape()
++        if (key == TypingPreferences.EXPRESSIVE_SHAPES || key == "hexPlusGlassMotion") reshape()
+         if (key == TypingPreferences.REFINED_SPACING) respace()
+         if (key == TypingPreferences.TABLETOP_POSTURE) view?.tabletopChanged()
+         if (key == TypingPreferences.ADAPTIVE_TOUCH) engine.adaptiveTouchChanged()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index 90ec080..fdc0392 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -26,6 +26,7 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+                       private val vibrationPercent: () -> Int?, private val cornerDp: Float = KeyboardMetrics.CORNER,
+                       private val subtleHaptics: () -> Boolean = { false },
+                       click: () -> Unit) : FrameLayout(context) {
++    private val glassFace = paints.glassFace
+     private val slop = ViewConfiguration.get(context).scaledTouchSlop
+     var label: TextView? = null
+     /** The label's size in dp at Gboard's letter keycap; the drawn size follows this key's keycap ([KeyLabels]). */
+@@ -81,20 +82,21 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+         fun decorate(d: android.graphics.drawable.Drawable): android.graphics.drawable.Drawable =
+             if (enterVisual != EnterVisual.None) IndustrialThemes.decorateEnterDrawable(d, enterVisual, effectiveCornerPx, density) else d
+         face.background = StateListDrawable().apply {
+-            if (paints.travelDp > 0f) {
++            if (paints.travelDp > 0f || glassFace) {
+                 fun raised(c: Int, rim: Int?, down: Boolean) = GradientDrawable(
+                     GradientDrawable.Orientation.TOP_BOTTOM,
+                     intArrayOf(
+-                        android.graphics.Color.argb(if (down) 10 else if (paints.glossy) 48 else 28, 255, 255, 255),
++                        android.graphics.Color.argb(if (down) 10 else if (paints.glossy || glassFace) 48 else 28, 255, 255, 255),
+                         0x00FFFFFF, 0x00000000, if (paints.glossy) 0x30000000 else 0x12000000,
+                     ),
+                 ).apply { cornerRadius = effectiveCornerPx }.let { bevel ->
+-                    android.graphics.drawable.LayerDrawable(arrayOf(shape(c, rim), bevel)).apply {
++                    android.graphics.drawable.LayerDrawable(arrayOf(shape(
++                        if (glassFace && !down) (c and 0xFFFFFF) or (minOf(214, c ushr 24) shl 24) else c, rim), bevel)).apply {
+                         setPaddingMode(android.graphics.drawable.LayerDrawable.PADDING_MODE_STACK)
+                     }
+                 }
+-                addState(intArrayOf(android.R.attr.state_pressed), raised(pressed, pressedStroke, true))
+-                addState(intArrayOf(), raised(fill, stroke, false))
++                addState(intArrayOf(android.R.attr.state_pressed), decorate(raised(pressed, pressedStroke, true)))
++                addState(intArrayOf(), decorate(raised(fill, stroke, false)))
+             } else if (paints.sculpted) {
+                 addState(intArrayOf(android.R.attr.state_pressed),
+                     decorate(KeyGloss.sculpted(resources, effectiveCornerDp, pressed, pressedStroke, down = true)))
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index a2b7ef6..1401e90 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -486,6 +486,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+     val keyStroke: Int? = set?.keyStroke
+     val pressedStroke: Int? = set?.pressedStroke
+     /** Hex+ › Raised glossy keycaps (Graphite, TE OP-1). */
++    val glassFace = ly.anoma.hex.typing.TypingPreferences(context).glassMotion
+     val travelDp = set?.travelDp ?: 0f
+     val glossy = set?.glossy == true
+     /** Hex+ › Sculpted keywell-framed keycaps (Retro deck). */
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 9574cca..ac2bc4d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -196,10 +196,26 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** Whether these keys are still the size Settings asks for: a new height needs a new view. */
+     fun sized(height: KeyboardHeight) = size.height == height
+     fun colored(color: KeyColor) = paints.matches(context, color)
+-    fun shaped(expressive: Boolean) = expressiveShapes == expressive
++    fun shaped(expressive: Boolean) = expressiveShapes == expressive && paints.glassFace == ime.feedback.glassMotion
+     fun spaced(refined: Boolean) = refinedSpacing == refined
+ 
++    private var glass: GlassMotion? = null
++    private var lastLayer = -1
++
++    override fun dispatchDraw(canvas: android.graphics.Canvas) {
++        super.dispatchDraw(canvas)
++        val effect = glass ?: return
++        if (!KeyMotion.animationsEnabled() || !effect.draw(canvas)) glass = null
++    }
++
+     override fun showPage(page: KeyboardPage) {
++        val layer = if (page.pad != null) 3 else if (page.more) 2 else if (page.symbols) 1 else 0
++        if (lastLayer >= 0 && lastLayer != layer && ime.feedback.glassMotion && KeyMotion.animationsEnabled()) {
++            keys.animate().cancel()
++            keys.alpha = 0.74f
++            keys.animate().alpha(1f).setDuration(115L).start()
++        }
++        lastLayer = layer
+         keys.showPage(page)
+         resizeMenu()
+         actionRow.update()
+@@ -443,6 +459,14 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** Hex+ › Glyph lights: every finger down on the keyboard flashes a Nothing board's lights. */
+     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+         val down = ev.actionMasked == android.view.MotionEvent.ACTION_DOWN || ev.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN
++        if (down && ime.feedback.glassMotion && !ime.engine.secure && KeyMotion.animationsEnabled()) {
++            val index = ev.actionIndex
++            val y = ev.getY(index)
++            if (y >= keys.top && y <= keys.bottom) {
++                val fx = glass ?: GlassMotion(this, paints.hexAccent.fill).also { glass = it }
++                fx.tap(ev.getX(index), y, ev.getPressure(index))
++            }
++        }
+         if (down && ime.feedback.glyphLights) (background as? GlyphGlow)?.pulse()
+         return super.dispatchTouchEvent(ev)
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 19c07b0..ac82b5c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -424,6 +424,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         get() = prefs.getBoolean(PHOTO_TOOL, true)
+         set(value) { prefs.edit().putBoolean(PHOTO_TOOL, value).apply() }
+     /** Hex+ › Glyph lights: Nothing themes' board lights up as you type and talk. On by default. */
++    var glassMotion: Boolean
++        get() = prefs.getBoolean("hexPlusGlassMotion", false)
++        set(value) { prefs.edit().putBoolean("hexPlusGlassMotion", value).apply() }
++
+     var glyphLights: Boolean
+         get() = prefs.getBoolean(GLYPH_LIGHTS, true)
+         set(value) { prefs.edit().putBoolean(GLYPH_LIGHTS, value).apply() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 742fe68..6d3915d 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -994,4 +994,6 @@
+     <string name="hexplus_dictation_style_studio_trace_detail" translatable="false">A scrolling studio waveform with fine peak markers</string>
+     <string name="hexplus_dictation_style_liquid_lens" translatable="false">Liquid Lens</string>
+     <string name="hexplus_dictation_style_liquid_lens_detail" translatable="false">A floating glass lens sends ripples across the stage</string>
++    <string name="hexplus_glass_motion" translatable="false">Liquid glass</string>
++    <string name="hexplus_glass_motion_detail" translatable="false">Reflective caps, pressure-sensitive light ripples and soft layout transitions</string>
+ </resources>
