@@ -1,0 +1,229 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 095c6ad..ed5e031 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -343,6 +343,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var inlineMath by remember(revision) { mutableStateOf(typing.inlineMath) }
+     var smartDetails by remember(revision) { mutableStateOf(typing.smartDetails) }
+     var flickHotkeys by remember(revision) { mutableStateOf(typing.flickHotkeys) }
++    var commandWheel by remember(revision) { mutableStateOf(typing.commandWheel) }
+     var glyphLights by remember(revision) { mutableStateOf(typing.glyphLights) }
+     var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
+@@ -777,6 +778,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     smartDetails) { typing.smartDetails = it; smartDetails = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_flick_hotkeys), stringResource(R.string.hexplus_flick_hotkeys_detail),
+                                     flickHotkeys) { typing.flickHotkeys = it; flickHotkeys = it }
++                                Rule(); Toggle(stringResource(R.string.hexplus_command_wheel), stringResource(R.string.hexplus_command_wheel_detail),
++                                    commandWheel) { typing.commandWheel = it; commandWheel = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_glyph_lights), stringResource(R.string.hexplus_glyph_lights_detail),
+                                     glyphLights) { typing.glyphLights = it; glyphLights = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 9dc7619..955159a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Hold Space for the radial Command Center with dictation, editing and shortcuts", "Settings › Keyboard", "Keyboard"),
+             Item("Swipe up on an assigned letter to trigger its hotkey", "Settings › Keyboard", "Keyboard"),
+             Item("Insert your Email or Address snippet with @@ or ## followed by Space", "Settings › Keyboard", "Keyboard"),
+             Item("Type an expression ending in = to see a calculator suggestion", "Settings › Keyboard", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index b4ac78e..6347ce4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -1340,7 +1340,11 @@ class HexKeyboard : InputMethodService() {
+         view?.notice(StripNotice(getString(R.string.keyboard_note_swipe, language), getString(R.string.keyboard_note_dismiss),
+             tap = {}, dismiss = {}))
+     }
+-    internal fun beginSpeech(): Boolean {
++    internal fun beginTranslation() {
++        beginSpeech(translation = true)
++    }
++    internal fun beginSpeech(): Boolean = beginSpeech(false)
++    private fun beginSpeech(translation: Boolean): Boolean {
+         if (engine.secure || currentInputConnection == null || !capture.canStart ||
+             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+             view?.status(capture.phase, idleHint())
+@@ -1348,7 +1352,10 @@ class HexKeyboard : InputMethodService() {
+         }
+         clearDictationReview()
+         engine.clearForDictation()
+-        capture.start(dictationOptions(), field.current)
++        val base = dictationOptions()
++        val options = if (translation) base.copy(spoken = ly.anoma.hex.speech.DictationLanguage.Spanish,
++            translate = true, candidates = emptyList(), fastEnglish = false, learnFixes = false, fixes = emptyList()) else base
++        capture.start(options, field.current)
+         nextEnglish = null
+         return true
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 61d7fe8..69225dc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -264,6 +264,13 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         // Not while the emoji search is open: its keys type into the search, and a hold there is a space.
+         val key = activeSpaceKey ?: return@Runnable
+         if (!key.isPressed || !spaceGesture.still || searching) return@Runnable
++        if (ime.feedback.commandWheel && !ime.engine.secure) {
++            key.isPressed = false
++            roll.up(key)
++            clearCallout()
++            host.openWheel()
++            return@Runnable
++        }
+         when (ime.feedback.holdSpace.hold) {
+             HoldSpace.Hold.LanguageList -> { key.isPressed = false; key.performLongClick() }
+             HoldSpace.Hold.Trackpad -> { spaceGesture.hold(); tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics) }
+@@ -411,7 +418,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         // TalkBack's long click is one action, not a hold, so it follows the choice: dictate on and off while Hold space
+         // is Dictate (as the Hex key's tap does), and the language list otherwise.
+         bar.setOnLongClickListener {
+-            if (ime.feedback.holdSpace.hold == HoldSpace.Hold.Dictation) ime.toggleSpeech() else host.openLanguageMenu()
++            if (ime.feedback.commandWheel && !ime.engine.secure) host.openWheel()
++            else if (ime.feedback.holdSpace.hold == HoldSpace.Hold.Dictation) ime.toggleSpeech() else host.openLanguageMenu()
+             true
+         }
+         // A press that leaves the key still types its space on lifting: a quick tap that drifts must
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 2ad1e0e..68236e0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -239,6 +239,8 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** Emoji in place of the strip and the keys, the window's height unchanged (Gboard's panel
+      * replaces its toolbar too); ABC brings both back. Never in the strip without keys, which has no page for it. */
+     fun openEmoji() {
++        closeWheel()
++
+         if (compact || strip.recording) return
+         closeMenu(); closeGif(); ime.engine.clearForDictation()
+         val extra = strip.stripHeight + actionRow.currentHeight
+@@ -258,6 +260,8 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     }
+     /** Hex+ › KLIPY GIF search: opens the GIF panel (trending + search-as-you-type + full preview). */
+     fun openGif() {
++        closeWheel()
++
+         if (compact || strip.recording || ime.engine.secure) return
+         closeMenu(); closeEmoji(); ime.engine.clearForDictation()
+         val extra = strip.stripHeight + actionRow.currentHeight
+@@ -570,7 +574,62 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         }
+         strip.review(null)
+     }
++    private var wheel: View? = null
++    private fun closeWheel() {
++        val panel = wheel ?: return
++        removeView(panel)
++        wheel = null
++        if (!compact && menu.visibility != VISIBLE) keys.visibility = VISIBLE
++    }
++
++    fun openWheel() {
++        if (compact || ime.engine.secure || strip.recording || wheel != null || keys.height == 0) return
++        val panel = android.widget.FrameLayout(context)
++        val w = keys.width
++        val h = keys.height
++        val dp = resources.displayMetrics.density
++        val bw = minOf(w / 4, (94*dp).toInt())
++        val bh = minOf(h / 4, (48*dp).toInt())
++        fun button(id: Int, index: Int, action: () -> Unit) {
++            val angle = index * Math.PI / 4 - Math.PI / 2
++            val x = if (index < 0) 0 else ((w-bw)*.48*kotlin.math.cos(angle)).toInt()
++            val y = if (index < 0) 0 else ((h-bh)*.48*kotlin.math.sin(angle)).toInt()
++            val b = TextView(context).apply {
++                text = context.getString(id)
++                textSize = 13f
++                gravity = Gravity.CENTER
++                maxLines = 2
++                setTextColor(if (index < 0) paints.hexAccent.ink else paints.ink)
++                background = GradientDrawable().apply {
++                    cornerRadius = 16*dp
++                    setColor(if (index < 0) paints.hexAccent.fill else paints.key)
++                }
++                setOnClickListener { closeWheel(); action() }
++            }
++            panel.addView(b, android.widget.FrameLayout.LayoutParams(bw,bh).apply {
++                leftMargin = (w-bw)/2+x
++                topMargin = (h-bh)/2+y
++            })
++        }
++        button(R.string.hexplus_wheel_close,-1) {}
++        button(R.string.hexplus_wheel_mic,0) { ime.beginSpeech() }
++        button(R.string.hexplus_wheel_cursor,1) { openEditPad() }
++        if (!ime.privateSession) button(R.string.hexplus_wheel_clip,2) { openClipboard() }
++        button(R.string.hexplus_wheel_snippet,3) { openSnippets() }
++        button(R.string.hexplus_wheel_lang,4) { openLanguageMenu() }
++        if (ime.feedback.aiActions && ime.aiEligible() && !ime.privateSession)
++            button(R.string.hexplus_wheel_ai,5) { openAi() }
++        else button(R.string.hexplus_wheel_settings,5) { ime.openKeyboardSettings() }
++        button(R.string.hexplus_wheel_search,6) { openGif() }
++        button(R.string.hexplus_wheel_translate,7) { ime.beginTranslation() }
++        wheel = panel
++        keys.visibility = GONE
++        addView(panel,indexOfChild(keys), LayoutParams(-1,h))
++    }
++
+     fun openMenu() {
++        closeWheel()
++
+         if (laptop.visibility == VISIBLE && !strip.recording) {
+             laptopDismissed = true
+             updateLaptop(laptopPosture)
+@@ -634,6 +693,8 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     }
+     /** [note]: [hint] is a dictation's note, not the idle hint. */
+     fun status(phase: SpeechPhase, hint: String, note: Boolean = false) {
++        closeWheel()
++
+         cue(this.phase, phase); this.phase = phase
+         val idle = phase == SpeechPhase.Idle
+         strip.prepare(phase, hint)
+@@ -690,5 +751,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun flushRollover() = keys.flushRollover()
+     fun cancelGestures() { strip.cancelGestures(); keys.cancelGestures() }
+     /** The editor went away: the next one starts on the letters. */
+-    fun reset() { laptop.clearPreview(); heldAt = null; hideDictationReview(); closeMenu(); closeEmoji(); closeGif() }
++    fun reset() {
++        closeWheel()
++         laptop.clearPreview(); heldAt = null; hideDictationReview(); closeMenu(); closeEmoji(); closeGif() }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 659a13b..b7bd214 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -470,6 +470,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         get() = prefs.getBoolean("hexPlusFlickHotkeys", false)
+         set(value) { prefs.edit().putBoolean("hexPlusFlickHotkeys", value).apply() }
+ 
++    var commandWheel: Boolean
++        get() = prefs.getBoolean("hexPlusCommandWheel", false)
++        set(value) { prefs.edit().putBoolean("hexPlusCommandWheel", value).apply() }
++
+     var glyphLights: Boolean
+         get() = prefs.getBoolean(GLYPH_LIGHTS, true)
+         set(value) { prefs.edit().putBoolean(GLYPH_LIGHTS, value).apply() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index b3142bb..9c6cc98 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1090,4 +1090,16 @@
+     <string name="hexplus_smart_details_detail" translatable="false">Type @@ or ## then Space to insert your Email or Address snippet. Uses only snippets you create.</string>
+     <string name="hexplus_flick_hotkeys" translatable="false">Swipe up for shortcuts</string>
+     <string name="hexplus_flick_hotkeys_detail" translatable="false">Swipe straight up on a letter with an assigned hotkey to run its shortcut</string>
++    <string name="hexplus_command_wheel" translatable="false">Command Center</string>
++    <string name="hexplus_command_wheel_detail" translatable="false">Hold Space for a radial tool menu. Turn off to restore your usual hold action.</string>
++    <string name="hexplus_wheel_clip" translatable="false">Clipboard</string>
++    <string name="hexplus_wheel_cursor" translatable="false">Cursor</string>
++    <string name="hexplus_wheel_search" translatable="false">GIF search</string>
++    <string name="hexplus_wheel_mic" translatable="false">Dictate</string>
++    <string name="hexplus_wheel_ai" translatable="false">Rewrite</string>
++    <string name="hexplus_wheel_translate" translatable="false">Translate</string>
++    <string name="hexplus_wheel_snippet" translatable="false">Shortcuts</string>
++    <string name="hexplus_wheel_close" translatable="false">ABC</string>
++    <string name="hexplus_wheel_lang" translatable="false">Language</string>
++    <string name="hexplus_wheel_settings" translatable="false">Settings</string>
+ </resources>
