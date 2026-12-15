@@ -1,0 +1,272 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 848274b..6da2ab4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -102,11 +102,12 @@ private enum class Page(val title: Int) {
+     Replacements(R.string.words_replacements), WordsFile(R.string.words_file), KeyColors(R.string.key_color),
+     HoldDelays(R.string.hold_delay), Holds(R.string.hold_space), Sounds(R.string.dictation_sound),
+     DictationLook(R.string.hexplus_dictation_look), DictationIcons(R.string.hexplus_dictation_icon),
+-    TypingSounds(R.string.hexplus_typing_sound), WhatsNew(R.string.hexplus_whats_new), LearnedWords(R.string.hexplus_learned_words);
++    TypingSounds(R.string.hexplus_typing_sound), WhatsNew(R.string.hexplus_whats_new),
++    LearnedWords(R.string.hexplus_learned_words), KeyboardName(R.string.hexplus_keyboard_name);
+     val parent get() = when (this) {
+         Diagnostics, KeyColors, HoldDelays, Holds, Sounds -> Labs
+         Language, Styles, Replacements, WordsFile, DictationLook, DictationIcons -> Dictation
+-        TypingSounds, Layout, Height, UnfoldedHeight, SplitWidth, SwipeSensitivity, SwipeTrail, ActionRow, Snippets, LetterHotkeys, AppProfiles, LearnedWords -> Keyboard
++        TypingSounds, Layout, Height, UnfoldedHeight, SplitWidth, SwipeSensitivity, SwipeTrail, ActionRow, Snippets, LetterHotkeys, AppProfiles, LearnedWords, KeyboardName -> Keyboard
+         LetterHotkeyPick -> LetterHotkeys
+         Policy, Licences -> Privacy
+         Licence -> Licences
+@@ -334,6 +335,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var glyphLights by remember(revision) { mutableStateOf(typing.glyphLights) }
+     var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
++    var keyboardName by remember(revision) { mutableStateOf(typing.keyboardName) }
+     // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
+     LaunchedEffect(page, signature) { if (page != Page.Labs || !signature) signatureDraft = speech.signatureText }
+     LaunchedEffect(page, learnFixes) { if (page != Page.Labs || !learnFixes) forgetting = false }
+@@ -401,7 +403,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val searchPages = listOfNotNull(Page.Dictation, Page.Keyboard, Page.Labs, Page.Privacy,
+         Page.Styles, Page.Language, Page.DictationLook.takeIf { hexDictationAnimation }, Page.Layout, Page.Height,
+         Page.UnfoldedHeight, Page.SplitWidth, Page.SwipeSensitivity.takeIf { swipe && swipeAccuracy },
+-        Page.SwipeTrail.takeIf { swipe }, Page.KeyColors, Page.HoldDelays, Page.Holds, Page.Sounds.takeIf { dictationSounds })
++        Page.SwipeTrail.takeIf { swipe }, Page.KeyColors, Page.KeyboardName, Page.HoldDelays, Page.Holds, Page.Sounds.takeIf { dictationSounds })
+     fun openResult(hit: SearchRow<Page>) {
+         keys?.hide()
+         if (hit.key == Page.KeyColors) { keyColorsFrom = Page.Keyboard; keyColorsDark = false }
+@@ -467,6 +469,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                         }
+                         if (page == Page.Home) Spacer(Modifier.width(10.dp))
+                         Label(when {
++                            page == Page.Home -> keyboardName.displayName
+                             page == Page.Licence -> licence
+                             page == Page.LetterHotkeyPick -> stringResource(R.string.hexplus_letter_hotkey_letter, hotkeyLetter.uppercaseChar().toString())
+                             page == Page.Feedback && Feedback.phase is Feedback.Phase.Sent -> stringResource(R.string.feedback_thanks_title)
+@@ -497,10 +500,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                 @Suppress("NAME_SHADOWING")
+                 val body: @Composable ColumnScope.(Page) -> Unit = { page -> when (page) {
+                     Page.Home -> {
+-                        // Hex+ › What's new: everything Hex+ added, newest first, one tap from Home.
++                        // Hex+ › What's new: everything added, newest first, one tap from Home.
+                         Card {
+                             Entry(stringResource(R.string.hexplus_whats_new), stringResource(R.string.hexplus_whats_new_detail,
+-                                ly.anoma.hex.WhatsNew.days.first().date), value = "${ly.anoma.hex.WhatsNew.count}", action = { open(Page.WhatsNew) })
++                                keyboardName.displayName, ly.anoma.hex.WhatsNew.days.first().date), value = "${ly.anoma.hex.WhatsNew.count}", action = { open(Page.WhatsNew) })
+                         }
+                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colorResource(R.color.ink))
+                             .height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+@@ -667,8 +670,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             Label(stringResource(R.string.hexplus_section_look), muted = true, size = 14,
+                                 mod = Modifier.padding(start = 16.dp).semantics { heading() })
+                             Card {
++                                // Hex+ › Keyboard name picker: display name shown in settings header, menu and What's new.
++                                Entry(stringResource(R.string.hexplus_keyboard_name), stringResource(R.string.hexplus_keyboard_name_detail),
++                                    value = keyboardName.displayName, action = { open(Page.KeyboardName) })
+                                 // Hex+ › Expressive key shapes: 10 dp letters, 14 dp modifiers, pill Space and Enter (drawn faces only).
+-                                Toggle(stringResource(R.string.hexplus_expressive_shapes), stringResource(R.string.hexplus_expressive_shapes_detail),
++                                Rule(); Toggle(stringResource(R.string.hexplus_expressive_shapes), stringResource(R.string.hexplus_expressive_shapes_detail),
+                                     expressiveShapes) { typing.expressiveShapes = it }
+                                 // Hex+ › Refined key spacing: 4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal portrait keys.
+                                 Rule(); Toggle(stringResource(R.string.hexplus_refined_spacing), stringResource(R.string.hexplus_refined_spacing_detail),
+@@ -1418,6 +1424,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                     }
+                     Page.Sounds -> SoundSetPage(soundSet) { speech.soundSet = it }
+                     Page.WhatsNew -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                        Label(stringResource(R.string.hexplus_whats_new_subtitle, keyboardName.displayName), muted = true, size = 14,
++                            lines = 2, mod = Modifier.padding(horizontal = 4.dp))
+                         ly.anoma.hex.WhatsNew.days.forEach { day ->
+                             Label(day.date, muted = true, size = 14, mod = Modifier.padding(start = 16.dp, top = 8.dp).semantics { heading() })
+                             Card {
+@@ -1432,6 +1440,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             }
+                         }
+                     }
++                    Page.KeyboardName -> Card {
++                        ly.anoma.hex.typing.KeyboardName.entries.forEachIndexed { i, it ->
++                            if (i != 0) Rule()
++                            Entry(it.displayName, value = if (it == keyboardName) "✓" else "",
++                                action = { typing.keyboardName = it; keyboardName = it; open(Page.Keyboard) })
++                        }
++                    }
+                     Page.TypingSounds -> Card {
+                         ly.anoma.hex.keyboard.TypingSound.entries.forEachIndexed { i, it ->
+                             if (i != 0) Rule()
+@@ -1515,7 +1530,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+         if (twoPane) Row(Modifier.fillMaxSize()) {
+             // The sidebar: search and the five sections, as the Claude app's; the page itself always fills the right.
+             SettingsSidebar(section, search, { search = it; if (it.isNotBlank() && page != Page.Home) open(Page.Home) },
+-                Modifier.width(LIST_PANE_DP.dp).fillMaxHeight(), themesOn = page == Page.KeyColors,
++                Modifier.width(LIST_PANE_DP.dp).fillMaxHeight(), brandName = keyboardName.displayName, themesOn = page == Page.KeyColors,
+                 themes = { search = ""; keyColorsFrom = Page.Home; keyColorsDark = false; open(Page.KeyColors) }) { if (it != page) { search = ""; open(it) } }
+             Box(Modifier.padding(vertical = 20.dp).width(1.dp).fillMaxHeight()
+                 .background(colorResource(R.color.ink).copy(alpha = 0.08f)))
+@@ -1533,14 +1548,14 @@ private val NAV_SECTIONS = listOf(Page.Home, Page.Dictation, Page.Keyboard, Page
+ 
+ /** Hex+ › The wide screen's sidebar: the Hex+ name, search, and the five sections with the open one on an ink capsule. */
+ @Composable private fun SettingsSidebar(current: Page, search: String, searchChange: (String) -> Unit, mod: Modifier,
+-                                        themesOn: Boolean = false, themes: () -> Unit = {}, go: (Page) -> Unit) {
++                                        brandName: String = "Hex+", themesOn: Boolean = false, themes: () -> Unit = {}, go: (Page) -> Unit) {
+     val ink = colorResource(R.color.ink)
+     Column(mod.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 12.dp, top = 18.dp, bottom = 24.dp),
+         verticalArrangement = Arrangement.spacedBy(6.dp)) {
+         Row(Modifier.heightIn(min = 48.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+             Image(painterResource(R.drawable.hex_mark), null, Modifier.size(26.dp), colorFilter = ColorFilter.tint(ink))
+             Spacer(Modifier.width(10.dp))
+-            Label(stringResource(R.string.app_name), size = 24, weight = FontWeight.SemiBold, mod = Modifier.semantics { heading() })
++            Label(brandName, size = 24, weight = FontWeight.SemiBold, mod = Modifier.semantics { heading() })
+         }
+         SettingsSearchField(search, searchChange)
+         Spacer(Modifier.height(6.dp))
+diff --git a/android/app/src/main/java/ly/anoma/hex/MainActivity.kt b/android/app/src/main/java/ly/anoma/hex/MainActivity.kt
+index 8333b17..b56a40d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/MainActivity.kt
++++ b/android/app/src/main/java/ly/anoma/hex/MainActivity.kt
+@@ -129,7 +129,8 @@ class MainActivity : ComponentActivity() {
+                 else SetupScreen(page, setup, ::go, ::askForMic,
+                     enable = { enabling = true; startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
+                     choose = { imm.showInputMethodPicker() }, model = model, download = ::downloadModel, rowAction = ::modelRowAction,
+-                    language = remember(LocalConfiguration.current) { speech.phoneLanguage })
++                    language = remember(LocalConfiguration.current) { speech.phoneLanguage },
++                    brandName = typing.keyboardName.displayName)
+             }
+         }
+     }
+@@ -207,7 +208,7 @@ internal fun HexTheme(content: @Composable () -> Unit) {
+ @Composable
+ private fun SetupScreen(page: Int, setup: Setup, go: (Int) -> Unit, ask: () -> Unit, enable: () -> Unit, choose: () -> Unit,
+                         model: ModelStore.State, download: () -> Unit, rowAction: () -> Unit,
+-                        language: PhoneLanguage) {
++                        language: PhoneLanguage, brandName: String = "Hex+") {
+     val colors = MaterialTheme.colorScheme
+     var text by remember(page) { mutableStateOf("") }
+     val keyboard = LocalSoftwareKeyboardController.current
+@@ -220,7 +221,7 @@ private fun SetupScreen(page: Int, setup: Setup, go: (Int) -> Unit, ask: () -> U
+                     } else {
+                         Icon(painterResource(R.drawable.hex_mark), null, Modifier.size(24.dp))
+                         Spacer(Modifier.width(8.dp))
+-                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
++                        Text(brandName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                     }
+                 }
+                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 8e87817..bd49c20 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -8,6 +8,9 @@ internal object WhatsNew {
+     data class Day(val date: String, val items: List<Item>)
+ 
+     val days = listOf(
++        Day("December 15, 2026", listOf(
++            Item("Keyboard name picker: choose Hex+, Glidewell, Keyloom, Foldscript, Quillbit or Fluxkey for the UI header and menu", "Settings › Keyboard › Look › Keyboard name", "KeyboardName"),
++        )),
+         Day("December 14, 2026", listOf(
+             Item("Swipe knows words you already typed in this message, even ones no dictionary has (Superwall)", "Keyboard › Swipe typing"),
+             Item("Swipe test bench: record your swipes on this phone to score swipe improvements", "Settings › Keyboard › Swipe typing › Record my swipes for testing", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 7a753a7..4860149 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -134,7 +134,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+         if (next != page) endFilter()
+         // The Clipboard page redraws in place after a hold, Pin or Clear: it keeps its scroll.
+         val again = next == Page.Clipboard && page == Page.Clipboard
+-        page = next; title(s(next.title)); body.removeAllViews(); if (!again) scrollTo(0, 0)
++        page = next; title(if (next == Page.Home) ime.feedback.keyboardName.displayName else s(next.title)); body.removeAllViews(); if (!again) scrollTo(0, 0)
+         when (next) {
+             Page.Home -> {
+                 // Hex+ › Private typing session: pauses learning, clipboard capture/previews, and AI until turned off.
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/KeyboardName.kt b/android/app/src/main/java/ly/anoma/hex/typing/KeyboardName.kt
+new file mode 100644
+index 0000000..bcbffb2
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/typing/KeyboardName.kt
+@@ -0,0 +1,19 @@
++package ly.anoma.hex.typing
++
++/** Hex+ › Settings › Keyboard › Look › Keyboard name: selectable display name shown in Hex+ UI
++ * (settings header, Hex menu, What's new) without changing applicationId, package or IME service id. */
++internal enum class KeyboardName(val displayName: String) {
++    HexPlus("Hex+"),
++    Glidewell("Glidewell"),
++    Keyloom("Keyloom"),
++    Foldscript("Foldscript"),
++    Quillbit("Quillbit"),
++    Fluxkey("Fluxkey");
++
++    companion object {
++        const val PREF = "hexPlusKeyboardName"
++
++        fun matching(raw: String?): KeyboardName =
++            entries.firstOrNull { it.name == raw || it.displayName == raw } ?: HexPlus
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 67f32ca..009cca8 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -543,6 +543,11 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         val key = pair(language, original, replacement)
+         prefs.edit().putInt(key, (prefs.getInt(key, 0) + 1).coerceAtMost(2)).apply()
+     }
++    /** Hex+ › Keyboard › Look › Keyboard name: display name shown in Hex+ UI only. */
++    var keyboardName: KeyboardName
++        get() = KeyboardName.matching(prefs.getString(KEYBOARD_NAME, null))
++        set(value) { prefs.edit().putString(KEYBOARD_NAME, value.name).apply() }
++
+     companion object {
+         const val SUGGEST_SWEAR_WORDS = "suggestSwearWords"
+         const val NUMBER_ROW = "numberRow"
+@@ -644,6 +649,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val KEY_COLOR_DARK = "hexPlusKeyColorDark"
+         const val HARDWARE_KEYBOARD = "hardwareKeyboard"
+         const val TEST_KEYBOARD_ON_HOME = "testKeyboardOnHome"
++        const val KEYBOARD_NAME = KeyboardName.PREF
+     }
+ }
+ 
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 8b56085..ff80671 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -673,7 +673,10 @@
+     <string name="hexplus_forgot_word" translatable="false">Forgot “%1$s”</string>
+     <string name="hexplus_not_learned_word" translatable="false">“%1$s” is a built-in word, not one Hex learned</string>
+     <string name="hexplus_whats_new" translatable="false">What\'s new</string>
+-    <string name="hexplus_whats_new_detail" translatable="false">Everything Hex+ added, newest first. Last update %1$s</string>
++    <string name="hexplus_whats_new_detail" translatable="false">Everything %1$s added, newest first. Last update %2$s</string>
++    <string name="hexplus_whats_new_subtitle" translatable="false">Everything %1$s added on top of Hex, newest first.</string>
++    <string name="hexplus_keyboard_name" translatable="false">Keyboard name</string>
++    <string name="hexplus_keyboard_name_detail" translatable="false">Display name shown in settings, menu and What\'s new</string>
+     <string name="hexplus_sound_volume" translatable="false">Volume</string>
+     <string name="hexplus_sound_volume_off" translatable="false">Off</string>
+     <string name="hexplus_glyph_lights" translatable="false">Glyph lights</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/typing/KeyboardNameTest.kt b/android/app/src/test/java/ly/anoma/hex/typing/KeyboardNameTest.kt
+new file mode 100644
+index 0000000..bd39bc3
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/typing/KeyboardNameTest.kt
+@@ -0,0 +1,23 @@
++package ly.anoma.hex.typing
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class KeyboardNameTest {
++    @Test fun choicesMatchSpecInOrder() {
++        assertEquals(
++            listOf("Hex+", "Glidewell", "Keyloom", "Foldscript", "Quillbit", "Fluxkey"),
++            KeyboardName.entries.map { it.displayName },
++        )
++    }
++
++    @Test fun matchingResolvesNameDisplayNameAndDefault() {
++        assertEquals(KeyboardName.HexPlus, KeyboardName.matching(null))
++        assertEquals(KeyboardName.HexPlus, KeyboardName.matching(""))
++        assertEquals(KeyboardName.HexPlus, KeyboardName.matching("Unknown"))
++        for (choice in KeyboardName.entries) {
++            assertEquals(choice, KeyboardName.matching(choice.name))
++            assertEquals(choice, KeyboardName.matching(choice.displayName))
++        }
++    }
++}
