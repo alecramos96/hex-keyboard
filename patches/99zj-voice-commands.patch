@@ -1,0 +1,80 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 3bfd928..f0c08fb 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -337,6 +337,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var glassMotion by remember(revision) { mutableStateOf(typing.glassMotion) }
+     var smartTyping by remember(revision) { mutableStateOf(typing.smartTyping) }
+     var voiceIsland by remember(revision) { mutableStateOf(typing.voiceIsland) }
++    var voiceCommands by remember(revision) { mutableStateOf(typing.voiceCommands) }
+     var glyphLights by remember(revision) { mutableStateOf(typing.glyphLights) }
+     var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
+@@ -757,6 +758,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     smartTyping) { typing.smartTyping = it; smartTyping = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_voice_island), stringResource(R.string.hexplus_voice_island_detail),
+                                     voiceIsland) { typing.voiceIsland = it; voiceIsland = it }
++                                Rule(); Toggle(stringResource(R.string.hexplus_voice_commands), stringResource(R.string.hexplus_voice_commands_detail),
++                                    voiceCommands) { typing.voiceCommands = it; voiceCommands = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_glyph_lights), stringResource(R.string.hexplus_glyph_lights_detail),
+                                     glyphLights) { typing.glyphLights = it; glyphLights = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 8be96dd..3437b46 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Voice commands undo the last dictation or request a shorter rewrite", "Settings › Keyboard", "Keyboard"),
+             Item("Dictation Island adds local rolling captions and gestures for locking, language and cancel", "Settings › Keyboard", "Keyboard"),
+             Item("Adaptive touch learns each split thumb separately and shows your local touch map", "Settings › Labs › Keyboard › Adaptive touch", "Keyboard"),
+             Item("Precision typing keeps ambiguous spellings and predicts question marks on double-space", "Settings › Keyboard", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 2b4f6ee..68dcb5d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -1478,6 +1478,16 @@ class HexKeyboard : InputMethodService() {
+      * dropped when that field is gone. With Review before inserting dictation enabled, pauses for Insert, Retry or Discard. */
+     private fun commitSpeech(text: String, heard: String, options: SpeechOptions, spokenIn: Int) {
+         val takes = field.takes(spokenIn, currentInputConnection != null, engine.secure)
++        if (takes && feedback.voiceCommands && !privateSession) {
++            when (heard.trim().trimEnd('.', '!', '?').lowercase()) {
++                "delete that" -> { engine.undoDictation(); leaveVoiceOnly(); return }
++                "make that shorter" -> if (feedback.aiActions && aiEligible()) {
++                    runAi(AiAction.Shorter)
++                    leaveVoiceOnly()
++                    return
++                }
++            }
++        }
+         if (dictationReview.shouldReview(preferences.reviewBeforeInsert, takes, view != null, bar != null, text)) {
+             val offered = dictationReview.offer(text, heard, options, spokenIn)
+             view?.showDictationReview(offered.text)
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 44457e6..d1ef81b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -437,6 +437,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         get() = prefs.getBoolean("hexPlusVoiceIsland", false)
+         set(value) { prefs.edit().putBoolean("hexPlusVoiceIsland", value).apply() }
+ 
++    var voiceCommands: Boolean
++        get() = prefs.getBoolean("hexPlusVoiceCommands", false)
++        set(value) { prefs.edit().putBoolean("hexPlusVoiceCommands", value).apply() }
++
+     var glyphLights: Boolean
+         get() = prefs.getBoolean(GLYPH_LIGHTS, true)
+         set(value) { prefs.edit().putBoolean(GLYPH_LIGHTS, value).apply() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index fbe2494..c057519 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1040,4 +1040,6 @@
+     <string name="hexplus_voice_island" translatable="false">Dictation Island</string>
+     <string name="hexplus_voice_island_detail" translatable="false">Local live captions. Swipe left to cancel, right for language, up to lock. Tap the check to finish.</string>
+     <string name="hexplus_island_locked" translatable="false">Locked · tap the check to finish</string>
++    <string name="hexplus_voice_commands" translatable="false">Voice commands</string>
++    <string name="hexplus_voice_commands_detail" translatable="false">Say “delete that” alone to undo the last dictation, or “make that shorter” for enabled AI rewriting</string>
+ </resources>
