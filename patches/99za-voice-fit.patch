@@ -1,0 +1,485 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 57bd910..e178909 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Voice mode adapts to folded and unfolded screens with theme colors, a timer and your waveform", "Keyboard › Voice mode", "Keyboard"),
+             Item("Tabletop fills the space below the hinge with a transcript, trackpad and editing controls", "Settings › Keyboard › Tabletop posture › Laptop mode", "Keyboard"),
+             Item("Field Unit combines instrument controls with an aluminum deck", "Settings › Themes", "KeyColors"),
+             Item("Phase 01 adds illuminated rails and a red accent", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 6623d4f..b6fcc44 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -833,6 +833,11 @@ class HexKeyboard : InputMethodService() {
+         if (view?.wide != wideScreen) tabletopHeight = null
+         // A keyboard attached or folded away, Android's "Show on-screen keyboard" changed, display folded/unfolded,
+         // or wallpaper/night mode updated a Dynamic color palette: rebuild before matching the navigation bar.
++        if (bar != null) {
++            val current = capture.phase
++            setInputView(inputView())
++            bar?.status(current, barText(current))
++        }
+         if (view != null && (compactShown != hardwareStrip() || view?.colored(drawnKeyColor) == false ||
+                 view?.sized(activeHeight) == false || view?.wide != wideScreen)) rebuildView()
+         else view?.tabletopChanged()
+@@ -855,13 +860,12 @@ class HexKeyboard : InputMethodService() {
+      * the keys follow a later switch, so the bar under them (Android's back and switcher) is set again to match. */
+     private fun matchNavigationBar() {
+         val w = window?.window ?: return
+-        val voiceDark = bar != null
+         val paints = view?.paints ?: KeyPaints(this, drawnKeyColor)
+         @Suppress("DEPRECATION") // Still the colour Android draws under the IME's back and switcher buttons.
+-        w.navigationBarColor = if (voiceDark) VoiceBarView.PANEL_BG else paints.background
++        w.navigationBarColor = paints.background
+         w.isNavigationBarContrastEnforced = false
+         val light = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+-        val lightBars = !voiceDark && KeyPaints.lightNavigationBar(paints.background, resources.getBoolean(R.bool.light_bars), paints.hasCustomBackground)
++        val lightBars = KeyPaints.lightNavigationBar(paints.background, resources.getBoolean(R.bool.light_bars), paints.hasCustomBackground)
+         w.insetsController?.setSystemBarsAppearance(if (lightBars) light else 0, light)
+     }
+     override fun onCreateInputView(): View = inputView()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index a17dbce..d941857 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -37,7 +37,7 @@ internal class VoiceBarView(
+     private val tap: () -> Unit,
+     private val cancel: () -> Unit,
+     val collapsed: Boolean = false,
+-    @Suppress("UNUSED_PARAMETER") paints: KeyPaints? = null,
++    private val paints: KeyPaints? = null,
+     private val ime: HexKeyboard? = null,
+     private val showKeyboard: () -> Unit = cancel,
+ ) : LinearLayout(context) {
+@@ -46,7 +46,12 @@ internal class VoiceBarView(
+     private fun px(value: Float) = value * density
+ 
+     private val audio = context.getSystemService(AudioManager::class.java)
+-    private val waveform = VoiceWaveformView(context)
++    private val waveform = HexScopeView(context, paints?.stripInk ?: KEY_INK, paints?.hexAccent?.fill ?: BAR_FILL) { true }
++    private val clock = android.widget.Chronometer(context)
++    private val sessionLabel = TextView(context)
++    private val recordingHeader = LinearLayout(context)
++    private val dictateLabel = TextView(context)
++    private val dictateIcon = ImageView(context)
+     private val statusLine = TextView(context)
+     private val idleContainer = LinearLayout(context)
+     private val recordingContainer = LinearLayout(context)
+@@ -83,7 +88,7 @@ internal class VoiceBarView(
+         layoutDirection = View.LAYOUT_DIRECTION_LTR
+         gravity = Gravity.CENTER_HORIZONTAL
+         background = GradientDrawable().apply {
+-            setColor(PANEL_BG)
++            setColor((paints?.background ?: PANEL_BG))
+             val r = px(18f)
+             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+         }
+@@ -102,8 +107,7 @@ internal class VoiceBarView(
+             insets
+         }
+ 
+-        val wide = KeySize.isWide(resources.configuration.smallestScreenWidthDp)
+-        val body = CappedColumn(context, wide).apply {
++        val body = LinearLayout(context).apply {
+             orientation = VERTICAL
+             gravity = Gravity.CENTER_HORIZONTAL
+         }
+@@ -111,7 +115,7 @@ internal class VoiceBarView(
+         // Compact optional note line (only visible for dictation errors/notes or kept dictation status).
+         statusLine.apply {
+             useInter(500)
+-            setTextColor(NOTE_INK)
++            setTextColor((paints?.stripQuiet ?: NOTE_INK))
+             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
+             maxLines = 1
+             ellipsize = TextUtils.TruncateAt.END
+@@ -140,7 +144,7 @@ internal class VoiceBarView(
+         // Hex+ › Quick style switch: the first chip names this app's dictation style; a tap moves to the next.
+         styleChip.apply {
+             gravity = Gravity.CENTER_VERTICAL; isFocusable = true; setPadding(dp(13), 0, dp(13), 0)
+-            styleLabel.apply { useInter(600); setTextColor(CHIP_INK); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f); includeFontPadding = false; maxLines = 1 }
++            styleLabel.apply { useInter(600); setTextColor((paints?.ink ?: CHIP_INK)); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f); includeFontPadding = false; maxLines = 1 }
+             addView(styleLabel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+             background = chipBackground(true)
+             styleLabel.text = "✎ " + (ime?.styleName() ?: "")
+@@ -200,11 +204,20 @@ internal class VoiceBarView(
+         val dictateBar = FrameLayout(context).apply {
+             isFocusable = true
+             contentDescription = context.getString(R.string.hexplus_voice_tap_to_talk)
+-            background = roundedPressable(BAR_FILL, BAR_PRESSED, px(14f))
++            addView(dictateLabel.apply {
++                text = context.getString(R.string.hexplus_voice_talk_now)
++                useInter(650)
++                textSize = 15f
++                maxLines = 1
++                gravity = Gravity.CENTER
++                setTextColor(paints?.hexAccent?.ink ?: BAR_INK)
++                visibility = GONE
++            }, FrameLayout.LayoutParams(-1,-1))
++            background = roundedPressable((paints?.hexAccent?.fill ?: BAR_FILL), (paints?.hexAccent?.pressed ?: BAR_PRESSED), px(14f))
+             addView(
+-                ImageView(context).apply {
++                dictateIcon.apply {
+                     setImageResource(R.drawable.ic_waveform)
+-                    imageTintList = ColorStateList.valueOf(BAR_INK)
++                    imageTintList = ColorStateList.valueOf((paints?.hexAccent?.ink ?: BAR_INK))
+                 },
+                 FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER),
+             )
+@@ -216,11 +229,11 @@ internal class VoiceBarView(
+         deleteKey.apply {
+             isFocusable = true
+             contentDescription = context.getString(R.string.keyboard_delete)
+-            background = roundedPressable(KEY_FILL, KEY_PRESSED, px(KEY_RADIUS_DP))
++            background = roundedPressable((paints?.key ?: KEY_FILL), (paints?.pressed ?: KEY_PRESSED), px(KEY_RADIUS_DP))
+             addView(
+                 ImageView(context).apply {
+                     setImageResource(R.drawable.ic_delete)
+-                    imageTintList = ColorStateList.valueOf(KEY_INK)
++                    imageTintList = ColorStateList.valueOf((paints?.ink ?: KEY_INK))
+                 },
+                 FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER),
+             )
+@@ -229,9 +242,9 @@ internal class VoiceBarView(
+         enterKey.apply {
+             isFocusable = true
+             contentDescription = context.getString(R.string.keyboard_return)
+-            background = roundedPressable(KEY_FILL, KEY_PRESSED, px(KEY_RADIUS_DP))
++            background = roundedPressable((paints?.key ?: KEY_FILL), (paints?.pressed ?: KEY_PRESSED), px(KEY_RADIUS_DP))
+             enterIcon.setImageResource(R.drawable.ic_enter)
+-            enterIcon.imageTintList = ColorStateList.valueOf(KEY_INK)
++            enterIcon.imageTintList = ColorStateList.valueOf((paints?.ink ?: KEY_INK))
+             addView(enterIcon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+             setOnClickListener {
+                 playFeedback(AudioManager.FX_KEYPRESS_RETURN, HapticRole.Enter)
+@@ -262,18 +275,18 @@ internal class VoiceBarView(
+         recordingContainer.apply {
+             orientation = HORIZONTAL
+             gravity = Gravity.CENTER_VERTICAL
+-            minimumHeight = dp(if (ime != null) CHIP_HEIGHT_DP + 12 + KEY_HEIGHT_DP else KEY_HEIGHT_DP)
++            minimumHeight = dp(KEY_HEIGHT_DP + 12)
+             visibility = GONE
+         }
+         val circle = dp(CIRCLE_DP)
+         val cancelBtn = FrameLayout(context).apply {
+             isFocusable = true
+             contentDescription = context.getString(R.string.keyboard_cancel_dictation)
+-            background = ovalPressable(CANCEL_FILL, CANCEL_PRESSED)
++            background = ovalPressable((paints?.modifier ?: CANCEL_FILL), (paints?.pressed ?: CANCEL_PRESSED))
+             addView(
+                 ImageView(context).apply {
+                     setImageResource(R.drawable.ic_cancel)
+-                    imageTintList = ColorStateList.valueOf(KEY_INK)
++                    imageTintList = ColorStateList.valueOf((paints?.ink ?: KEY_INK))
+                 },
+                 FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER),
+             )
+@@ -289,11 +302,11 @@ internal class VoiceBarView(
+         doneKey.apply {
+             isFocusable = true
+             contentDescription = context.getString(R.string.keyboard_finish_dictation)
+-            background = ovalPressable(CHECK_FILL, CHECK_PRESSED)
++            background = ovalPressable((paints?.hexAccent?.fill ?: CHECK_FILL), (paints?.hexAccent?.pressed ?: CHECK_PRESSED))
+             checkIcon.setImageResource(R.drawable.ic_check)
+-            checkIcon.imageTintList = ColorStateList.valueOf(CHECK_INK)
++            checkIcon.imageTintList = ColorStateList.valueOf((paints?.hexAccent?.ink ?: CHECK_INK))
+             addView(checkIcon, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+-            spinner.indeterminateTintList = ColorStateList.valueOf(CHECK_INK)
++            spinner.indeterminateTintList = ColorStateList.valueOf((paints?.hexAccent?.ink ?: CHECK_INK))
+             spinner.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+             spinner.visibility = GONE
+             addView(spinner, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+@@ -310,6 +323,18 @@ internal class VoiceBarView(
+         recordingContainer.addView(doneKey, LayoutParams(circle, circle))
+ 
+         body.addView(idleContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
++        recordingHeader.gravity = Gravity.CENTER
++        sessionLabel.apply {
++            setTextColor(paints?.stripInk ?: KEY_INK)
++            useInter(600)
++            textSize = 14f
++            maxLines = 1
++            ellipsize = TextUtils.TruncateAt.END
++        }
++        clock.setTextColor(paints?.stripQuiet ?: NOTE_INK)
++        recordingHeader.addView(sessionLabel,LayoutParams(-2,-2))
++        recordingHeader.addView(clock,LayoutParams(-2,-2).apply { marginStart = dp(10) })
++        body.addView(recordingHeader,LayoutParams(-1,dp(CHIP_HEIGHT_DP)))
+         body.addView(recordingContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+ 
+@@ -321,9 +346,15 @@ internal class VoiceBarView(
+ 
+     /** Updates the panel for [phase] and an optional status/error [message]. */
+     fun status(phase: SpeechPhase, message: String, note: Boolean = false) {
++        val starting = this.phase == SpeechPhase.Idle && phase != SpeechPhase.Idle
+         this.phase = phase
+         val active = phase != SpeechPhase.Idle
+         val transcribing = phase == SpeechPhase.Transcribing
++        if (starting) { clock.base = SystemClock.elapsedRealtime(); clock.start() }
++        if (!active) clock.stop()
++        recordingHeader.visibility = if (active) VISIBLE else GONE
++        sessionLabel.text = context.getString(if (transcribing) R.string.hexplus_voice_working else R.string.hexplus_voice_header)
++        doneKey.isEnabled = !transcribing
+         idleContainer.visibility = if (active) GONE else VISIBLE
+         recordingContainer.visibility = if (active) VISIBLE else GONE
+ 
+@@ -412,6 +443,25 @@ internal class VoiceBarView(
+         enterKey.contentDescription = context.getString(descRes)
+     }
+ 
++    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
++        val available = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
++        val controls = arrayOf(globeKey, keyboardKey, emojiKey, photoKey, deleteKey, enterKey)
++        val count = controls.count { it.visibility != GONE }
++        val gap = dp(if (available < dp(365)) 3 else 7)
++        val keyWidth = VoiceModeMath.controlWidth(available, count, gap, dp(82), dp(62))
++        for (i in 0 until bottomRow.childCount) {
++            val child = bottomRow.getChildAt(i)
++            val lp = child.layoutParams as LayoutParams
++            if (lp.weight == 0f) lp.width = keyWidth
++            lp.marginStart = if (i == 0 || child === deleteKey) 0 else gap
++            lp.marginEnd = if (lp.weight > 0f && ime != null) gap else 0
++        }
++        val showText = available - count * (keyWidth + gap) >= dp(170)
++        dictateLabel.visibility = if (showText) VISIBLE else GONE
++        dictateIcon.visibility = if (showText) GONE else VISIBLE
++        super.onMeasure(widthMeasureSpec,heightMeasureSpec)
++    }
++
+     override fun onAttachedToWindow() {
+         super.onAttachedToWindow()
+         requestApplyInsets()
+@@ -419,6 +469,7 @@ internal class VoiceBarView(
+ 
+     override fun onDetachedFromWindow() {
+         deleteController?.cancel(deleteKey)
++        clock.stop()
+         waveform.stopAnimation()
+         super.onDetachedFromWindow()
+     }
+@@ -439,7 +490,7 @@ internal class VoiceBarView(
+         val labelView = TextView(context).apply {
+             text = context.getString(kind.label)
+             useInter(500)
+-            setTextColor(CHIP_INK)
++            setTextColor((paints?.ink ?: CHIP_INK))
+             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
+             includeFontPadding = false
+             maxLines = 1
+@@ -469,11 +520,11 @@ internal class VoiceBarView(
+     private fun squareKey(iconRes: Int, labelRes: Int, onClick: () -> Unit): FrameLayout = FrameLayout(context).apply {
+         isFocusable = true
+         contentDescription = context.getString(labelRes)
+-        background = roundedPressable(KEY_FILL, KEY_PRESSED, px(KEY_RADIUS_DP))
++        background = roundedPressable((paints?.key ?: KEY_FILL), (paints?.pressed ?: KEY_PRESSED), px(KEY_RADIUS_DP))
+         addView(
+             ImageView(context).apply {
+                 setImageResource(iconRes)
+-                imageTintList = ColorStateList.valueOf(KEY_INK)
++                imageTintList = ColorStateList.valueOf((paints?.ink ?: KEY_INK))
+             },
+             FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER),
+         )
+@@ -490,15 +541,15 @@ internal class VoiceBarView(
+ 
+     private fun chipBackground(selected: Boolean): StateListDrawable {
+         val stroke = if (selected) maxOf(1, px(1.5f).roundToInt()) else 0
+-        val fill = if (selected) CHIP_ACTIVE_FILL else CHIP_FILL
++        val fill = if (selected) (paints?.key ?: CHIP_ACTIVE_FILL) else (paints?.modifier ?: CHIP_FILL)
+         val radius = px(17f)
+         fun pill(color: Int) = GradientDrawable().apply {
+             setColor(color)
+             cornerRadius = radius
+-            if (stroke > 0) setStroke(stroke, CHIP_OUTLINE)
++            if (stroke > 0) setStroke(stroke, (paints?.hexAccent?.fill ?: CHIP_OUTLINE))
+         }
+         return StateListDrawable().apply {
+-            addState(intArrayOf(android.R.attr.state_pressed), pill(CHIP_PRESSED))
++            addState(intArrayOf(android.R.attr.state_pressed), pill((paints?.pressed ?: CHIP_PRESSED)))
+             addState(intArrayOf(), pill(fill))
+         }
+     }
+@@ -513,132 +564,6 @@ internal class VoiceBarView(
+         addState(intArrayOf(), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) })
+     }
+ 
+-    /** Full-width thin white vertical bar waveform driven by mic level. Zero per-frame allocations. */
+-    private class VoiceWaveformView(context: Context) : View(context) {
+-        private val rawLevels = FloatArray(VoiceModeMath.HISTORY_SIZE)
+-        private val smoothLevels = FloatArray(VoiceModeMath.HISTORY_SIZE)
+-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            style = Paint.Style.FILL
+-            color = WAVE_WHITE
+-        }
+-        private val barRect = RectF()
+-        private var phase = SpeechPhase.Idle
+-        private var phaseSec = 0f
+-        private var lastFrameMs = 0L
+-        private var ticker: ValueAnimator? = null
+-
+-        fun clear() {
+-            rawLevels.fill(0f)
+-            smoothLevels.fill(0f)
+-            invalidate()
+-        }
+-
+-        fun setPhase(next: SpeechPhase) {
+-            if (phase == next) {
+-                syncTicker()
+-                return
+-            }
+-            phase = next
+-            if (phase == SpeechPhase.Idle) {
+-                phaseSec = 0f
+-                rawLevels.fill(0f)
+-                smoothLevels.fill(0f)
+-            }
+-            syncTicker()
+-            invalidate()
+-        }
+-
+-        fun push(rms: Float) {
+-            val level = HexDictationMotion.normalizeLevel(rms)
+-            rawLevels.copyInto(rawLevels, 0, 1, rawLevels.size)
+-            rawLevels[rawLevels.lastIndex] = level
+-            if (ticker == null) {
+-                syncTicker()
+-                if (ticker == null && KeyMotion.animationsEnabled()) {
+-                    rawLevels.copyInto(smoothLevels)
+-                    invalidate()
+-                }
+-            }
+-        }
+-
+-        fun stopAnimation() {
+-            ticker?.cancel()
+-            ticker = null
+-            lastFrameMs = 0L
+-        }
+-
+-        override fun onAttachedToWindow() {
+-            super.onAttachedToWindow()
+-            syncTicker()
+-        }
+-
+-        override fun onDetachedFromWindow() {
+-            stopAnimation()
+-            super.onDetachedFromWindow()
+-        }
+-
+-        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+-            super.onVisibilityChanged(changedView, visibility)
+-            if (visibility == VISIBLE) syncTicker() else stopAnimation()
+-        }
+-
+-        private fun syncTicker() {
+-            val animate = isAttachedToWindow &&
+-                visibility == VISIBLE &&
+-                HexDictationMotion.shouldAnimate(KeyMotion.animationsEnabled(), phase)
+-            if (!animate) {
+-                stopAnimation()
+-                return
+-            }
+-            if (ticker != null) return
+-            lastFrameMs = SystemClock.uptimeMillis()
+-            ticker = ValueAnimator.ofFloat(0f, 1f).apply {
+-                duration = 1000L
+-                repeatCount = ValueAnimator.INFINITE
+-                addUpdateListener {
+-                    if (!KeyMotion.animationsEnabled() || phase == SpeechPhase.Idle) {
+-                        stopAnimation()
+-                        invalidate()
+-                        return@addUpdateListener
+-                    }
+-                    val now = SystemClock.uptimeMillis()
+-                    val dt = ((now - lastFrameMs).coerceIn(0L, 100L)) / 1000f
+-                    lastFrameMs = now
+-                    phaseSec += dt
+-                    for (i in smoothLevels.indices) {
+-                        val goal = if (phase == SpeechPhase.Listening) rawLevels[i] else 0f
+-                        smoothLevels[i] = HexDictationMotion.smoothLevel(smoothLevels[i], goal, dt)
+-                    }
+-                    invalidate()
+-                }
+-                start()
+-            }
+-        }
+-
+-        override fun onDraw(canvas: Canvas) {
+-            if (width <= 0 || height <= 0) return
+-            val density = resources.displayMetrics.density
+-            val animated = HexDictationMotion.shouldAnimate(KeyMotion.animationsEnabled(), phase)
+-            if (!animated && ticker != null) stopAnimation()
+-            val transcribing = phase == SpeechPhase.Transcribing
+-            val count = VoiceModeMath.barCount(width / density)
+-            val barW = VoiceModeMath.BAR_WIDTH_DP * density
+-            val step = width.toFloat() / count
+-            val maxHalf = height * 0.44f
+-            val cy = height / 2f
+-            val radius = barW / 2f
+-
+-            for (i in 0 until count) {
+-                val frac = VoiceModeMath.barHeight(i, count, smoothLevels, animated, phaseSec, transcribing)
+-                val half = maxOf(maxHalf * frac, barW * 0.65f)
+-                val cx = (i + 0.5f) * step
+-                barRect.set(cx - barW / 2f, cy - half, cx + barW / 2f, cy + half)
+-                paint.alpha = (165 + (90 * frac).roundToInt()).coerceIn(150, 255)
+-                canvas.drawRoundRect(barRect, radius, radius, paint)
+-            }
+-        }
+-    }
+-
+     companion object {
+         const val PANEL_BG = 0xFF141416.toInt()
+         private const val CHIP_FILL = 0xFF232327.toInt()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt
+index 9ce3b05..ca345b2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt
+@@ -28,6 +28,9 @@ internal object VoiceModeMath {
+     )
+ 
+     /** Number of vertical white bars that fit inside [widthDp] at the reference pitch. */
++    fun controlWidth(available: Int, count: Int, gap: Int, reserve: Int, maximum: Int): Int =
++        if (count <= 0) 0 else ((available - reserve) / count - gap).coerceIn(0, maximum)
++
+     fun barCount(widthDp: Float): Int {
+         if (widthDp <= 0f) return MIN_BARS
+         val pitch = BAR_WIDTH_DP + BAR_GAP_DP
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index afe43b7..61c9f8d 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1017,4 +1017,7 @@
+     <string name="hexplus_desk_clear" translatable="false">Clear preview</string>
+     <string name="hexplus_desk_back" translatable="false">Backspace</string>
+     <string name="hexplus_desk_enter" translatable="false">Enter</string>
++    <string name="hexplus_voice_talk_now" translatable="false">Tap to dictate</string>
++    <string name="hexplus_voice_header" translatable="false">Listening</string>
++    <string name="hexplus_voice_working" translatable="false">Transcribing</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceFitTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceFitTest.kt
+new file mode 100644
+index 0000000..5fe2248
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceFitTest.kt
+@@ -0,0 +1,14 @@
++package ly.anoma.hex.keyboard
++import org.junit.Assert.*
++import org.junit.Test
++
++class VoiceFitTest {
++    @Test fun reserveDictationSpaceOnCoverAndInnerScreens() {
++        for (width in listOf(296,336,366,596,824,1024)) for (count in 3..6) {
++            val gap = if (width < 365) 3 else 7
++            val key = VoiceModeMath.controlWidth(width,count,gap,82,62)
++            assertTrue(width-count*(key+gap) >= 82)
++            assertTrue(key in 32..62)
++        }
++    }
++}
