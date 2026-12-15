@@ -1,0 +1,141 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index e8542fc..a657551 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Organize pinned clips into Work, Personal and Saved folders", "Keyboard › Clipboard", "Keyboard"),
+             Item("Drag a floating one-handed keyboard to your preferred position", "Settings › Keyboard", "Keyboard"),
+             Item("Screen profiles remember a separate height and width per display and orientation", "Settings › Keyboard", "Keyboard"),
+             Item("The split center console puts editing, clipboard and playback beside the microphone", "Settings › Keyboard", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardHistory.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardHistory.kt
+index afa5981..33471c9 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardHistory.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardHistory.kt
+@@ -12,7 +12,7 @@ import org.json.JSONArray
+ import org.json.JSONObject
+ 
+ /** A text Labs › Keyboard › Clipboard history keeps: what was copied, when Android says it was, and whether it is pinned. */
+-internal data class CopiedText(val text: String, val copiedAt: Long, val pinned: Boolean = false)
++internal data class CopiedText(val text: String, val copiedAt: Long, val pinned: Boolean = false, val folder: Int = 0)
+ 
+ /** Clipboard history's rules, without Android: what is kept, in which order and for how long. */
+ internal object ClipboardRules {
+@@ -42,7 +42,7 @@ internal object ClipboardRules {
+     /** [text] copied at [at]: a text kept already moves to the top and keeps its pin. */
+     fun add(items: List<CopiedText>, text: String, at: Long): List<CopiedText> {
+         val pinned = items.any { it.text == text && it.pinned }
+-        return ordered(listOf(CopiedText(text, at, pinned)) + items.filter { it.text != text })
++        return ordered(listOf(CopiedText(text, at, pinned, items.firstOrNull { it.text == text && it.pinned }?.folder ?: 0)) + items.filter { it.text != text })
+     }
+ 
+     /** What is still kept at [now]: pinned first, then the newest. An unpinned text an hour old goes, and so does one
+@@ -61,7 +61,7 @@ internal object ClipboardRules {
+     }
+ 
+     fun pin(items: List<CopiedText>, text: String, on: Boolean) =
+-        ordered(items.map { if (it.text == text) it.copy(pinned = on) else it })
++        ordered(items.map { if (it.text == text) it.copy(pinned = on, folder = if (on) it.folder else 0) else it })
+     fun delete(items: List<CopiedText>, text: String) = items.filter { it.text != text }
+     /** Clear: every unpinned text goes, pinned ones stay. */
+     fun clear(items: List<CopiedText>) = items.filter { it.pinned }
+@@ -220,6 +220,8 @@ internal object ClipboardHistory {
+     /** The copy made at [copiedAt] was tapped, dismissed or typed past: it is never offered again. */
+     @Synchronized fun offered(copiedAt: Long) { offered = maxOf(offered, copiedAt) }
+ 
++    @Synchronized fun folder(context: Context, text: String, folder: Int) =
++        update(context, items(context).map { if (it.pinned && it.text == text) it.copy(folder = folder.coerceIn(0,3)) else it })
+     @Synchronized fun pin(context: Context, text: String, on: Boolean) =
+         update(context, ClipboardRules.pin(items(context), text, on))
+     @Synchronized fun delete(context: Context, text: String) = update(context, ClipboardRules.delete(items(context), text))
+@@ -241,7 +243,7 @@ internal object ClipboardHistory {
+         val json = JSONObject(String(file(context).readFully()))
+         seen = json.optLong("seen")
+         val list = json.getJSONArray("items")
+-        List(list.length()) { i -> list.getJSONObject(i).let { CopiedText(it.getString("text"), it.getLong("at"), it.optBoolean("pinned")) } }
++        List(list.length()) { i -> list.getJSONObject(i).let { CopiedText(it.getString("text"), it.getLong("at"), it.optBoolean("pinned"), it.optInt("folder").coerceIn(0,3)) } }
+     }.getOrDefault(emptyList())
+ 
+     private fun write(context: Context) {
+@@ -250,7 +252,7 @@ internal object ClipboardHistory {
+ 
+     private fun writeSnapshot(target: File, snapshot: Snapshot) {
+         val json = JSONObject().put("seen", snapshot.seen).put("items", JSONArray().apply {
+-            snapshot.items.forEach { put(JSONObject().put("text", it.text).put("at", it.copiedAt).put("pinned", it.pinned)) }
++            snapshot.items.forEach { put(JSONObject().put("text", it.text).put("at", it.copiedAt).put("pinned", it.pinned).put("folder", it.folder)) }
+         })
+         val bytes = json.toString().toByteArray()
+         val f = AtomicFile(target)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
+index 24dc7fd..5ee2fcc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ClipboardPage.kt
+@@ -35,10 +35,24 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+     private fun s(id: Int) = context.getString(id)
+     private fun color(id: Int) = context.getColor(id)
+ 
++    private var folder = 0
++    private val folders = listOf(R.string.hexplus_folder_all, R.string.hexplus_folder_work,
++        R.string.hexplus_folder_personal, R.string.hexplus_folder_saved)
++
++    private fun folderBar(active: Int, change: (Int) -> Unit) = android.widget.HorizontalScrollView(context).apply {
++        isHorizontalScrollBarEnabled = false
++        val row = LinearLayout(context)
++        folders.forEachIndexed { index, id ->
++            row.addView(actionText((if (index == active) "✓ " else "") + s(id)) { change(index) },
++                LinearLayout.LayoutParams(-2,dp(44f)))
++        }
++        addView(row)
++    }
++
+     fun fill() {
+         // Hex+ › Clipboard search: a query shows only the texts holding every word of it, screenshots aside.
+         val query = filter()
+-        if (query.isBlank()) screenshots()
++        if (query.isBlank() && folder == 0) screenshots()
+         val all = ClipboardHistory.items(context)
+         if (all.isEmpty()) {
+             body.addView(text(s(R.string.keyboard_clipboard_empty), 14f, 450, R.color.quiet).apply {
+@@ -47,7 +61,10 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+             return
+         }
+         search?.let { body.addView(it(), LinearLayout.LayoutParams(-1, -2)) }
+-        val items = MenuFilter.filter(all, query) { listOf(it.text) }
++        if (all.any { it.pinned }) body.addView(folderBar(folder) {
++            folder = it; holding = null; redraw()
++        }) else folder = 0
++        val items = MenuFilter.filter(all.filter { folder == 0 || it.pinned && it.folder == folder }, query) { listOf(it.text) }
+         // While the keys type the query, the results keep the little room there is.
+         if (!typing()) header(all.count { !it.pinned })
+         if (items.isEmpty()) body.addView(text(s(R.string.hexplus_menu_search_none), 14f, 450, R.color.quiet).apply {
+@@ -179,6 +196,14 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
+             tile.addView(View(context).apply { setBackgroundColor(color(R.color.rule)) },
+                 LinearLayout.LayoutParams(-1, maxOf(1, dp(0.5f))).apply { marginStart = dp(12f); marginEnd = dp(12f) })
+             smartActions(item.text)?.let { tile.addView(it, LinearLayout.LayoutParams(-1, -2)) }
++            if (item.pinned) {
++                tile.addView(text(s(R.string.hexplus_folder_hint),12f,500,R.color.quiet))
++                tile.addView(folderBar(item.folder) {
++                    ClipboardHistory.folder(context,item.text,it)
++                    holding = null
++                    redraw()
++                })
++            }
+             tile.addView(actions, LinearLayout.LayoutParams(-1, -2))
+             // A tile held near the bottom scrolls up so Pin, Delete and Cancel are in view.
+             tile.post { tile.requestRectangleOnScreen(Rect(0, 0, tile.width, tile.height)) }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index d294b1c..7afbe48 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1079,4 +1079,9 @@
+     <string name="hexplus_floating_keys" translatable="false">Floating keyboard</string>
+     <string name="hexplus_floating_keys_detail" translatable="false">Drag the top handle to position a compact keyboard. Each screen and orientation remembers its position.</string>
+     <string name="hexplus_float_handle" translatable="false">Drag to move keyboard</string>
++    <string name="hexplus_folder_all" translatable="false">All</string>
++    <string name="hexplus_folder_work" translatable="false">Work</string>
++    <string name="hexplus_folder_personal" translatable="false">Personal</string>
++    <string name="hexplus_folder_saved" translatable="false">Saved</string>
++    <string name="hexplus_folder_hint" translatable="false">Move pinned clip</string>
+ </resources>

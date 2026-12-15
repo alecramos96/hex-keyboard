@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zo-folders — Organize pinned clips into Work, Personal and Saved folders. Keyboard › Clipboard.
 - 2026-12-15, Astra: 99zn-floating — Drag a floating one-handed keyboard to your preferred position. Settings › Keyboard.
 - 2026-12-15, Astra: 99zm-profiles — Screen profiles remember a separate height and width per display and orientation. Settings › Keyboard.
 - 2026-12-15, Astra: 99zl-console — The split center console puts editing, clipboard and playback beside the microphone. Settings › Keyboard.
