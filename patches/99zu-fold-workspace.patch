@@ -1,0 +1,230 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index dea29a6..1bb7451 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Split keyboards gain Edit, Write and Media tabs with draggable cursor keys", "Settings › Keyboard › Center console", "Keyboard"),
+             Item("Chat adds a prompt preview, hands-free dictation and formatting tools", "Tabletop › Laptop mode › Chat", "Keyboard"),
+             Item("Hold Space for the radial Command Center with dictation, editing and shortcuts", "Settings › Keyboard", "Keyboard"),
+             Item("Swipe up on an assigned letter to trigger its hotkey", "Settings › Keyboard", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
+index 0e9f0ca..27a070f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
+@@ -10,6 +10,8 @@ import android.view.Gravity
+ import android.view.MotionEvent
+ import android.view.View
+ import android.view.ViewConfiguration
++import android.widget.LinearLayout
++import android.view.KeyEvent
+ import android.widget.FrameLayout
+ import android.widget.ImageView
+ import android.widget.TextView
+@@ -21,6 +23,9 @@ import kotlin.math.roundToInt
+ 
+ /** Hex+ › Split dictation stage: pure geometry, visibility and button sizing for the split keyboard's centre gap. */
+ internal object SplitDictationStageLayout {
++    /** Four 52dp controls with gutters, two rows around the 56dp microphone. */
++    fun expanded(widthDp: Float, heightDp: Float) = widthDp >= 224f && heightDp >= 166f
++
+     /** Minimum raw split gap width in dp required to show the dictation stage. */
+     const val MIN_GAP_DP = 96f
+     /** Minimum usable stage height in dp required to show the dictation stage. */
+@@ -157,10 +162,118 @@ internal class SplitDictationStageView(
+         audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,code))
+     }
+ 
++    private val tabs = LinearLayout(context)
++    private val actions = LinearLayout(context)
++    private val arrows = ArrayList<TextView>()
++    private var page = 0
++    private fun chip(label: Int, glyph: String? = null, run: () -> Unit) = TextView(context).apply {
++        text = glyph ?: context.getString(label)
++        contentDescription = context.getString(label)
++        gravity = Gravity.CENTER
++        maxLines = 1
++        isFocusable = true
++        useInter(600)
++        setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (glyph == null) 12f else 19f)
++        setTextColor(paints.stripInk)
++        background = cardPressable(paints.stripWell, paints.stripPressed, dp(15).toFloat(), paints.keyStroke)
++        setOnClickListener {
++            if (phase == SpeechPhase.Idle && !ime.engine.secure && !ime.privateSession) {
++                flushRollover()
++                run()
++            }
++        }
++    }
++    private fun LinearLayout.slot(button: TextView) {
++        addView(button, LinearLayout.LayoutParams(0,-1,1f).apply { if (childCount > 0) marginStart = dp(5) })
++    }
++    private fun displayPage(index: Int) {
++        page = index
++        for (i in 0 until tabs.childCount) {
++            val tab = tabs.getChildAt(i) as TextView
++            tab.isSelected = i == page
++            tab.setTextColor(if (tab.isSelected) paints.hexAccent.ink else paints.stripInk)
++            tab.background = cardPressable(if (tab.isSelected) paints.hexAccent.fill else paints.stripTonal,
++                paints.stripPressed, dp(21).toFloat(), paints.keyStroke)
++        }
++        actions.removeAllViews()
++        when (page) {
++            0 -> {
++                actions.slot(chip(R.string.hexplus_fold_select, "All") { ime.editAction(android.R.id.selectAll) })
++                actions.slot(chip(R.string.hexplus_fold_copy) { ime.editAction(android.R.id.copy) })
++                actions.slot(chip(R.string.hexplus_chat_paste) { ime.pasteClipboard() })
++                actions.slot(chip(R.string.hexplus_fold_pad) { host.openEditPad() })
++            }
++            1 -> {
++                actions.slot(chip(R.string.hexplus_console_clip) { host.openClipboard() })
++                actions.slot(chip(R.string.hexplus_fold_snips) { host.openSnippets() })
++                actions.slot(chip(R.string.hexplus_fold_list) { ime.pasteCopied("\n• ") })
++                actions.slot(chip(R.string.hexplus_fold_line) { ime.pasteCopied("\n") })
++            }
++            else -> {
++                actions.slot(chip(R.string.hexplus_fold_prev,"|◀") { media(KeyEvent.KEYCODE_MEDIA_PREVIOUS) })
++                actions.slot(chip(R.string.hexplus_console_play,"▶Ⅱ") { media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) })
++                actions.slot(chip(R.string.hexplus_console_next,"▶|") { media(KeyEvent.KEYCODE_MEDIA_NEXT) })
++                actions.slot(chip(R.string.hexplus_fold_tools) { host.openWheel() })
++            }
++        }
++    }
++
++    @android.annotation.SuppressLint("ClickableViewAccessibility")
++    private fun arrow(left: Boolean) {
++        val key = chip(if (left) R.string.hexplus_fold_cursor_left else R.string.hexplus_fold_cursor_right,
++            if (left) "←" else "→") {
++            ime.profileKey(if (left) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT)
++        }
++        var start = 0f
++        var moved = false
++        var slide: CursorSlide? = null
++        key.setOnTouchListener { v, e ->
++            when (e.actionMasked) {
++                MotionEvent.ACTION_DOWN -> {
++                    flushRollover()
++                    start = e.x
++                    moved = false
++                    v.isPressed = true
++                    slide = ime.engine.cursorSlide()
++                }
++                MotionEvent.ACTION_POINTER_DOWN -> { moved = true; slide?.setSelecting(true) }
++                MotionEvent.ACTION_MOVE -> {
++                    if (kotlin.math.abs(e.x - start) > slop) moved = true
++                    if (moved) slide?.moveTo(((e.x - start) / dp(9)).toInt())
++                }
++                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
++                    v.isPressed = false
++                    slide = null
++                    if (!moved && e.actionMasked == MotionEvent.ACTION_UP) v.performClick()
++                }
++            }
++            true
++        }
++        arrows.add(key)
++        addView(key, LayoutParams(dp(56),dp(48),Gravity.CENTER_VERTICAL or if (left) Gravity.START else Gravity.END))
++    }
++
+     private fun updateConsole() {
+         val show = ime.feedback.foldConsole && phase == SpeechPhase.Idle && !ime.engine.secure &&
+             !ime.privateSession && measuredWidth >= dp(100) && measuredHeight >= dp(160)
+-        console.forEach { it.visibility = if (show) VISIBLE else GONE }
++        val expanded = show && SplitDictationStageLayout.expanded(measuredWidth / density, measuredHeight / density)
++        console.forEach { it.visibility = if (show && !expanded) VISIBLE else GONE }
++        val mode = if (expanded) VISIBLE else GONE
++        tabs.visibility = mode
++        actions.visibility = mode
++        for (arrow in arrows) arrow.visibility = mode
++    }
++
++    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
++        val w = MeasureSpec.getSize(widthMeasureSpec)
++        val inset = ((w - dp(288)) / 2).coerceAtLeast(0)
++        for (row in listOf(tabs, actions)) row.setPadding(inset, 0, inset, 0)
++        for (key in arrows) (key.layoutParams as LayoutParams).apply {
++            marginStart = inset
++            marginEnd = inset
++            width = ((w - 2 * inset - dp(84)) / 2).coerceAtLeast(dp(48))
++        }
++        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+     }
+ 
+     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+@@ -235,6 +348,14 @@ internal class SplitDictationStageView(
+         })
+         addView(stageCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+ 
++        addView(tabs, LayoutParams(-1,dp(44),Gravity.TOP or Gravity.CENTER_HORIZONTAL))
++        addView(actions, LayoutParams(-1,dp(46),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
++        for ((index, label) in listOf(R.string.hexplus_console_edit,R.string.hexplus_fold_write,R.string.hexplus_fold_media).withIndex()) {
++            tabs.slot(chip(label) { displayPage(index) })
++        }
++        displayPage(0)
++        arrow(true)
++        arrow(false)
+         addConsoleButton(R.string.hexplus_console_clip,null,Gravity.TOP or Gravity.START) { host.openClipboard() }
+         addConsoleButton(R.string.hexplus_console_edit,null,Gravity.TOP or Gravity.END) { host.openEditPad() }
+         addConsoleButton(R.string.hexplus_console_play,"▶Ⅱ",Gravity.BOTTOM or Gravity.START) { media(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index b7bd214..b0f1839 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -442,7 +442,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         set(value) { prefs.edit().putBoolean("hexPlusVoiceCommands", value).apply() }
+ 
+     var foldConsole: Boolean
+-        get() = prefs.getBoolean("hexPlusFoldConsole", false)
++        get() = prefs.getBoolean("hexPlusFoldConsole", splitDictationStage)
+         set(value) { prefs.edit().putBoolean("hexPlusFoldConsole", value).apply() }
+ 
+     fun profileWidth(slot: String): UnfoldedWidth? =
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 455dd8e..bd6d479 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1064,7 +1064,7 @@
+     <string name="hexplus_studio_sound" translatable="false">Click</string>
+     <string name="hexplus_studio_haptics" translatable="false">Haptics</string>
+     <string name="hexplus_fold_console" translatable="false">Center console</string>
+-    <string name="hexplus_fold_console_detail" translatable="false">Clipboard, editing and media controls around the microphone in wide split layouts</string>
++    <string name="hexplus_fold_console_detail" translatable="false">Edit, Write and Media tabs in wide split layouts. Tap arrows to step, drag to move, add a finger to select.</string>
+     <string name="hexplus_console_clip" translatable="false">Clips</string>
+     <string name="hexplus_console_edit" translatable="false">Edit</string>
+     <string name="hexplus_console_play" translatable="false">Play or pause media</string>
+@@ -1115,4 +1115,16 @@
+     <string name="hexplus_chat_lock" translatable="false">Hands-free</string>
+     <string name="hexplus_chat_stop" translatable="false">Finish</string>
+     <string name="hexplus_chat_preview" translatable="false">Draft near cursor</string>
++    <string name="hexplus_fold_write" translatable="false">Write</string>
++    <string name="hexplus_fold_media" translatable="false">Media</string>
++    <string name="hexplus_fold_select" translatable="false">Select all</string>
++    <string name="hexplus_fold_copy" translatable="false">Copy</string>
++    <string name="hexplus_fold_cursor_left" translatable="false">Move left or drag to move the cursor. Add a finger to select.</string>
++    <string name="hexplus_fold_cursor_right" translatable="false">Move right or drag to move the cursor. Add a finger to select.</string>
++    <string name="hexplus_fold_snips" translatable="false">Snips</string>
++    <string name="hexplus_fold_prev" translatable="false">Previous track</string>
++    <string name="hexplus_fold_tools" translatable="false">Tools</string>
++    <string name="hexplus_fold_line" translatable="false">Line</string>
++    <string name="hexplus_fold_list" translatable="false">List</string>
++    <string name="hexplus_fold_pad" translatable="false">Pad</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+index 26cee0a..1cede78 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+@@ -3,6 +3,12 @@ import org.junit.Assert.assertEquals
+ import org.junit.Test
+ 
+ class DeskTest {
++    @Test fun splitConsoleKeepsMicAndTouchTargetsClear() {
++        assertEquals(false, SplitDictationStageLayout.expanded(223f,240f))
++        assertEquals(false, SplitDictationStageLayout.expanded(320f,165f))
++        assertEquals(true, SplitDictationStageLayout.expanded(224f,166f))
++        assertEquals(true, SplitDictationStageLayout.expanded(300f,210f))
++    }
+     @Test fun extraSpaceStaysBelowCrease() {
+         assertEquals(180, TabletopPosture.deckExtra(200,220,380))
+         assertEquals(0, TabletopPosture.deckExtra(200,220,150))
