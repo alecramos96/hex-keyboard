@@ -1,0 +1,133 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 89cad12..c1e472e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -362,7 +362,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var unfoldedWidth by remember(revision) { mutableStateOf(typing.unfoldedWidth) }
+     val splitHalfDp = remember(revision) { typing.splitHalfDp }
+     val expressiveShapes = remember(revision) { typing.expressiveShapes }
+-    val refinedSpacing = remember(revision) { typing.refinedSpacing }
++    val nightMode = ly.anoma.hex.keyboard.DayNightColors.night(LocalConfiguration.current.uiMode)
++    val refinedSpacing = remember(revision, nightMode) { typing.spacingFor(typing.drawnKeyColor(nightMode)) }
+     val tabletopPosture = remember(revision) { typing.tabletopPosture }
+     val actionRow = remember(revision) { typing.actionRow }
+     val actionRowItems = remember(revision) { typing.actionRowItems }
+diff --git a/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt b/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt
+index a950294..d049039 100644
+--- a/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt
++++ b/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt
+@@ -72,7 +72,8 @@ private fun tryoutBoard(base: Context, color: KeyColor, dark: Boolean, split: Bo
+     })
+     val paints = KeyPaints(context, color)
+     val caps = KeyCaps(context, paints, 47f, { false })
+-    val gap = (2 * context.resources.displayMetrics.density).roundToInt()
++    val refined = ly.anoma.hex.typing.TypingPreferences(base).spacingFor(color)
++    val gap = ((if (refined) 2f else 2.67f) * context.resources.displayMetrics.density).roundToInt()
+     val board = LinearLayout(context).apply {
+         orientation = LinearLayout.VERTICAL
+         background = IndustrialThemes.boardDrawable(context, paints.boardPattern)
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index d3dd73c..334f708 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Refined key spacing now honors your choice on Keyloom and Quillbit", "Settings › Keyboard › Look", "Keyboard"),
+             Item("Try typing in Light, Dark and split previews without changing your theme", "Settings › Themes", "KeyColors"),
+             Item("Ion Green layers translucent green keycaps over a circuit board with bright lime edges", "Settings › Themes", "KeyColors"),
+             Item("Studio Dial adds raised studio keys with blue Shift, yellow Delete and orange Return", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 5f450d1..d3dc4df 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -964,7 +964,7 @@ class HexKeyboard : InputMethodService() {
+     /** Hex+ › Refined key spacing changed: rebuild the keyboard at once unless a dictation is running. */
+     private fun respace() {
+         val old = view ?: return
+-        if (old.spaced(feedback.refinedSpacing) || capture.phase != SpeechPhase.Idle) return
++        if (old.spaced(feedback.spacingFor(drawnKeyColor)) || capture.phase != SpeechPhase.Idle) return
+         rebuildView()
+     }
+ 
+@@ -1041,7 +1041,7 @@ class HexKeyboard : InputMethodService() {
+         // Settings › Keyboard › Height or Labs › Keyboard › Key colors changed while a dictation ran: the new keys
+         // now, before they show. Labs › Keyboard › Hardware keyboard's lab may have changed too: the strip or the keys.
+         if (view?.sized(activeHeight) == false || view?.wide != wideScreen || view?.colored(drawnKeyColor) == false ||
+-            view?.shaped(feedback.expressiveShapes) == false || view?.spaced(feedback.refinedSpacing) == false ||
++            view?.shaped(feedback.expressiveShapes) == false || view?.spaced(feedback.spacingFor(drawnKeyColor)) == false ||
+             (view != null && (view?.unfolded != activeUnfoldedWidth || view?.splitHalfDp != feedback.splitHalfDp)) ||
+             (view != null && view?.compact != hardwareStrip())) {
+             setInputView(inputView())
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index bcc23c6..a2b7ef6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -83,6 +83,9 @@ internal enum class KeyColor(val key: String, val label: Int, val keys: KeyColor
+         functionHeldFill = 0x9B5763, bubbleFill = 0x7C3B47, accentSelectFill = 0x9B5763, actionFill = 0xBC4059,
+         actionPressedFill = 0x9E354A));
+ 
++    fun refinedSpacing(override: Boolean?): Boolean =
++        override ?: (this != Keyloom && this != Quillbit)
++
+     companion object {
+         fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Automatic
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index bedb584..9574cca 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -47,8 +47,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** Hex+ › Keyboard › Expressive key shapes as these keys were built: another choice builds a new view. */
+     val expressiveShapes = ime.feedback.expressiveShapes
+     /** Hex+ › Keyboard › Refined key spacing as these keys were built: another choice builds a new view. */
+-    private fun useRefinedSpacing(enabled: Boolean) = enabled && paints.color != KeyColor.Keyloom && paints.color != KeyColor.Quillbit
+-    val refinedSpacing = useRefinedSpacing(ime.feedback.refinedSpacing)
++    val refinedSpacing = ime.feedback.spacingFor(paints.color)
+     /** Hex+ › Keyboard › Unfolded width and Split half width as these keys were built: another choice builds a new view. */
+     private val unfoldedChoice = ime.activeUnfoldedWidth
+     val unfolded: UnfoldedWidth get() = unfoldedChoice
+@@ -198,7 +197,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun sized(height: KeyboardHeight) = size.height == height
+     fun colored(color: KeyColor) = paints.matches(context, color)
+     fun shaped(expressive: Boolean) = expressiveShapes == expressive
+-    fun spaced(refined: Boolean) = refinedSpacing == useRefinedSpacing(refined)
++    fun spaced(refined: Boolean) = refinedSpacing == refined
+ 
+     override fun showPage(page: KeyboardPage) {
+         keys.showPage(page)
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 009cca8..19c07b0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -368,6 +368,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         get() = prefs.getBoolean(EXPRESSIVE_SHAPES, true)
+         set(value) { prefs.edit().putBoolean(EXPRESSIVE_SHAPES, value).apply() }
+     /** Hex+ › Keyboard › Refined key spacing: 4 dp horizontal gaps, 4 dp outer margins, 8 dp vertical gaps on normal portrait keys. On by default. */
++    fun spacingFor(color: KeyColor) = color.refinedSpacing(if (prefs.contains(REFINED_SPACING)) refinedSpacing else null)
++
+     var refinedSpacing: Boolean
+         get() = prefs.getBoolean(REFINED_SPACING, true)
+         set(value) { prefs.edit().putBoolean(REFINED_SPACING, value).apply() }
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyColorsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyColorsTest.kt
+index 724acb0..e6bc698 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyColorsTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyColorsTest.kt
+@@ -10,6 +10,16 @@ import org.junit.Assert.assertTrue
+ import org.junit.Test
+ 
+ class KeyColorsTest {
++    @Test fun explicitSpacingWinsOverThemeDefaults() {
++        assertFalse(KeyColor.Keyloom.refinedSpacing(null))
++        assertFalse(KeyColor.Quillbit.refinedSpacing(null))
++        assertTrue(KeyColor.Glidewell.refinedSpacing(null))
++        for (color in KeyColor.entries) {
++            assertTrue(color.refinedSpacing(true))
++            assertFalse(color.refinedSpacing(false))
++        }
++    }
++
+     @Test
+     fun dynamicColorResolvesAndExistingThemesRemainIntact() {
+         assertEquals(KeyColor.Dynamic, KeyColor.of("dynamic"))
