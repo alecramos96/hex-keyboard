@@ -1,0 +1,116 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index d6752a0..095c6ad 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -342,6 +342,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var floatingKeys by remember(revision) { mutableStateOf(typing.floatingKeys) }
+     var inlineMath by remember(revision) { mutableStateOf(typing.inlineMath) }
+     var smartDetails by remember(revision) { mutableStateOf(typing.smartDetails) }
++    var flickHotkeys by remember(revision) { mutableStateOf(typing.flickHotkeys) }
+     var glyphLights by remember(revision) { mutableStateOf(typing.glyphLights) }
+     var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
+@@ -774,6 +775,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     inlineMath) { typing.inlineMath = it; inlineMath = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_smart_details), stringResource(R.string.hexplus_smart_details_detail),
+                                     smartDetails) { typing.smartDetails = it; smartDetails = it }
++                                Rule(); Toggle(stringResource(R.string.hexplus_flick_hotkeys), stringResource(R.string.hexplus_flick_hotkeys_detail),
++                                    flickHotkeys) { typing.flickHotkeys = it; flickHotkeys = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_glyph_lights), stringResource(R.string.hexplus_glyph_lights_detail),
+                                     glyphLights) { typing.glyphLights = it; glyphLights = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 0ac4c60..9dc7619 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Swipe up on an assigned letter to trigger its hotkey", "Settings › Keyboard", "Keyboard"),
+             Item("Insert your Email or Address snippet with @@ or ## followed by Space", "Settings › Keyboard", "Keyboard"),
+             Item("Type an expression ending in = to see a calculator suggestion", "Settings › Keyboard", "Keyboard"),
+             Item("Organize pinned clips into Work, Personal and Saved folders", "Keyboard › Clipboard", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index b9fed97..61d7fe8 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -1272,6 +1272,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         var activePointer = MotionEvent.INVALID_POINTER_ID
+         var downX = 0f
+         var downY = 0f
++        var upward: ResolvedHotkey? = null
+         var flickGesture: KeyFlickGesture? = null
+         var flickSymbol: String? = null
+         var flickCommittedShown = false
+@@ -1294,6 +1295,16 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+         }
+         fun liftPointer(v: View, e: MotionEvent) {
+             when {
++                upward != null && k.isPressed && !searching && !ime.engine.secure -> {
++                    val action = upward
++                    upward = null
++                    clearFlick()
++                    roll.up(k)
++                    k.isPressed = false
++                    clearCallout()
++                    done()
++                    if (action != null) runHotkey(action)
++                }
+                 talkingKey === k -> { talkingKey = null; clearFlick(); v.isPressed = false; ime.finishSpeech(); done() }
+                 swipes && strokeKey === k && swipe != null -> { clearFlick(); roll.up(k); strokeMoved(k, e); finishSwipe(); done() }
+                 else -> { if (strokeKey === k) forgetStroke(); if (roll.up(k) && finish()) k.typedOnLift() }
+@@ -1331,6 +1342,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                     val shown = preview()
+                     if (shown != null && ime.feedback.popups && ime.previewAllowed) feedback.present(k.face, listOf(shown))
+                     val options = holds()
++                    upward = null
+                     val assignedHotkey = if (e.actionMasked == MotionEvent.ACTION_DOWN) hotkey() else null
+                     if (e.actionMasked == MotionEvent.ACTION_DOWN && talks()) {
+                         // The hold starts a dictation; the key leaves the rollover, so other keys type around it.
+@@ -1375,6 +1387,19 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                         pendingTalk?.let(::removeCallbacks); pendingTalk = null
+                         pendingHotkey?.let(::removeCallbacks); pendingHotkey = null
+                     }
++                    if (ime.feedback.flickHotkeys && swipe == null && !feedback.choosing && !searching &&
++                        k.isPressed && e.pointerCount == 1 && !ime.engine.secure && downY - y > density*20f &&
++                        kotlin.math.abs(x-downX) < density*10f) {
++                        val action = hotkey()
++                        if (action != null) {
++                            upward = action
++                            if (strokeKey === k) forgetStroke()
++                            clearFlick()
++                            clearCallout()
++                            return@setOnTouchListener true
++                        }
++                    }
++                    upward = null
+                     val fg = flickGesture
+                     val flickState = if (fg != null && v.isPressed && swipe == null) fg.move(x, y, feedback.choosing)
+                         else KeyFlickGesture.State.Cancelled
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index e87f125..659a13b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -466,6 +466,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         get() = prefs.getBoolean("hexPlusSmartDetails", false)
+         set(value) { prefs.edit().putBoolean("hexPlusSmartDetails", value).apply() }
+ 
++    var flickHotkeys: Boolean
++        get() = prefs.getBoolean("hexPlusFlickHotkeys", false)
++        set(value) { prefs.edit().putBoolean("hexPlusFlickHotkeys", value).apply() }
++
+     var glyphLights: Boolean
+         get() = prefs.getBoolean(GLYPH_LIGHTS, true)
+         set(value) { prefs.edit().putBoolean(GLYPH_LIGHTS, value).apply() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 7f7bc29..b3142bb 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1088,4 +1088,6 @@
+     <string name="hexplus_inline_math_detail" translatable="false">End an expression with = and tap the result to insert it</string>
+     <string name="hexplus_smart_details" translatable="false">Personal details</string>
+     <string name="hexplus_smart_details_detail" translatable="false">Type @@ or ## then Space to insert your Email or Address snippet. Uses only snippets you create.</string>
++    <string name="hexplus_flick_hotkeys" translatable="false">Swipe up for shortcuts</string>
++    <string name="hexplus_flick_hotkeys_detail" translatable="false">Swipe straight up on a letter with an assigned hotkey to run its shortcut</string>
+ </resources>
