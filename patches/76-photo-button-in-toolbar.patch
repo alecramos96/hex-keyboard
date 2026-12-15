@@ -162,7 +162,7 @@ index b882a5a..5791d93 100644
 +        const val PHOTO_TOOL = "hexPlusPhotoTool"
          const val HEIGHT = "keyboardHeight"
          const val HOLD_DELAY = "holdDelay"
-         const val HEX_KEY_LEFT = "hexKeyLeft"
+         const val HOLD_DELAY_CUSTOM = "holdDelayCustom"
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
 index b96b93f..8e894aa 100644
 --- a/android/app/src/main/res/values/strings.xml

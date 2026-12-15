@@ -751,7 +751,7 @@ index e36626c..834b811 100644
 +        const val EMOJI_SHORTCODES = "hexPlusEmojiShortcodes"
          const val HEIGHT = "keyboardHeight"
          const val HOLD_DELAY = "holdDelay"
-         const val HEX_KEY_LEFT = "hexKeyLeft"
+         const val HOLD_DELAY_CUSTOM = "holdDelayCustom"
 diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt
 index 5d24566..c0fa5c3 100644
 --- a/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt

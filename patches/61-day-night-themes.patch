@@ -53,7 +53,7 @@ index a6aa2a376..7d3887454 100644
 +                            }
                          }
                      }
-                     Page.HoldDelays -> Card {
+                     Page.HoldDelays -> HoldDelayPage(typing, revision, holdDelay) { open(Page.Labs) }
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
 index c1b058d57..5d48401ec 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt

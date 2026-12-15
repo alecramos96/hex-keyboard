@@ -423,7 +423,7 @@ index 275382645..630224626 100644
 +                            tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics, role = HapticRole.Layout)
 +                            runHotkey(assignedHotkey)
 +                        }
-+                        postDelayed(pendingHotkey!!, ime.feedback.holdDelay.millis)
++                        postDelayed(pendingHotkey!!, ime.feedback.holdKeysMillis)
                      } else if (options.firstOrNull().isNullOrEmpty().not()) {
                          pendingAccents = Runnable {
                              if (!v.isPressed) return@Runnable

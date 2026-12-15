@@ -174,13 +174,13 @@ index 917a63943..1688782df 100644
                      }
 -                    v.isPressed = true; cursorSlide = null; spaceGesture.down(x, y, e.eventTime)
 -                    spacePoint = KeyPoint((v.left + x).toDouble(), (bottom.top - rows.top + y).toDouble())
--                    if (!searching) postDelayed(holdSpace, ime.feedback.holdDelay.space(ViewConfiguration.getLongPressTimeout().toLong()))
+-                    if (!searching) postDelayed(holdSpace, ime.feedback.holdSpaceMillis(ViewConfiguration.getLongPressTimeout().toLong()))
 +                    v.isPressed = true
 +                    if (!talkingSpace) {
 +                        activeSpaceKey = v
 +                        cursorSlide = null
 +                        spaceGesture.down(x, y, e.eventTime)
-+                        if (!searching) postDelayed(holdSpace, ime.feedback.holdDelay.space(ViewConfiguration.getLongPressTimeout().toLong()))
++                        if (!searching) postDelayed(holdSpace, ime.feedback.holdSpaceMillis(ViewConfiguration.getLongPressTimeout().toLong()))
 +                    }
 +                    spacePoint = unsplitPoint((v.left + x).toDouble(), (bottom.top - rows.top + y).toDouble())
                  }

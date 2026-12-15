@@ -22,7 +22,7 @@ index 98d55dfcd..01492cb56 100644
 +                            Entry(stringResource(it.label), note, value = if (it == keyColor) "✓" else "", action = { typing.keyColor = it; open(Page.Labs) })
                          }
                      }
-                     Page.HoldDelays -> Card {
+                     Page.HoldDelays -> HoldDelayPage(typing, revision, holdDelay) { open(Page.Labs) }
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
 index 10db1c7b4..967aa9c82 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt

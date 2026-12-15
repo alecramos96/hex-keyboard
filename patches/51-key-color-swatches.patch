@@ -11,7 +11,7 @@ index 00d8d46cb..8bb10a176 100644
 +                            KeyColorEntry(it, stringResource(it.label), note, it == keyColor) { typing.keyColor = it; open(Page.Labs) }
                          }
                      }
-                     Page.HoldDelays -> Card {
+                     Page.HoldDelays -> HoldDelayPage(typing, revision, holdDelay) { open(Page.Labs) }
 diff --git a/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt b/android/app/src/main/java/ly/anoma/hex/KeyColorSwatch.kt
 new file mode 100644
 index 000000000..de642e712

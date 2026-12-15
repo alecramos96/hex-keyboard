@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: refresh overlay contexts and hotkey timer for upstream custom hold durations, restoring the tabletop release.
 - 2026-12-15, Astra: 99z-tabletop-desk — Tabletop fills the space below the hinge with a transcript, trackpad and editing controls. Settings › Keyboard › Tabletop posture › Laptop mode.
 - 2026-12-15, Astra: 99y-field-unit — Field Unit combines instrument controls with an aluminum deck. Settings › Themes.
 - 2026-12-15, Astra: 99x-phase-01 — Phase 01 adds illuminated rails and a red accent. Settings › Themes.

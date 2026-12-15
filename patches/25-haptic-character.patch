@@ -376,7 +376,7 @@ index 81a209381..207c41f35 100644
 -                            if (ime.feedback.holdClick && ime.feedback.haptics) tap(context, true, Tap.Press, ime.feedback.vibrationPercent)
 +                            if (ime.feedback.holdClick && ime.feedback.haptics) tap(context, true, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics)
                          }
-                         postDelayed(pendingAccents!!, ime.feedback.holdDelay.millis)
+                         postDelayed(pendingAccents!!, ime.feedback.holdKeysMillis)
                      }
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
 index 2217af1f7..6feeebe2a 100644
