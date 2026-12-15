@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99n-ion-green — Ion Green layers translucent green keycaps over a circuit board with bright lime edges. Settings › Themes.
 - 2026-12-15, Astra: 99m-studio-dial — Studio Dial adds raised studio keys with blue Shift, yellow Delete and orange Return. Settings › Themes.
 - 2026-12-15, Astra: 99l-dot-relay — Dot Relay adds monochrome keys, dot-matrix labels and a red Return key. Settings › Themes.
 - 2026-12-15, Astra: 99k-fluxkey — Fluxkey brings glossy raised keys and violet Enter and language controls. Settings › Themes.
