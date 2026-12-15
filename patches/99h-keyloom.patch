@@ -1,0 +1,121 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 92eb9e4..cc90638 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -1385,6 +1385,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                         KeyColor.NothingGlyph -> stringResource(R.string.hexplus_key_color_nothing_glyph_detail)
+                                         KeyColor.NothingGlyphLight -> stringResource(R.string.hexplus_key_color_nothing_glyph_light_detail)
+                                         KeyColor.Glidewell -> stringResource(R.string.hexplus_key_color_glidewell_detail)
++                                        KeyColor.Keyloom -> stringResource(R.string.hexplus_key_color_keyloom_detail)
+                                         KeyColor.NothingRefined -> stringResource(R.string.hexplus_key_color_nothing_refined_detail)
+                                         KeyColor.NothingRefinedLight -> stringResource(R.string.hexplus_key_color_nothing_refined_light_detail)
+                                         KeyColor.NothingMono -> stringResource(R.string.hexplus_key_color_nothing_mono_detail)
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index dd24688..f00e40e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Keyloom pairs flat linen keys with plum Shift and Enter", "Settings › Themes", "KeyColors"),
+             Item("Glidewell adds raised sea-glass keys with teal Space and Enter", "Settings › Themes", "KeyColors"),
+             Item("Pulse Line, Breathing Ring and Signal Dots respond to your voice in both keyboard layouts", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Keyboard name picker: choose Hex+, Glidewell, Keyloom, Foldscript, Quillbit or Fluxkey for the UI header and menu", "Settings › Keyboard › Look › Keyboard name", "KeyboardName"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt
+index d856362..354614a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt
+@@ -27,4 +27,30 @@ internal object AstraThemes {
+         spaceStyle = KeyRoleStyle(0xFF66E2CF.toInt(), 0xFF42BFAE.toInt(), 0xFF042C28.toInt()),
+         travelDp = 1.5f,
+     )
++
++    val keyloomLight = KeyColorSet(
++        darkLabels = true, alwaysAction = true,
++        backgroundFill = 0xEEE6DB, keyFill = 0xFFFAF1, keyPressedFill = 0xE6D1C4,
++        modifierFill = 0xE3D9CF, functionHeldFill = 0xD7BEBA, bubbleFill = 0xFFFDF8,
++        actionFill = 0x79385D, accentSelectFill = 0x79385D, actionPressedFill = 0x602646,
++        actionInkColor = 0xFFFFFF, choiceInkColor = 0xFFFFFF,
++        inkColor = 0x382630, modifierInkColor = 0x382630, quietColor = 0x674F58,
++        keyStrokeColor = 0x403F2434, pressedStrokeColor = 0xFF79385D.toInt(),
++        cornerScale = 0.8f, labelScale = 0.96f,
++        spaceStyle = KeyRoleStyle(0xFFE3D9CF.toInt(), 0xFFE6D1C4.toInt(), 0xFF382630.toInt()),
++        shiftStyle = KeyRoleStyle(0xFF79385D.toInt(), 0xFF602646.toInt(), 0xFFFFFFFF.toInt()),
++    )
++
++    val keyloomDark = KeyColorSet(
++        darkLabels = false, alwaysAction = true,
++        backgroundFill = 0x251B23, keyFill = 0x392D36, keyPressedFill = 0x503D4A,
++        modifierFill = 0x30232E, functionHeldFill = 0x604457, bubbleFill = 0x44333F,
++        actionFill = 0xF2A9CD, accentSelectFill = 0xF2A9CD, actionPressedFill = 0xDC8FB7,
++        actionInkColor = 0x39112A, choiceInkColor = 0x39112A,
++        inkColor = 0xFFF2E9, modifierInkColor = 0xFFF2E9, quietColor = 0xD1B8C5,
++        keyStrokeColor = 0x38EBD1DC, pressedStrokeColor = 0xFFF2A9CD.toInt(),
++        cornerScale = 0.8f, labelScale = 0.96f,
++        spaceStyle = KeyRoleStyle(0xFF30232E.toInt(), 0xFF503D4A.toInt(), 0xFFFFF2E9.toInt()),
++        shiftStyle = KeyRoleStyle(0xFFF2A9CD.toInt(), 0xFFDC8FB7.toInt(), 0xFF39112A.toInt()),
++    )
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index 035cd16..2acd325 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -22,6 +22,7 @@ internal enum class KeyColor(val key: String, val label: Int, val keys: KeyColor
+     /** Hex+ › High-contrast monochrome black and white theme with crisp key outlines, adapting to light and dark mode. */
+     HighContrast("high_contrast", R.string.hexplus_key_color_high_contrast, null),
+     Glidewell("glidewell", R.string.hexplus_key_color_glidewell, AstraThemes.glidewellDark),
++    Keyloom("keyloom", R.string.hexplus_key_color_keyloom, AstraThemes.keyloomDark),
+     /** Hex+ › Warm neutral Pixel-style sand/porcelain palette with bronze accents. */
+     WarmSand("warm_sand", R.string.hexplus_key_color_warm_sand, ModernKeyColors.warmSand),
+     /** Hex+ › Deep midnight slate keyboard with bold electric cobalt accents. */
+@@ -533,6 +534,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+         fun isAdaptive(color: KeyColor): Boolean = color == KeyColor.Dynamic || color == KeyColor.OledBlack ||
+             color == KeyColor.Frosted || color == KeyColor.HighContrast || ModernKeyColors.isGraphite(color) ||
+             color == KeyColor.Glidewell ||
++            color == KeyColor.Keyloom ||
+             color == KeyColor.RetroDeck || color == KeyColor.NothingRefined
+ 
+         private fun resolveSet(context: Context, color: KeyColor): KeyColorSet? = when (color) {
+@@ -542,6 +544,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+             KeyColor.HighContrast -> ModernKeyColors.resolveHighContrast(context)
+             KeyColor.RetroDeck -> if (DynamicKeyColors.isDark(context)) RetroThemes.dark else RetroThemes.light
+             KeyColor.Glidewell -> if (DynamicKeyColors.isDark(context)) AstraThemes.glidewellDark else AstraThemes.glidewellLight
++            KeyColor.Keyloom -> if (DynamicKeyColors.isDark(context)) AstraThemes.keyloomDark else AstraThemes.keyloomLight
+             KeyColor.NothingRefined -> if (DynamicKeyColors.isDark(context)) GlyphThemes.refined else GlyphThemes.refinedLight
+             else -> if (ModernKeyColors.isGraphite(color) && !DynamicKeyColors.isDark(context))
+                 ModernKeyColors.graphiteLight(color.keys!!) else color.keys
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 9bc5f48..8f6e18b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -47,7 +47,8 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** Hex+ › Keyboard › Expressive key shapes as these keys were built: another choice builds a new view. */
+     val expressiveShapes = ime.feedback.expressiveShapes
+     /** Hex+ › Keyboard › Refined key spacing as these keys were built: another choice builds a new view. */
+-    val refinedSpacing = ime.feedback.refinedSpacing
++    private fun useRefinedSpacing(enabled: Boolean) = enabled && paints.color != KeyColor.Keyloom
++    val refinedSpacing = useRefinedSpacing(ime.feedback.refinedSpacing)
+     /** Hex+ › Keyboard › Unfolded width and Split half width as these keys were built: another choice builds a new view. */
+     private val unfoldedChoice = ime.activeUnfoldedWidth
+     val unfolded: UnfoldedWidth get() = unfoldedChoice
+@@ -197,7 +198,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun sized(height: KeyboardHeight) = size.height == height
+     fun colored(color: KeyColor) = paints.matches(context, color)
+     fun shaped(expressive: Boolean) = expressiveShapes == expressive
+-    fun spaced(refined: Boolean) = refinedSpacing == refined
++    fun spaced(refined: Boolean) = refinedSpacing == useRefinedSpacing(refined)
+ 
+     override fun showPage(page: KeyboardPage) {
+         keys.showPage(page)
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index be39510..b9a7ffb 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -974,4 +974,6 @@
+     <string name="hexplus_dictation_style_signal_dots_detail" translatable="false">Three dots dance with speech and merge as you finish</string>
+     <string name="hexplus_key_color_glidewell" translatable="false">Glidewell</string>
+     <string name="hexplus_key_color_glidewell_detail" translatable="false">Sea glass on a pale tide line, with a continuous teal path from Space to Enter.</string>
++    <string name="hexplus_key_color_keyloom" translatable="false">Keyloom</string>
++    <string name="hexplus_key_color_keyloom_detail" translatable="false">A linen board with plum thread running through Shift and the return key.</string>
+ </resources>

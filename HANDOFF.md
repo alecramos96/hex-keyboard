@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99h-keyloom — Keyloom pairs flat linen keys with plum Shift and Enter. Settings › Themes.
 - 2026-12-15, Astra: 99g-glidewell — Glidewell adds raised sea-glass keys with teal Space and Enter. Settings › Themes.
 - 2026-12-15, Astra: 99f-dictation-marks — Pulse Line, Breathing Ring and Signal Dots respond to your voice in both keyboard layouts. Settings › Dictation › Animation style and colors.
 - 2026-12-15, Gemini Neon (T3, for Project Manager): `99e-keyboard-name-picker`. Adds a selectable Keyboard name option under Settings › Keyboard › Look (`hexPlusKeyboardName`, choices: Hex+ default, Glidewell, Keyloom, Foldscript, Quillbit, Fluxkey) that updates the display name in Settings Home and sidebar headers, the Hex menu title, What's new, and the setup header without changing `applicationId`, package name, IME service id, signing, or the channel branch. Adds a What's new entry in `WhatsNew.kt` and 2 unit tests (`KeyboardName.kt`, `KeyboardNameTest.kt`). Untested on the Fold so far.
