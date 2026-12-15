@@ -1,0 +1,172 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 78255fd..3a5278a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -340,6 +340,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var voiceCommands by remember(revision) { mutableStateOf(typing.voiceCommands) }
+     var foldConsole by remember(revision) { mutableStateOf(typing.foldConsole) }
+     var floatingKeys by remember(revision) { mutableStateOf(typing.floatingKeys) }
++    var inlineMath by remember(revision) { mutableStateOf(typing.inlineMath) }
+     var glyphLights by remember(revision) { mutableStateOf(typing.glyphLights) }
+     var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
+@@ -768,6 +769,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     foldConsole) { typing.foldConsole = it; foldConsole = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_floating_keys), stringResource(R.string.hexplus_floating_keys_detail),
+                                     floatingKeys) { typing.floatingKeys = it; floatingKeys = it }
++                                Rule(); Toggle(stringResource(R.string.hexplus_inline_math), stringResource(R.string.hexplus_inline_math_detail),
++                                    inlineMath) { typing.inlineMath = it; inlineMath = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_glyph_lights), stringResource(R.string.hexplus_glyph_lights_detail),
+                                     glyphLights) { typing.glyphLights = it; glyphLights = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index a657551..46ff102 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Type an expression ending in = to see a calculator suggestion", "Settings › Keyboard", "Keyboard"),
+             Item("Organize pinned clips into Work, Personal and Saved folders", "Keyboard › Clipboard", "Keyboard"),
+             Item("Drag a floating one-handed keyboard to your preferred position", "Settings › Keyboard", "Keyboard"),
+             Item("Screen profiles remember a separate height and width per display and orientation", "Settings › Keyboard", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/InlineMath.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/InlineMath.kt
+new file mode 100644
+index 0000000..ed4a881
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/InlineMath.kt
+@@ -0,0 +1,43 @@
++package ly.anoma.hex.keyboard
++
++import java.math.BigDecimal
++import java.math.MathContext
++
++/** A bounded decimal parser. Never evaluate arbitrary code or replace the original expression. */
++internal object InlineMath {
++    fun answer(before: String): String? {
++        if (!before.endsWith('=')) return null
++        val source = before.dropLast(1).trimEnd().takeLastWhile { it in "0123456789.+-*/×÷() " }.trim()
++        if (source.length !in 3..64 || source.none { it in "+-*/×÷" }) return null
++        val math = MathContext.DECIMAL64
++        var i = 0
++        fun read(c: Char): Boolean {
++            while (source.getOrNull(i) == ' ') i++
++            if (source.getOrNull(i) != c) return false
++            i++
++            return true
++        }
++        fun parse(rank: Int): BigDecimal {
++            if (rank == 2) {
++                if (read('-')) return parse(2).negate()
++                if (read('(')) return parse(0).also { require(read(')')) }
++                val start = i
++                while (i < source.length && source[i] in "0123456789.") i++
++                return BigDecimal(source.substring(start,i), math)
++            }
++            var result = parse(rank+1)
++            while (true) result = when {
++                rank == 0 && read('+') -> result.add(parse(1),math)
++                rank == 0 && read('-') -> result.subtract(parse(1),math)
++                rank == 1 && (read('*') || read('×')) -> result.multiply(parse(2),math)
++                rank == 1 && (read('/') || read('÷')) -> result.divide(parse(2),math)
++                else -> return result
++            }
++        }
++        return runCatching {
++            val result = parse(0)
++            require(i == source.length)
++            result.stripTrailingZeros().toPlainString().takeIf { it.length <= 28 }
++        }.getOrNull()
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 2fbdafd..e615d50 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -323,6 +323,7 @@ internal class KeyboardEngine(
+ 
+     @JvmOverloads
+     fun startInput(attribute: EditorInfo, keepState: Boolean = false) {
++        mathOffer = null
+         if (keepState) {
+             editor = attribute
+             selStart = attribute.initialSelStart; selEnd = attribute.initialSelEnd
+@@ -1084,7 +1085,16 @@ internal class KeyboardEngine(
+      * where the strip offers next words ([showPredictions]: nothing letter-like after the cursor, so never
+      * inside a word); and a word being typed with a letter after the cursor (Gmail's Smart Compose text)
+      * goes in with its space before that text rather than a tap that does nothing. */
++    private var mathOffer: Pair<String, String>? = null
+     fun pickSuggestion(text: String) {
++        val offer = mathOffer
++        mathOffer = null
++        if (offer != null && text == offer.second && feedback.inlineMath && !secure && !privateSession &&
++            !hasSelection() && before() == offer.first) {
++            edited()
++            if (commitToTarget(text)) { resetTyping(); showStrip(emptyList()); inputDone() }
++            return
++        }
+         if (literal.clear()) surface?.toolsChanged()
+         val w = word ?: return
+         if (text in shortcodeHits) {
+@@ -1407,6 +1417,16 @@ internal class KeyboardEngine(
+         if (mark) learnKept(b)
+         resetTyping()
+         val ok = commitToTarget(value)
++        mathOffer = null
++        if (ok && value == "=" && feedback.inlineMath && !secure && !exactField && !privateSession) {
++            val anchor = advanceBefore(text, 0, value)
++            InlineMath.answer(anchor)?.let {
++                mathOffer = anchor to it
++                showStrip(listOf(Suggestion(it, Suggestion.Kind.Word)))
++                inputDone()
++                return
++            }
++        }
+         showPredictions(if (w != null && ok) advanceBefore(text, 0, value) else null)
+         inputDone()
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index b718771..8ef00ee 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -458,6 +458,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         get() = prefs.getBoolean("hexPlusFloatingKeys", false)
+         set(value) { prefs.edit().putBoolean("hexPlusFloatingKeys", value).apply() }
+ 
++    var inlineMath: Boolean
++        get() = prefs.getBoolean("hexPlusInlineMath", false)
++        set(value) { prefs.edit().putBoolean("hexPlusInlineMath", value).apply() }
++
+     var glyphLights: Boolean
+         get() = prefs.getBoolean(GLYPH_LIGHTS, true)
+         set(value) { prefs.edit().putBoolean(GLYPH_LIGHTS, value).apply() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 7afbe48..5374907 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1084,4 +1084,6 @@
+     <string name="hexplus_folder_personal" translatable="false">Personal</string>
+     <string name="hexplus_folder_saved" translatable="false">Saved</string>
+     <string name="hexplus_folder_hint" translatable="false">Move pinned clip</string>
++    <string name="hexplus_inline_math" translatable="false">Calculator suggestions</string>
++    <string name="hexplus_inline_math_detail" translatable="false">End an expression with = and tap the result to insert it</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/InlineMathTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/InlineMathTest.kt
+new file mode 100644
+index 0000000..1f1bafd
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/InlineMathTest.kt
+@@ -0,0 +1,12 @@
++package ly.anoma.hex.keyboard
++import org.junit.Assert.*
++import org.junit.Test
++
++class InlineMathTest {
++    @Test fun precedenceFractionsAndMalformedInput() {
++        assertEquals("7", InlineMath.answer("total 1+2×3="))
++        assertEquals("-4.5", InlineMath.answer("-(1+2)*1.5="))
++        assertEquals("0.3", InlineMath.answer("0.1+0.2="))
++        for (invalid in listOf("1/0=", "2+=", "4", "23=", "4*1.1.2=", "2+3)=")) assertNull(InlineMath.answer(invalid))
++    }
++}
