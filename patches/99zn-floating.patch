@@ -1,0 +1,186 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index b2ea7ce..78255fd 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -339,6 +339,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var voiceIsland by remember(revision) { mutableStateOf(typing.voiceIsland) }
+     var voiceCommands by remember(revision) { mutableStateOf(typing.voiceCommands) }
+     var foldConsole by remember(revision) { mutableStateOf(typing.foldConsole) }
++    var floatingKeys by remember(revision) { mutableStateOf(typing.floatingKeys) }
+     var glyphLights by remember(revision) { mutableStateOf(typing.glyphLights) }
+     var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
+@@ -765,6 +766,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     voiceCommands) { typing.voiceCommands = it; voiceCommands = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_fold_console), stringResource(R.string.hexplus_fold_console_detail),
+                                     foldConsole) { typing.foldConsole = it; foldConsole = it }
++                                Rule(); Toggle(stringResource(R.string.hexplus_floating_keys), stringResource(R.string.hexplus_floating_keys_detail),
++                                    floatingKeys) { typing.floatingKeys = it; floatingKeys = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_glyph_lights), stringResource(R.string.hexplus_glyph_lights_detail),
+                                     glyphLights) { typing.glyphLights = it; glyphLights = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index c87409f..e8542fc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Drag a floating one-handed keyboard to your preferred position", "Settings › Keyboard", "Keyboard"),
+             Item("Screen profiles remember a separate height and width per display and orientation", "Settings › Keyboard", "Keyboard"),
+             Item("The split center console puts editing, clipboard and playback beside the microphone", "Settings › Keyboard", "Keyboard"),
+             Item("Theme Studio lets you design, save and share keyboard presets", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/FloatingKeys.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/FloatingKeys.kt
+new file mode 100644
+index 0000000..b3aff5e
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/FloatingKeys.kt
+@@ -0,0 +1,63 @@
++package ly.anoma.hex.keyboard
++
++import android.annotation.SuppressLint
++import android.view.Gravity
++import android.view.MotionEvent
++import android.widget.FrameLayout
++import android.widget.LinearLayout
++import android.widget.TextView
++import ly.anoma.hex.R
++
++@SuppressLint("ClickableViewAccessibility")
++internal class FloatingKeys(ime: HexKeyboard, keyboard: KeyboardView, slot: String) : FrameLayout(ime) {
++    val panel = LinearLayout(ime)
++    private val prefs = ime.getSharedPreferences("typing",0)
++    private val id = "hexPlusFloat$slot"
++    private var fx = prefs.getFloat(id+"X",1f)
++    private var fy = prefs.getFloat(id+"Y",1f)
++    private val dp = resources.displayMetrics.density
++    init {
++        panel.orientation = LinearLayout.VERTICAL
++        panel.elevation = 8f*dp
++        val handle = TextView(ime).apply {
++            text = "━━━━━"
++            gravity = Gravity.CENTER
++            setTextColor(keyboard.paints.stripQuiet)
++            setBackgroundColor(keyboard.paints.background)
++            contentDescription = context.getString(R.string.hexplus_float_handle)
++        }
++        var dx = 0f
++        var dy = 0f
++        handle.setOnTouchListener { _, event ->
++            when (event.actionMasked) {
++                MotionEvent.ACTION_DOWN -> { dx = event.rawX-panel.x; dy = event.rawY-panel.y }
++                MotionEvent.ACTION_MOVE -> {
++                    fx = ((event.rawX-dx)/maxOf(1,width-panel.width)).coerceIn(0f,1f)
++                    fy = ((event.rawY-dy)/maxOf(1,height-panel.height)).coerceIn(0f,1f)
++                    position()
++                    requestLayout()
++                }
++                MotionEvent.ACTION_UP -> prefs.edit().putFloat(id+"X",fx).putFloat(id+"Y",fy).apply()
++            }
++            true
++        }
++        panel.addView(handle,LinearLayout.LayoutParams(-1,(32*dp).toInt()))
++        panel.addView(keyboard,LinearLayout.LayoutParams(-1,-2))
++        addView(panel,LayoutParams(-2,-2))
++    }
++    private fun position() {
++        panel.x = (width-panel.width).coerceAtLeast(0)*fx
++        panel.y = (height-panel.height).coerceAtLeast(0)*fy
++    }
++    override fun onMeasure(widthMeasureSpec: Int,heightMeasureSpec: Int) {
++        val w = MeasureSpec.getSize(widthMeasureSpec)
++        val h = MeasureSpec.getSize(heightMeasureSpec)
++        val width = minOf(w, (w*.84f).toInt().coerceIn((280*dp).toInt(),(375*dp).toInt()))
++        panel.measure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(h,MeasureSpec.AT_MOST))
++        setMeasuredDimension(w, minOf(h, panel.measuredHeight + (210*dp).toInt()))
++    }
++    override fun onLayout(changed: Boolean,l: Int,t: Int,r: Int,b: Int) {
++        panel.layout(0,0,panel.measuredWidth,panel.measuredHeight)
++        position()
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index f99d238..b4ac78e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -183,7 +183,7 @@ class HexKeyboard : InputMethodService() {
+     internal val screenSlot get() = (if (wideScreen) "Inner" else "Cover") +
+         (if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) "Land" else "Portrait")
+     internal val activeUnfoldedWidth: UnfoldedWidth
+-        get() = AppProfiles.resolveLayout(activePackage, feedback.appProfiles, feedback.profileWidth(screenSlot) ?: feedback.unfoldedWidth)
++        get() = if (feedback.floatingKeys) UnfoldedWidth.Full else AppProfiles.resolveLayout(activePackage, feedback.appProfiles, feedback.profileWidth(screenSlot) ?: feedback.unfoldedWidth)
+     /** Hex+ › Per-screen keyboard height for the active display, respecting any per-app override. */
+     internal val profileHeight: KeyboardHeight
+         get() = AppProfiles.resolveHeight(activePackage, feedback.appProfiles, feedback.profileHeight(screenSlot) ?: feedback.heightFor(wideScreen))
+@@ -426,6 +426,7 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.UNFOLDED_WIDTH || key == TypingPreferences.SPLIT_HALF_DP) relayout()
+         if (key == "hexPlusFoldConsole" && capture.phase == SpeechPhase.Idle) rebuildView()
+         if (key?.startsWith("hexPlusScreen") == true && capture.phase == SpeechPhase.Idle) rebuildView()
++        if (key == "hexPlusFloatingKeys" && capture.phase == SpeechPhase.Idle) rebuildView()
+         if (key == TypingPreferences.EXPRESSIVE_SHAPES || key == "hexPlusGlassMotion") reshape()
+         if (key == TypingPreferences.REFINED_SPACING) respace()
+         if (key == TypingPreferences.TABLETOP_POSTURE) view?.tabletopChanged()
+@@ -882,6 +883,19 @@ class HexKeyboard : InputMethodService() {
+         val lightBars = KeyPaints.lightNavigationBar(paints.background, resources.getBoolean(R.bool.light_bars), paints.hasCustomBackground)
+         w.insetsController?.setSystemBarsAppearance(if (lightBars) light else 0, light)
+     }
++    override fun onComputeInsets(outInsets: android.inputmethodservice.InputMethodService.Insets) {
++        super.onComputeInsets(outInsets)
++        val floating = view?.parent?.parent as? FloatingKeys ?: return
++        if (!floating.isShown || floating.width == 0) return
++        val panel = floating.panel
++        val position = IntArray(2)
++        panel.getLocationInWindow(position)
++        outInsets.touchableInsets = android.inputmethodservice.InputMethodService.Insets.TOUCHABLE_INSETS_REGION
++        outInsets.touchableRegion.set(position[0],position[1],position[0]+panel.width,position[1]+panel.height)
++        outInsets.contentTopInsets = floating.rootView.height
++        outInsets.visibleTopInsets = floating.rootView.height
++    }
++
+     override fun onCreateInputView(): View = inputView()
+ 
+     /** Labs › Keyboard › Hardware keyboard: Android hides the whole input view (mic and strip included) while a
+@@ -921,13 +935,14 @@ class HexKeyboard : InputMethodService() {
+         bar = null
+         val compact = hardwareStrip()
+         compactShown = compact
+-        return KeyboardView(this, this, compact).also {
++        val keyboard = KeyboardView(this, this, compact).also {
+             it.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                 override fun onViewAttachedToWindow(v: View) = Unit
+                 override fun onViewDetachedFromWindow(v: View) { viewing = false; watchClipboard() }
+             })
+             view = it; engine.surface = it
+         }
++        return if (!compact && feedback.floatingKeys) FloatingKeys(this, keyboard, screenSlot) else keyboard
+     }
+ 
+     /** The voice subtype, or its lab, changed under a shown or remembered view: swap it and start dictation.
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 98e9dcc..b718771 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -454,6 +454,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+             .putString("hexPlusScreenHeight$slot", height?.key).apply()
+     }
+ 
++    var floatingKeys: Boolean
++        get() = prefs.getBoolean("hexPlusFloatingKeys", false)
++        set(value) { prefs.edit().putBoolean("hexPlusFloatingKeys", value).apply() }
++
+     var glyphLights: Boolean
+         get() = prefs.getBoolean(GLYPH_LIGHTS, true)
+         set(value) { prefs.edit().putBoolean(GLYPH_LIGHTS, value).apply() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 82e5b51..d294b1c 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1076,4 +1076,7 @@
+     <string name="hexplus_profile_land" translatable="false">Landscape</string>
+     <string name="hexplus_profile_portrait" translatable="false">Portrait</string>
+     <string name="hexplus_profile_default" translatable="false">Default</string>
++    <string name="hexplus_floating_keys" translatable="false">Floating keyboard</string>
++    <string name="hexplus_floating_keys_detail" translatable="false">Drag the top handle to position a compact keyboard. Each screen and orientation remembers its position.</string>
++    <string name="hexplus_float_handle" translatable="false">Drag to move keyboard</string>
+ </resources>
