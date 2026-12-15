@@ -1,0 +1,406 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index e7f0951..57bd910 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Tabletop fills the space below the hinge with a transcript, trackpad and editing controls", "Settings › Keyboard › Tabletop posture › Laptop mode", "Keyboard"),
+             Item("Field Unit combines instrument controls with an aluminum deck", "Settings › Themes", "KeyColors"),
+             Item("Phase 01 adds illuminated rails and a red accent", "Settings › Themes", "KeyColors"),
+             Item("Polycarbonate adds frosted caps and orange controls", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index ac2bc4d..9bd16b0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -483,11 +483,14 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         laptopPosture = tabletop
+         val want = tabletop && ime.feedback.laptopMode && !laptopDismissed && !ime.engine.secure
+         if (want) {
+-            if (menu.visibility == VISIBLE || laptop.visibility == VISIBLE) return
++            if (menu.visibility == VISIBLE || reviewPanel.visibility == VISIBLE || laptop.visibility == VISIBLE) return
+             laptop.layoutParams = (laptop.layoutParams as LayoutParams).apply { height = keys.menuHeight }
+             keys.visibility = GONE; laptop.visibility = VISIBLE
++            applyGap()
+         } else if (laptop.visibility == VISIBLE) {
+             laptop.visibility = GONE
++            laptop.clearPreview()
++            applyGap()
+             if (menu.visibility != VISIBLE && reviewPanel.visibility != VISIBLE) keys.visibility = VISIBLE
+         }
+     }
+@@ -502,7 +505,14 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         applyGap()
+     }
+     private fun applyGap() {
+-        val height = gapPx + if (emojiAboveFold) emojiStrip else 0
++        val extra = if (laptop.visibility == VISIBLE)
++            TabletopPosture.deckExtra(keys.menuHeight, gapPx, emojiRoom) else 0
++        val deck = laptop.layoutParams
++        if (deck != null && deck.height != keys.menuHeight + extra) {
++            deck.height = keys.menuHeight + extra
++            laptop.layoutParams = deck
++        }
++        val height = gapPx - extra + if (emojiAboveFold) emojiStrip else 0
+         val params = tabletopGap.layoutParams ?: return
+         if (params.height != height) { params.height = height; tabletopGap.layoutParams = params }
+         val shown = if (height > 0) VISIBLE else GONE
+@@ -542,6 +552,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         closeGif()
+         if (!compact) {
+             resizeMenu()
++            if (laptop.visibility == VISIBLE) {
++                laptop.visibility = GONE
++                applyGap()
++            }
+             reviewText.text = transcript
+             reviewScroll.scrollTo(0, 0)
+             keys.visibility = GONE
+@@ -557,6 +571,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         strip.review(null)
+     }
+     fun openMenu() {
++        if (laptop.visibility == VISIBLE && !strip.recording) {
++            laptopDismissed = true
++            updateLaptop(laptopPosture)
++        }
+         if (compact || strip.recording) return
+         ime.discardDictationReview()
+         closeEmoji()
+@@ -659,11 +677,12 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun refreshPhotoKey() = keys.refreshPhotoKey()
+     fun setLevel(value: Float) {
+         if (ime.feedback.glyphLights) (background as? GlyphGlow)?.level(value)
++        if (laptop.visibility == VISIBLE) laptop.level(value)
+         strip.setLevel(value)
+         keys.setDictationLevel(value)
+     }
+     fun flushRollover() = keys.flushRollover()
+     fun cancelGestures() { strip.cancelGestures(); keys.cancelGestures() }
+     /** The editor went away: the next one starts on the letters. */
+-    fun reset() { heldAt = null; hideDictationReview(); closeMenu(); closeEmoji(); closeGif() }
++    fun reset() { laptop.clearPreview(); heldAt = null; hideDictationReview(); closeMenu(); closeEmoji(); closeGif() }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+index 8cd353f..cb3500b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+@@ -3,96 +3,181 @@ package ly.anoma.hex.keyboard
+ import android.annotation.SuppressLint
+ import android.content.Context
+ import android.graphics.drawable.GradientDrawable
+-import android.util.TypedValue
+-import android.view.Gravity
+-import android.view.HapticFeedbackConstants
+-import android.view.MotionEvent
+-import android.view.ScaleGestureDetector
+-import android.widget.FrameLayout
+-import android.widget.ImageView
+-import android.widget.LinearLayout
+-import android.widget.ScrollView
+-import android.widget.TextView
++import android.os.SystemClock
++import android.view.*
++import android.widget.*
+ import ly.anoma.hex.R
+ import ly.anoma.hex.speech.SpeechPhase
+ import ly.anoma.hex.useInter
++import kotlin.math.roundToInt
+ 
+-/** Hex+ › Laptop mode: folded halfway with the hinge level (tabletop), the keys below the fold give way to a big
+- * Hold to talk button with the words large above it; pinch the words to make them bigger. The keyboard icon
+- * brings the keys back until the phone is opened flat again. */
+-@SuppressLint("ViewConstructor")
+-internal class LaptopPad(context: Context, private val ime: HexKeyboard, ink: Int, quiet: Int, private val accent: AccentColors,
+-                         bg: Int, private val showKeys: () -> Unit) : LinearLayout(context) {
+-    private fun dp(n: Int) = (resources.displayMetrics.density * n).toInt()
+-    private var textSp = 26f
+-    private val words = TextView(context).apply {
+-        setTextColor(ink); useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp); gravity = Gravity.CENTER
+-        setPadding(dp(20), dp(10), dp(20), dp(6)); text = context.getString(R.string.hexplus_laptop_ready)
++/** The lower tabletop surface borrows spare height below the hinge. It never keeps a transcript across editors. */
++@SuppressLint("ViewConstructor", "ClickableViewAccessibility")
++internal class LaptopPad(context: Context, private val ime: HexKeyboard, private val ink: Int, private val quiet: Int,
++    private val accent: AccentColors, private val bg: Int, private val showKeys: () -> Unit) : LinearLayout(context) {
++    private fun dp(n: Int) = (resources.displayMetrics.density * n).roundToInt()
++    private val gap = dp(6)
++    private val wide = resources.configuration.screenWidthDp >= 560
++    private val tone = androidx.core.graphics.ColorUtils.blendARGB(bg, ink, .075f)
++    private fun plate(fill: Int, corner: Int = 18) = GradientDrawable().apply {
++        setColor(fill)
++        cornerRadius = dp(corner).toFloat()
++        setStroke(maxOf(1,dp(1)), (ink and 0xFFFFFF) or 0x1C000000)
+     }
+-    private val scroll = ScrollView(context).apply { addView(words, LayoutParams(-1, -2)); isFillViewport = true }
+-    private val hint = TextView(context).apply {
+-        setTextColor(quiet); useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f); gravity = Gravity.CENTER
+-        text = context.getString(R.string.hexplus_laptop_hold); letterSpacing = 0.04f
++    private fun label(size: Int) = TextView(context).apply {
++        gravity = Gravity.CENTER
++        setTextColor(ink)
++        textSize = size.toFloat()
++        useInter(550)
++        includeFontPadding = false
+     }
+-    private var holding = false
+-    private val talk = FrameLayout(context).apply {
+-        background = GradientDrawable().apply { setColor(accent.fill); cornerRadius = dp(48).toFloat() }
+-        contentDescription = context.getString(R.string.hexplus_laptop_hold)
+-        addView(ImageView(context).apply { setImageResource(R.drawable.ic_mic); setColorFilter(accent.ink) },
+-            FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
++    private fun action(id: Int, glyph: String, act: () -> Unit) = label(if (glyph.length > 3) 13 else 20).apply {
++        text = glyph
++        contentDescription = context.getString(id)
++        background = plate(tone)
+         isFocusable = true
++        setOnClickListener { act() }
++    }
++    private val words = label(21).apply { setPadding(dp(12),gap,dp(12),gap) }
++    private val transcript = ScrollView(context).apply {
++        isFillViewport = true
++        background = plate(tone,22)
++        addView(words, FrameLayout.LayoutParams(-1,-2))
++    }
++    private val pad = label(14).apply {
++        background = plate(androidx.core.graphics.ColorUtils.blendARGB(bg,accent.fill,.12f),22)
++        setTextColor(quiet)
++        setPadding(gap,gap,gap,gap)
++        text = context.getString(R.string.hexplus_desk_pad) + "\n\n←     •     →\n\n" + context.getString(R.string.hexplus_desk_help)
++    }
++    private val state = label(13).apply { setTextColor(quiet); maxLines = 1 }
++    private val timer = Chronometer(context).apply { setTextColor(ink); gravity = Gravity.CENTER }
++    private val mic = action(R.string.hexplus_desk_hold, context.getString(R.string.hexplus_desk_hold)) { ime.toggleSpeech() }.apply {
++        background = plate(accent.fill,32)
++        setTextColor(accent.ink)
++        setCompoundDrawablesRelativeWithIntrinsicBounds(context.getDrawable(R.drawable.ic_mic)?.mutate()?.apply { setTint(accent.ink) },null,null,null)
++        setPadding(dp(12),0,dp(12),0)
++        compoundDrawablePadding = gap
++    }
++    private val header = LinearLayout(context)
++    private val content = LinearLayout(context)
++    private val footer = LinearLayout(context)
++    private var current = SpeechPhase.Idle
++    private var last = ""
++    private var tracking = false
++    private var padOnly = false
++    private var active = false
++    private val cancel = action(R.string.hexplus_desk_stop,"×") { ime.cancelSpeech() }
++    private val undo = action(R.string.keyboard_tool_undo,"↶") {
++        if (ime.engine.canUndoAutocorrection) ime.engine.undoAutocorrection() else ime.undoEdit()
++    }
++    private val redo = action(R.string.hexplus_tool_redo,"↷") { ime.redoEdit() }
++    private fun LinearLayout.cell(v: View, width: Int, weight: Float = 0f) {
++        addView(v,LayoutParams(if (width == 0) 0 else dp(width),-1,weight).apply { if (childCount > 0) marginStart = gap })
+     }
+-    private val scale = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+-        override fun onScale(d: ScaleGestureDetector): Boolean {
+-            textSp = (textSp * d.scaleFactor).coerceIn(16f, 64f)
+-            words.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
+-            return true
+-        }
+-    })
+-
+     init {
+         orientation = VERTICAL
+-        setBackgroundColor(bg)
+-        addView(scroll, LayoutParams(-1, 0, 1f))
+-        addView(hint, LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+-        val row = FrameLayout(context)
+-        row.addView(talk, FrameLayout.LayoutParams(dp(220), dp(84), Gravity.CENTER))
+-        val keysBack = ImageView(context).apply {
+-            setImageResource(R.drawable.ic_keyboard); setColorFilter(ink); setPadding(dp(12), dp(12), dp(12), dp(12))
+-            contentDescription = context.getString(R.string.hexplus_laptop_keys)
+-            background = GradientDrawable().apply { setColor(0); setStroke(dp(1), quiet); cornerRadius = dp(22).toFloat() }
+-            setOnClickListener { ime.finishSpeech(); showKeys() }
++        setPadding(gap,gap,gap,gap)
++        header.cell(state,0,1f)
++        header.cell(timer,60)
++        header.cell(undo,44)
++        header.cell(redo,44)
++        header.cell(cancel,44)
++        if (!wide) header.cell(action(R.string.hexplus_desk_pad,"↔") {
++            padOnly = !padOnly
++            refresh()
++        },44)
++        if (wide) header.cell(action(R.string.hexplus_desk_clear,"⌧") { clearPreview() },44)
++        addView(header,LayoutParams(-1,dp(44)))
++        content.cell(transcript,0,1.25f)
++        content.cell(pad,0,1f)
++        addView(content,LayoutParams(-1,0,1f).apply { topMargin = gap; bottomMargin = gap })
++        val back = action(R.string.hexplus_laptop_keys,"⌨") { ime.finishSpeech(); showKeys() }
++        footer.cell(back,if (wide) 64 else 44)
++        footer.cell(mic,0,1f)
++        footer.cell(action(R.string.hexplus_desk_back,"⌫") { ime.engine.delete() },if (wide) 64 else 44)
++        footer.cell(action(R.string.hexplus_desk_enter,"↵") { ime.engine.enter() },if (wide) 64 else 44)
++        addView(footer,LayoutParams(-1,dp(if (wide) 62 else 52)))
++        val scale = ScaleGestureDetector(context,object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
++            override fun onScale(d: ScaleGestureDetector): Boolean {
++                val sp = words.textSize/resources.displayMetrics.scaledDensity
++                words.textSize = (sp*d.scaleFactor).coerceIn(14f,56f)
++                return true
++            }
++        })
++        transcript.setOnTouchListener { _,ev -> scale.onTouchEvent(ev); ev.pointerCount > 1 }
++        var slide: CursorSlide? = null
++        var startX = 0f
++        var startY = 0f
++        pad.setOnTouchListener { _,ev ->
++            when (ev.actionMasked) {
++                MotionEvent.ACTION_DOWN -> { startX = ev.x; startY = ev.y; slide = ime.engine.cursorSlide() }
++                MotionEvent.ACTION_POINTER_DOWN -> slide?.setSelecting(true)
++                MotionEvent.ACTION_MOVE -> {
++                    if (ev.pointerCount == 1 && kotlin.math.abs(ev.y-startY) > dp(30)) {
++                        ime.profileKey(if (ev.y < startY) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN)
++                        startY = ev.y; startX = ev.x
++                        slide = ime.engine.cursorSlide()
++                    } else slide?.moveTo(((ev.x-startX)/dp(10)).toInt())
++                }
++                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> slide = null
++            }
++            true
+         }
+-        row.addView(keysBack, FrameLayout.LayoutParams(dp(56), dp(44), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(16) })
+-        addView(row, LayoutParams(-1, dp(100)).apply { bottomMargin = dp(10) })
+-        talk.setOnTouchListener { v, e ->
++        mic.setOnTouchListener { v,e ->
+             when (e.actionMasked) {
+                 MotionEvent.ACTION_DOWN -> {
+-                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+-                    holding = ime.beginSpeech()
+-                    v.animate().scaleX(1.06f).scaleY(1.06f).setDuration(120).start()
+-                }
+-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+-                    v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+-                    if (holding) ime.finishSpeech()
+-                    holding = false
+-                    if (e.actionMasked == MotionEvent.ACTION_UP) v.performClick()
++                    if (active) ime.finishSpeech() else {
++                        tracking = ime.beginSpeech()
++                        if (tracking) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
++                    }
+                 }
++                MotionEvent.ACTION_UP -> { if (tracking) ime.finishSpeech(); tracking = false }
++                MotionEvent.ACTION_CANCEL -> { if (tracking) ime.cancelSpeech(); tracking = false }
+             }
+             true
+         }
+-        talk.setOnClickListener { }
+-        scroll.setOnTouchListener { _, e -> scale.onTouchEvent(e); e.pointerCount > 1 }
++        refresh()
++    }
++    private fun refresh() {
++        state.text = when (current) {
++            SpeechPhase.Opening, SpeechPhase.Listening -> context.getString(R.string.hexplus_desk_status)
++            SpeechPhase.Transcribing -> context.getString(R.string.hexplus_laptop_transcribing)
++            SpeechPhase.Idle -> ime.preferences.spoken.label + "  ·  " + ime.styleName()
++        }
++        timer.visibility = if (active) VISIBLE else GONE
++        cancel.visibility = if (active) VISIBLE else GONE
++        undo.visibility = if (!active && ime.feedback.undoHistory && !ime.privateSession) VISIBLE else GONE
++        redo.visibility = undo.visibility
++        pad.visibility = if (wide || padOnly && !active) VISIBLE else GONE
++        transcript.visibility = if (!wide && padOnly && !active) GONE else VISIBLE
++        words.text = if (active) state.text else last.ifBlank { context.getString(R.string.hexplus_desk_ready) }
++        mic.text = if (active) state.text else context.getString(R.string.hexplus_desk_hold)
++        mic.isEnabled = current != SpeechPhase.Transcribing
+     }
+-
+-    /** The dictation's phase and line: listening and transcribing show as such, a finished dictation its words. */
+     fun status(phase: SpeechPhase, line: String) {
+-        when (phase) {
+-            SpeechPhase.Opening, SpeechPhase.Listening -> words.text = context.getString(R.string.hexplus_laptop_listening)
+-            SpeechPhase.Transcribing -> words.text = context.getString(R.string.hexplus_laptop_transcribing)
+-            SpeechPhase.Idle -> if (line.isNotBlank() && words.text == context.getString(R.string.hexplus_laptop_transcribing)) words.text = line
++        val started = !active && phase != SpeechPhase.Idle
++        current = phase
++        active = phase != SpeechPhase.Idle
++        if (started) { timer.base = SystemClock.elapsedRealtime(); timer.start() }
++        if (!active) { timer.stop(); tracking = false; mic.scaleX = 1f; mic.scaleY = 1f }
++        refresh()
++    }
++    fun level(value: Float) {
++        if (active && KeyMotion.animationsEnabled()) {
++            val strength = HexDictationMotion.normalizeLevel(value)
++            mic.scaleX = 1f - .018f * strength
++            mic.scaleY = 1f - .035f * strength
+         }
+-        talk.alpha = if (phase == SpeechPhase.Transcribing) 0.6f else 1f
+     }
+-    fun said(text: String) { if (text.isNotBlank()) { words.text = text; scroll.post { scroll.fullScroll(FOCUS_DOWN) } } }
++    fun said(text: String) {
++        if (text.isBlank()) return
++        last = text
++        words.text = text
++        scrollToEnd()
++    }
++    fun live(text: String) { if (active && text.isNotBlank()) { words.text = text; scrollToEnd() } }
++    private fun scrollToEnd() { transcript.post { transcript.fullScroll(FOCUS_DOWN) } }
++    fun clearPreview() { last = ""; words.text = context.getString(R.string.hexplus_desk_ready) }
++    override fun onDetachedFromWindow() { timer.stop(); clearPreview(); super.onDetachedFromWindow() }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index c94f7fc..104a39c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -952,7 +952,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolRedo.visibility = if (StripTool.Redo in tools) VISIBLE else GONE
+         toolVoice.visibility = if (StripTool.Voice in tools) VISIBLE else GONE
+         toolStyle.visibility = if (tools.isNotEmpty() && !compact && ime.feedback.styleSwitch) VISIBLE else GONE
+-        toolStyleText.text = "✎ " + ime.styleName()
++        toolStyleText.text = if (splitStrip) "✎ " + ime.styleName().take(3) else "✎ " + ime.styleName()
+         toolStyle.contentDescription = context.getString(R.string.hexplus_style_switch) + ": " + ime.styleName()
+         val splitRightIdle = splitStrip && idle && !choosing && !spoken && !compactReview &&
+             !literalActive && !show && !chips && !undo && !noted && fresh == null && queueNext == null
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+index 110f1a7..6300505 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+@@ -176,6 +176,10 @@ internal object TabletopPosture {
+ 
+     /** The px between the crease and [contentBottom] in tabletop posture, which the emoji panel stays within as it
+      * grows; null when flat, in book posture or with no hinge. */
++    /** Borrow only the unused area below the hinge. Preserve the IME height and strip position. */
++    fun deckExtra(keys: Int, gap: Int, below: Int?): Int =
++        ((below ?: keys) - keys).coerceIn(0, gap.coerceAtLeast(0))
++
+     fun roomBelow(hinge: Hinge?, contentBottom: Int, creaseMargin: Int): Int? {
+         if (hinge == null || !hinge.halfOpened || !hinge.horizontal) return null
+         val creaseBottom = hinge.bottom + if (hinge.occluding) 0 else creaseMargin
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 9c75e53..38e58ad 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1006,4 +1006,14 @@
+     <string name="hexplus_key_color_phase01_detail" translatable="false">Monochrome illuminated rails, precision geometry and a signal red accent</string>
+     <string name="hexplus_key_color_fieldunit" translatable="false">Field Unit</string>
+     <string name="hexplus_key_color_fieldunit_detail" translatable="false">Aluminum deck, instrument keys and color-coded controls</string>
++    <string name="hexplus_desk_pad" translatable="false">Trackpad</string>
++    <string name="hexplus_desk_help" translatable="false">Slide to move · two fingers select</string>
++    <string name="hexplus_desk_voice" translatable="false">Transcript</string>
++    <string name="hexplus_desk_hold" translatable="false">Hold to dictate</string>
++    <string name="hexplus_desk_ready" translatable="false">Ready</string>
++    <string name="hexplus_desk_status" translatable="false">Listening</string>
++    <string name="hexplus_desk_stop" translatable="false">Cancel</string>
++    <string name="hexplus_desk_clear" translatable="false">Clear preview</string>
++    <string name="hexplus_desk_back" translatable="false">Backspace</string>
++    <string name="hexplus_desk_enter" translatable="false">Enter</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+new file mode 100644
+index 0000000..26cee0a
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+@@ -0,0 +1,12 @@
++package ly.anoma.hex.keyboard
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class DeskTest {
++    @Test fun extraSpaceStaysBelowCrease() {
++        assertEquals(180, TabletopPosture.deckExtra(200,220,380))
++        assertEquals(0, TabletopPosture.deckExtra(200,220,150))
++        assertEquals(0, TabletopPosture.deckExtra(200,220,null))
++        assertEquals(60, TabletopPosture.deckExtra(200,60,450))
++    }
++}
