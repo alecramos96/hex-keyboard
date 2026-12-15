@@ -1,0 +1,210 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 4937897..d8022c8 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -224,6 +224,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val wideScreen = UnfoldedWidth.applies(LocalConfiguration.current.smallestScreenWidthDp)
+     val selectedLayout = remember(revision) { typing.layout?.takeIf { !it.labs || (it == Spoken.Arabic && typing.arabicLayout) } }
+     val height = remember(revision) { typing.height }
++    val customHeight = remember(revision) { if (typing.customHeight) typing.customHeightPercent else null }
+     val unfoldedHeight = remember(revision) { typing.unfoldedHeight }
+     val style = remember(revision) { speech.style }
+     val translate = remember(revision) { speech.translation }
+@@ -650,7 +651,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     selectedLayout?.label ?: stringResource(R.string.settings_automatic), { open(Page.Layout) })
+                                 Rule(); Entry(stringResource(R.string.settings_keyboard_height),
+                                     stringResource(if (!wideScreen) R.string.hexplus_cover_screen_active else R.string.hexplus_cover_screen_detail),
+-                                    value = stringResource(height.label), action = { open(Page.Height) })
++                                    value = if (customHeight != null) stringResource(R.string.custom_height_percent, customHeight) else stringResource(height.label), action = { open(Page.Height) })
+                                 // Hex+ › Unfolded height: separate height remembered for wide inner displays (600 dp+).
+                                 Rule(); Entry(stringResource(R.string.hexplus_unfolded_height),
+                                     stringResource(if (wideScreen) R.string.hexplus_inner_screen_active else R.string.hexplus_inner_screen_detail),
+@@ -1276,6 +1277,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 // Labs › Keyboard › Keypress vibration strength: off, typing taps are the phone's usual tap.
+                                 KeyVibrationRows(typing, revision)
+                                 Rule()
++                                // Labs › Keyboard › Custom height: off, the keys are Settings › Keyboard › Height's step.
++                                CustomHeightRows(typing, revision)
++                                Rule()
+                                 // Labs › Keyboard › Key colors: iPhone Hex's key themes, the keys only. Off, the keys are
+                                 // Automatic's whatever Color says; the choice is kept for the next time it is on.
+                                 Toggle(stringResource(R.string.key_colors), null, keyColors) { typing.keyColors = it }
+@@ -1303,7 +1307,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                     Page.Height -> Card {
+                         KeyboardHeight.entries.forEachIndexed { i, it ->
+                             if (i != 0) Rule()
+-                            Entry(stringResource(it.label), value = if (it == height) "✓" else "", action = { typing.height = it; open(Page.Keyboard) })
++                            val ticked = if (customHeight != null) it.percent == customHeight else it == height
++                            Entry(stringResource(it.label), value = if (ticked) "✓" else "", action = {
++                                typing.height = it
++                                if (customHeight != null) typing.customHeightPercent = it.percent
++                                open(Page.Keyboard)
++                            })
+                         }
+                     }
+                     Page.UnfoldedHeight -> Card {
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index e178909..60ad41a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -12,6 +12,7 @@ internal object WhatsNew {
+             Item("Voice mode adapts to folded and unfolded screens with theme colors, a timer and your waveform", "Keyboard › Voice mode", "Keyboard"),
+             Item("Tabletop fills the space below the hinge with a transcript, trackpad and editing controls", "Settings › Keyboard › Tabletop posture › Laptop mode", "Keyboard"),
+             Item("Field Unit combines instrument controls with an aluminum deck", "Settings › Themes", "KeyColors"),
++            Item("Custom keyboard height works with display and app overrides", "Settings › Labs › Keyboard", "Keyboard"),
+             Item("Phase 01 adds illuminated rails and a red accent", "Settings › Themes", "KeyColors"),
+             Item("Polycarbonate adds frosted caps and orange controls", "Settings › Themes", "KeyColors"),
+             Item("Obsidian pairs ceramic keys with a black OLED deck", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index b6fcc44..688461b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -190,6 +190,12 @@ class HexKeyboard : InputMethodService() {
+         get() = profileHeight.let { height -> tabletopHeight?.takeIf { it.share < height.share } ?: height }
+     /** Hex+ › Tabletop posture: a smaller Height step while the keys alone would reach the crease. */
+     private var tabletopHeight: KeyboardHeight? = null
++    internal val activeShare: Float
++        get() {
++            val overridden = activePackage?.let { feedback.appProfiles[it]?.height } != null
++            val share = if (!overridden && feedback.useCustomHeight(wideScreen)) feedback.heightShare else profileHeight.share
++            return minOf(share, tabletopHeight?.share ?: share)
++        }
+     /** Hex+ › Tabletop posture asks for keys no taller than [step], or null for the setting's own height again. While
+      * the posture lasts the step only gets smaller, so keys built smaller never ask for their old size back. */
+     internal fun tabletopCap(step: KeyboardHeight?) {
+@@ -411,7 +417,8 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.PHOTO_KEY || key == TypingPreferences.PHOTO_TOOL) { view?.refreshPhotoKey(); bar?.refreshPhotoKey() }
+         if (key == TypingPreferences.PHOTO_TOOL || key == TypingPreferences.EDIT_TOOL) view?.toolsChanged()
+         if (key == TypingPreferences.PASSWORD_MANAGER_SUGGESTIONS) clearInline()
+-        if (key == TypingPreferences.HEIGHT || key == TypingPreferences.UNFOLDED_HEIGHT) resize()
++        if (key == TypingPreferences.HEIGHT || key == TypingPreferences.UNFOLDED_HEIGHT ||
++            key == TypingPreferences.CUSTOM_HEIGHT || key == TypingPreferences.CUSTOM_HEIGHT_PERCENT) resize()
+         if (key == TypingPreferences.UNFOLDED_WIDTH || key == TypingPreferences.SPLIT_HALF_DP) relayout()
+         if (key == TypingPreferences.EXPRESSIVE_SHAPES || key == "hexPlusGlassMotion") reshape()
+         if (key == TypingPreferences.REFINED_SPACING) respace()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt
+index 27fedf6..59b2d15 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt
+@@ -18,16 +18,35 @@ internal enum class KeyboardHeight(val key: String, val share: Float) {
+     ExtraTall("extra_tall", 1.25f);
+ 
+     /** [rows] at this height: the step scaled, the gap under the keys kept. */
+-    fun of(rows: RowSize): RowSize {
+-        val pitch = rows.pitch * share
+-        return RowSize(pitch, pitch - rows.gap)
+-    }
++    fun of(rows: RowSize): RowSize = scaled(rows, share)
++
++    /** This step on Labs › Keyboard › Custom height's slider. */
++    val percent: Int get() = Math.round(share * 100)
+ 
+     companion object {
+         fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Normal
++
++        /** [rows] with their step at [share] of the screen's, the gap under the keys kept. */
++        fun scaled(rows: RowSize, share: Float): RowSize {
++            val pitch = rows.pitch * share
++            return RowSize(pitch, pitch - rows.gap)
++        }
+     }
+ }
+ 
++/** Labs › Keyboard › Custom height (#4077): Settings › Keyboard › Height in steps of 1% instead of Gboard's old
++ * named steps, from Extra short's 75% to Extra tall's 125% of Normal, for a height between two of them (Gboard 18.6
++ * on a 384 dp Galaxy S23 Ultra measured 53 dp rows, 105% of Normal's 50.3). The rows change as at a named step:
++ * the gaps between them stay. */
++internal object CustomHeight {
++    const val MIN = 75
++    const val MAX = 125
++    const val STEP = 1
++
++    /** [percent] on the slider: kept inside its range. */
++    fun clamp(percent: Int) = percent.coerceIn(MIN, MAX)
++}
++
+ /** Labs › Keyboard › Hold delay: how long a key is held before its accents or symbols show, and the space bar before
+  * its hold acts. Default is exactly today's: [KeyboardMetrics.HOLD_MS] for the keys and Android's touch-and-hold
+  * delay for the space bar. Every step is inside Gboard's Key long press delay slider (100 to 700 ms, 300 by
+@@ -63,9 +82,10 @@ internal enum class HoldDelay(val key: String, val millis: kotlin.Long) {
+ }
+ 
+ /** The rows one keyboard view was built with: this screen's ([KeyRows]) at [height]. */
+-internal class KeySize private constructor(val height: KeyboardHeight, val rows: RowSize) {
++internal class KeySize private constructor(val height: KeyboardHeight, val rows: RowSize, val share: Float) {
+     companion object {
+-        fun of(resources: Resources, height: KeyboardHeight) = KeySize(height, height.of(KeyRows.of(resources)))
++        fun of(resources: Resources, height: KeyboardHeight, share: Float = height.share) =
++            KeySize(height, KeyboardHeight.scaled(KeyRows.of(resources), share), share)
+         fun of(resources: Resources, prefs: TypingPreferences) =
+             of(resources, prefs.heightFor(isWide(resources.configuration.smallestScreenWidthDp)))
+         fun isWide(smallestScreenWidthDp: Int) = UnfoldedWidth.applies(smallestScreenWidthDp)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 9bd16b0..49a6976 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -57,7 +57,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     val wide: Boolean = KeySize.isWide(resources.configuration.smallestScreenWidthDp)
+     private val feedback = LetterFeedback(this, paints)
+     /** The rows' height these keys were built at (Settings › Keyboard › Height for this display). */
+-    private val size = KeySize.of(resources, ime.activeHeight)
++    private val size = KeySize.of(resources, ime.activeHeight, ime.activeShare)
+     private val strip = StripView(context, ime, this, compact)
+     private val actionRow = ActionRowView(context, ime, this)
+     private val keys = KeyPlaneView(context, ime, this, feedback, size)
+@@ -194,7 +194,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         }
+     }
+     /** Whether these keys are still the size Settings asks for: a new height needs a new view. */
+-    fun sized(height: KeyboardHeight) = size.height == height
++    fun sized(height: KeyboardHeight) = size.height == height && size.share == ime.activeShare
+     fun colored(color: KeyColor) = paints.matches(context, color)
+     fun shaped(expressive: Boolean) = expressiveShapes == expressive && paints.glassFace == ime.feedback.glassMotion
+     fun spaced(refined: Boolean) = refinedSpacing == refined
+@@ -438,7 +438,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         val keysHeight = keys.menuHeight
+         val stripHeight = if (keys.emojiOpen || keys.gifOpen) emojiStrip else strip.stripHeight + actionRow.currentHeight
+         val fixed = keys.fixedHeight
+-        val minKeys = fixed + ((keysHeight - fixed) * KeyboardHeight.entries.first().share / size.height.share).roundToInt()
++        val minKeys = fixed + ((keysHeight - fixed) * KeyboardHeight.entries.first().share / size.share).roundToInt()
+         val placed = TabletopPosture.place(active, windowTop, contentBottom, keysHeight, stripHeight, margin, minKeys)
+         report(TabletopReport(
+             hinge = raw,
+@@ -450,7 +450,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         val cap = placed.keysCap
+         if (cap != null) {
+             // Smaller keys come as a new view, which places itself; until then, the strip stays with them.
+-            ime.tabletopCap(TabletopPosture.stepFor(size.height, keysHeight, fixed, cap))
++            ime.tabletopCap(TabletopPosture.stepFor(size.height, keysHeight, fixed, cap, size.share))
+             setTabletop(0, TabletopPosture.roomBelow(active, contentBottom, margin))
+         } else {
+             setTabletop(placed.gap, TabletopPosture.roomBelow(active, contentBottom, margin))
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+index 6300505..6d1bd5e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+@@ -188,10 +188,10 @@ internal object TabletopPosture {
+ 
+     /** The tallest Settings › Keyboard › Height step, no taller than [current], whose keys fit in [cap] px: the rows
+      * scale with the step and [fixed] (the space under the bottom row) does not. Extra short when none fits. */
+-    fun stepFor(current: KeyboardHeight, keysHeight: Int, fixed: Int, cap: Int): KeyboardHeight {
++    fun stepFor(current: KeyboardHeight, keysHeight: Int, fixed: Int, cap: Int, share: Float = current.share): KeyboardHeight {
+         if (keysHeight <= cap) return current
+         val rows = (keysHeight - fixed).coerceAtLeast(1)
+-        return KeyboardHeight.entries.lastOrNull { it.share <= current.share && fixed + rows * it.share / current.share <= cap }
++        return KeyboardHeight.entries.lastOrNull { it.share <= share && fixed + rows * it.share / share <= cap }
+             ?: KeyboardHeight.entries.first()
+     }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 175c707..1dd5a26 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -496,6 +496,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var unfoldedHeight: KeyboardHeight
+         get() = if (prefs.contains(UNFOLDED_HEIGHT)) KeyboardHeight.of(prefs.getString(UNFOLDED_HEIGHT, null)) else height
+         set(value) { prefs.edit().putString(UNFOLDED_HEIGHT, value.key).apply() }
++    fun useCustomHeight(wide: Boolean) = customHeight && !(wide && prefs.contains(UNFOLDED_HEIGHT))
+     fun heightFor(wide: Boolean): KeyboardHeight = if (wide) unfoldedHeight else height
+     fun setHeightFor(wide: Boolean, value: KeyboardHeight) {
+         if (wide) unfoldedHeight = value else height = value

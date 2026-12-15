@@ -1,8 +1,8 @@
 diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-index 7011909..e3f54c9 100644
+index 59bedec..6b92e20 100644
 --- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-@@ -308,7 +308,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -309,7 +309,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
      var autoProfiles by remember(revision) { mutableStateOf(typing.autoProfiles) }
      var voiceModeButton by remember(revision) { mutableStateOf(typing.voiceModeButton) }
      val startInVoiceMode = remember(revision) { typing.startInVoiceMode }
@@ -12,7 +12,7 @@ index 7011909..e3f54c9 100644
      val typingSound = remember(revision) { typing.typingSound }
      // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
      LaunchedEffect(page, signature) { if (page != Page.Labs || !signature) signatureDraft = speech.signatureText }
-@@ -691,8 +692,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -692,8 +693,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                  // Hex+ › Voice mode button, Photo button on keyboard, and Typing sounds.
                                  Rule(); Toggle(stringResource(R.string.hexplus_voice_mode_button), stringResource(R.string.hexplus_voice_mode_button_detail),
                                      voiceModeButton) { typing.voiceModeButton = it; voiceModeButton = it }
@@ -134,10 +134,10 @@ index 8adb045..78ee84e 100644
          val w = dp(if (show) KEY_WIDTH_COMPACT_DP else KEY_WIDTH_DP)
          for (btn in arrayOf(globeKey, keyboardKey, photoKey, deleteKey, enterKey)) {
 diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-index b882a5a..5791d93 100644
+index 85cb72b..c98172f 100644
 --- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-@@ -404,10 +404,15 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -405,10 +405,15 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
      var startInVoiceMode: Boolean
          get() = prefs.getBoolean(START_IN_VOICE_MODE, false)
          set(value) { prefs.edit().putBoolean(START_IN_VOICE_MODE, value).apply() }
@@ -155,19 +155,19 @@ index b882a5a..5791d93 100644
      /** Hex+ › Typing sounds. */
      var typingSound: ly.anoma.hex.keyboard.TypingSound
          get() = ly.anoma.hex.keyboard.TypingSound.of(prefs.getString(ly.anoma.hex.keyboard.TypingSound.PREF, null))
-@@ -575,6 +580,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -597,6 +602,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
          const val VOICE_MODE_BUTTON = "hexPlusVoiceModeButton"
          const val START_IN_VOICE_MODE = "hexPlusStartInVoiceMode"
          const val PHOTO_KEY = "hexPlusPhotoKey"
 +        const val PHOTO_TOOL = "hexPlusPhotoTool"
          const val HEIGHT = "keyboardHeight"
-         const val HOLD_DELAY = "holdDelay"
-         const val HOLD_DELAY_CUSTOM = "holdDelayCustom"
+         const val CUSTOM_HEIGHT = "customKeyboardHeight"
+         const val CUSTOM_HEIGHT_PERCENT = "customKeyboardHeightPercent"
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index b96b93f..8e894aa 100644
+index 85f821d..28ef9e3 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
-@@ -608,8 +608,10 @@
+@@ -612,8 +612,10 @@
      <string name="hexplus_auto_profiles_detail" translatable="false">Show Messaging, Email, Work, Coding or Browser tools above the keys, picked by app. Change one app from the Hex menu › This app</string>
      <string name="hexplus_action_photos" translatable="false">Photos</string>
      <string name="hexplus_action_photos_detail" translatable="false">Pick a photo and send it into the chat</string>

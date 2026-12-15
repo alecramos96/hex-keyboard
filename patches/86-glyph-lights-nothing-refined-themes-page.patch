@@ -1,8 +1,8 @@
 diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-index 16550ed..4d146e6 100644
+index 4719657..cf1a8a8 100644
 --- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-@@ -330,6 +330,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -331,6 +331,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
      var photoTool by remember(revision) { mutableStateOf(typing.photoTool) }
      var editTool by remember(revision) { mutableStateOf(typing.editTool) }
      var laptopMode by remember(revision) { mutableStateOf(typing.laptopMode) }
@@ -10,7 +10,7 @@ index 16550ed..4d146e6 100644
      var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
      val typingSound = remember(revision) { typing.typingSound }
      // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
-@@ -730,6 +731,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -731,6 +732,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                  Rule(); Toggle(stringResource(R.string.hexplus_photo_tool), stringResource(R.string.hexplus_photo_tool_detail),
                                      photoTool) { typing.photoTool = it; photoTool = it }
                                  // Hex+ › Text editing pad button and Emoji shortcodes.
@@ -19,7 +19,7 @@ index 16550ed..4d146e6 100644
                                  Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
                                      editTool) { typing.editTool = it; editTool = it }
                                  Rule(); Toggle(stringResource(R.string.hexplus_emoji_shortcodes), stringResource(R.string.hexplus_emoji_shortcodes_detail),
-@@ -1312,41 +1315,77 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -1314,41 +1317,77 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                          open(Page.LetterHotkeys)
                      }
                      Page.AppProfiles -> AppProfilesPage(typing, revision)
@@ -453,10 +453,10 @@ index 0556f0c..9bc5f48 100644
          keys.setDictationLevel(value)
      }
 diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-index da16a6f..d3b3861 100644
+index 02b12ca..43ed095 100644
 --- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-@@ -413,6 +413,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -414,6 +414,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
      var photoTool: Boolean
          get() = prefs.getBoolean(PHOTO_TOOL, true)
          set(value) { prefs.edit().putBoolean(PHOTO_TOOL, value).apply() }
@@ -467,19 +467,19 @@ index da16a6f..d3b3861 100644
      /** Hex+ › Laptop mode: half open like a laptop, a big Hold to talk pad below the fold. On by default. */
      var laptopMode: Boolean
          get() = prefs.getBoolean(LAPTOP_MODE, true)
-@@ -614,6 +618,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -636,6 +640,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
          const val PHOTO_TOOL = "hexPlusPhotoTool"
          const val EDIT_TOOL = "hexPlusEditTool"
          const val LAPTOP_MODE = "hexPlusLaptopMode"
 +        const val GLYPH_LIGHTS = "hexPlusGlyphLights"
          const val EMOJI_SHORTCODES = "hexPlusEmojiShortcodes"
          const val HEIGHT = "keyboardHeight"
-         const val HOLD_DELAY = "holdDelay"
+         const val CUSTOM_HEIGHT = "customKeyboardHeight"
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index 47c545d..052a647 100644
+index 29f8039..d9f2504 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
-@@ -613,6 +613,23 @@
+@@ -617,6 +617,23 @@
      <string name="hexplus_auto_profiles_detail" translatable="false">Show Messaging, Email, Work, Coding or Browser tools above the keys, picked by app. Change one app from the Hex menu › This app</string>
      <string name="hexplus_action_photos" translatable="false">Photos</string>
      <string name="hexplus_action_photos_detail" translatable="false">Pick a photo and send it into the chat</string>

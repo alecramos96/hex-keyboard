@@ -1,5 +1,5 @@
 diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-index 4ad015dc3..2f6264703 100644
+index 46dc4d2..4fc8a7c 100644
 --- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
 @@ -69,7 +69,7 @@ private enum class Page(val title: Int) {
@@ -20,7 +20,7 @@ index 4ad015dc3..2f6264703 100644
          Policy, Licences -> Privacy
          Licence -> Licences
          else -> Home
-@@ -175,8 +175,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -176,8 +176,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
      val selectedLanguage = remember(revision) { speech.language }
      val listening = selectedLanguage == null && automaticChoices.size > 1
      val languageList = automaticChoices.joinToString(stringResource(R.string.language_list_separator)) { it.label }
@@ -31,7 +31,7 @@ index 4ad015dc3..2f6264703 100644
      val style = remember(revision) { speech.style }
      val translate = remember(revision) { speech.translation }
      val translatable = remember(revision, LocalConfiguration.current) { speech.translatable }
-@@ -280,6 +282,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -281,6 +283,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
      val subtleHaptics = remember(revision) { typing.subtleHaptics }
      val letterSymbols = remember(revision) { typing.letterSymbols }
      val numberRow = remember(revision) { typing.numberRow }
@@ -39,7 +39,7 @@ index 4ad015dc3..2f6264703 100644
      var unfoldedWidth by remember(revision) { mutableStateOf(typing.unfoldedWidth) }
      val splitHalfDp = remember(revision) { typing.splitHalfDp }
      val expressiveShapes = remember(revision) { typing.expressiveShapes }
-@@ -472,7 +475,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -473,7 +476,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                              Entry(stringResource(R.string.settings_keyboard_layout),
                                  if (selectedLayout == null) stringResource(R.string.settings_layout_follows, automatic.label) else null,
                                  selectedLayout?.label ?: stringResource(R.string.settings_automatic), { open(Page.Layout) })
@@ -54,7 +54,7 @@ index 4ad015dc3..2f6264703 100644
                              // Hex+ › Unfolded width: illustrated layout picker (Full, Split, Left, Centre, Right).
                              Rule(); UnfoldedLayoutPicker(unfoldedWidth) { typing.unfoldedWidth = it; unfoldedWidth = it }
                              // Hex+ › Split half width: width of each half in Split layout (240, 260, 280 or 300 dp).
-@@ -722,9 +731,15 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -723,9 +732,15 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                  Toggle(stringResource(R.string.letter_symbols), stringResource(R.string.letter_symbols_detail),
                                      letterSymbols) { typing.letterSymbols = it }
                                  Rule()
@@ -71,7 +71,7 @@ index 4ad015dc3..2f6264703 100644
                                  Toggle(stringResource(R.string.local_currency), stringResource(R.string.local_currency_detail),
                                      localCurrency) { typing.localCurrency = it }
                                  Rule()
-@@ -922,6 +937,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -924,6 +939,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                              Entry(stringResource(it.label), value = if (it == height) "✓" else "", action = { typing.height = it; open(Page.Keyboard) })
                          }
                      }
@@ -85,7 +85,7 @@ index 4ad015dc3..2f6264703 100644
                          UnfoldedWidth.SPLIT_HALF_OPTIONS.forEachIndexed { i, dp ->
                              if (i != 0) Rule()
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
-index 76ef74d73..f2214e3a6 100644
+index 76ef74d..f2214e3 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
 @@ -142,6 +142,10 @@ class HexKeyboard : InputMethodService() {
@@ -159,7 +159,7 @@ index 76ef74d73..f2214e3a6 100644
          setInputView(inputView())
          if (isInputViewShown) { engine.configureTyping(keepWord = true); view?.status(capture.phase, idleHint()) }
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
-index 4b624b080..97bc3ed6a 100644
+index 4b624b0..97bc3ed 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
 @@ -98,6 +98,8 @@ internal class KeyboardEngine(
@@ -181,7 +181,7 @@ index 4b624b080..97bc3ed6a 100644
              feedback.compactGerman, feedback.hungarianQwerty))
          // The strip's Emoji tool follows the page (Labs › Keyboard › Keyboard tools): the keys' emoji key is
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt
-index 79f87b983..8bb042a05 100644
+index c520871..27fedf6 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt
 @@ -1,6 +1,8 @@
@@ -193,7 +193,7 @@ index 79f87b983..8bb042a05 100644
  
  /** Settings › Keyboard › Height, named as Gboard named its heights before it replaced them with Resize. Each step
   * is the rows' step as a share of Normal's, the screen's own ([KeyRows]); the gaps between rows stay, so only the
-@@ -50,5 +52,8 @@ internal enum class HoldDelay(val key: String, val millis: kotlin.Long) {
+@@ -64,5 +66,8 @@ internal enum class HoldDelay(val key: String, val millis: kotlin.Long) {
  internal class KeySize private constructor(val height: KeyboardHeight, val rows: RowSize) {
      companion object {
          fun of(resources: Resources, height: KeyboardHeight) = KeySize(height, height.of(KeyRows.of(resources)))
@@ -203,7 +203,7 @@ index 79f87b983..8bb042a05 100644
      }
  }
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
-index 39fa9aa2a..b71098f71 100644
+index 39fa9aa..b71098f 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
 @@ -28,9 +28,11 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
@@ -221,10 +221,10 @@ index 39fa9aa2a..b71098f71 100644
      private val keys = KeyPlaneView(context, ime, this, feedback, size)
      private val menu: SpeechMenu
 diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-index 67e18d550..0fb65a330 100644
+index 16a1cc3..5a54411 100644
 --- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-@@ -50,10 +50,18 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -51,10 +51,18 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
      var letterSymbols: Boolean
          get() = prefs.getBoolean("letterSymbols", false)
          set(value) { prefs.edit().putBoolean("letterSymbols", value).apply() }
@@ -244,7 +244,7 @@ index 67e18d550..0fb65a330 100644
      /** Labs › Keyboard › Local currency: the phone's own currency on the ?123 page and d's held symbol
       * instead of $. Off by default. */
      var localCurrency: Boolean
-@@ -307,10 +315,18 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -308,10 +316,18 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
      var aiGeminiApiKey: String
          get() = prefs.getString(AI_GEMINI_API_KEY, null).orEmpty()
          set(value) { prefs.edit().putString(AI_GEMINI_API_KEY, value.trim()).apply() }
@@ -261,10 +261,10 @@ index 67e18d550..0fb65a330 100644
 +    fun setHeightFor(wide: Boolean, value: KeyboardHeight) {
 +        if (wide) unfoldedHeight = value else height = value
 +    }
-     /** Labs › Keyboard › Hold delay: Default (today's timing) until another step is chosen. */
-     var holdDelay: HoldDelay
-         get() = HoldDelay.of(prefs.getString(HOLD_DELAY, null))
-@@ -354,6 +370,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     /** Labs › Keyboard › Custom height: the rows at [customHeightPercent] of Normal's step instead of [height]'s (#4077).
+      * Off by default. */
+     var customHeight: Boolean
+@@ -376,6 +392,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
      companion object {
          const val SUGGEST_SWEAR_WORDS = "suggestSwearWords"
          const val NUMBER_ROW = "numberRow"
@@ -274,7 +274,7 @@ index 67e18d550..0fb65a330 100644
          const val SPLIT_HALF_DP = "hexPlusSplitHalfDp"
          const val EXPRESSIVE_SHAPES = "hexPlusExpressiveShapes"
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index ab793abce..d6531640d 100644
+index 5a8bd20..d04e815 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
 @@ -114,6 +114,11 @@
@@ -303,7 +303,7 @@ index ab793abce..d6531640d 100644
      <string name="keyboard_tools">Keyboard tools</string>
 diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/PerScreenSizeTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/PerScreenSizeTest.kt
 new file mode 100644
-index 000000000..65ca615e9
+index 0000000..65ca615
 --- /dev/null
 +++ b/android/app/src/test/java/ly/anoma/hex/keyboard/PerScreenSizeTest.kt
 @@ -0,0 +1,84 @@

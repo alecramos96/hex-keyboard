@@ -1,6 +1,6 @@
 diff --git a/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt b/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt
 new file mode 100644
-index 000000000..1a4de186b
+index 0000000..1a4de18
 --- /dev/null
 +++ b/android/app/src/main/java/ly/anoma/hex/ActionRowSettings.kt
 @@ -0,0 +1,99 @@
@@ -104,7 +104,7 @@ index 000000000..1a4de186b
 +    ActionRowItem.Settings -> R.string.hexplus_action_settings_detail
 +}
 diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-index 2c79a3f0a..177c311b4 100644
+index f3389f1..5a5fb10 100644
 --- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
 @@ -70,6 +70,7 @@ private enum class Page(val title: Int) {
@@ -124,7 +124,7 @@ index 2c79a3f0a..177c311b4 100644
          Policy, Licences -> Privacy
          Licence -> Licences
          else -> Home
-@@ -289,6 +290,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -290,6 +291,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
      val splitHalfDp = remember(revision) { typing.splitHalfDp }
      val expressiveShapes = remember(revision) { typing.expressiveShapes }
      val refinedSpacing = remember(revision) { typing.refinedSpacing }
@@ -133,7 +133,7 @@ index 2c79a3f0a..177c311b4 100644
      val aiQuickFix = remember(revision) { typing.aiQuickFix }
      val aiGeminiFallback = remember(revision) { typing.aiGeminiFallback }
      var geminiKeyDraft by remember { mutableStateOf(typing.aiGeminiApiKey) }
-@@ -498,6 +501,17 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -499,6 +502,17 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                              // Hex+ › Refined key spacing: 4 dp horizontal gaps, 4 dp outer margins and 8 dp vertical gaps on normal portrait keys.
                              Rule(); Toggle(stringResource(R.string.hexplus_refined_spacing), stringResource(R.string.hexplus_refined_spacing_detail),
                                  refinedSpacing) { typing.refinedSpacing = it }
@@ -151,7 +151,7 @@ index 2c79a3f0a..177c311b4 100644
                              // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano button in the strip.
                              Rule(); Toggle(stringResource(R.string.hexplus_ai_button), stringResource(R.string.hexplus_ai_button_detail),
                                  aiQuickFix) { typing.aiQuickFix = it }
-@@ -959,6 +973,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -961,6 +975,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                  action = { typing.splitHalfDp = dp; open(Page.Keyboard) })
                          }
                      }
@@ -161,7 +161,7 @@ index 2c79a3f0a..177c311b4 100644
                              if (i != 0) Rule()
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
 new file mode 100644
-index 000000000..207345fe0
+index 0000000..207345f
 --- /dev/null
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRow.kt
 @@ -0,0 +1,107 @@
@@ -274,7 +274,7 @@ index 000000000..207345fe0
 +}
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
 new file mode 100644
-index 000000000..b7f6da8aa
+index 0000000..b7f6da8
 --- /dev/null
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ActionRowView.kt
 @@ -0,0 +1,222 @@
@@ -501,7 +501,7 @@ index 000000000..b7f6da8aa
 +    }
 +}
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
-index 229b19662..5bb50b7ff 100644
+index 229b196..5bb50b7 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
 @@ -159,6 +159,8 @@ class HexKeyboard : InputMethodService() {
@@ -537,7 +537,7 @@ index 229b19662..5bb50b7ff 100644
          watchingClipboard = watch
          if (watch) {
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
-index f8642d05f..34011b54f 100644
+index f8642d0..34011b5 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
 @@ -43,6 +43,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
@@ -615,7 +615,7 @@ index f8642d05f..34011b54f 100644
      /** iPhone Hex's light tap as dictation starts; as the microphone closes (done, cancelled or failed), a
       * lighter tick that iPhone Hex doesn't have, so someone using TalkBack, which is quiet while Hex records,
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
-index dca467dfa..5d14d2fac 100644
+index dca467d..5d14d2f 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
 @@ -63,7 +63,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
@@ -639,7 +639,7 @@ index dca467dfa..5d14d2fac 100644
      private fun show(next: Page) {
          // The Clipboard page redraws in place after a hold, Pin or Clear: it keeps its scroll.
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
-index 12b943f2a..22ceca689 100644
+index 12b943f..22ceca6 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
 @@ -755,8 +755,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
@@ -656,19 +656,25 @@ index 12b943f2a..22ceca689 100644
          menuKey.text = context.getString(when {
              choosing -> R.string.keyboard_menu_done
 diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-index e0c1b5495..808f35059 100644
+index 2efb015..64b22cc 100644
 --- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-@@ -5,6 +5,8 @@ import android.content.SharedPreferences
+@@ -1,11 +1,13 @@
+ package ly.anoma.hex.typing
+ 
++import ly.anoma.hex.keyboard.CustomHeight
+ import android.content.Context
+ import android.content.SharedPreferences
  import java.security.MessageDigest
  import java.util.Base64
  import java.util.Locale
+-import ly.anoma.hex.keyboard.CustomHeight
 +import ly.anoma.hex.keyboard.ActionRow
 +import ly.anoma.hex.keyboard.ActionRowItem
  import ly.anoma.hex.keyboard.HeldDeleteWords
  import ly.anoma.hex.keyboard.HoldDelay
  import ly.anoma.hex.keyboard.KeyClick
-@@ -307,6 +309,14 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -308,6 +310,14 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
      var screenshotsInClipboard: Boolean
          get() = prefs.getBoolean(SCREENSHOTS_IN_CLIPBOARD, false)
          set(value) { prefs.edit().putBoolean(SCREENSHOTS_IN_CLIPBOARD, value).apply() }
@@ -683,7 +689,7 @@ index e0c1b5495..808f35059 100644
      /** Hex+ › AI Quick Fix & Rewrite: shows the AI button in the strip on eligible fields. On by default. */
      var aiQuickFix: Boolean
          get() = prefs.getBoolean(AI_QUICK_FIX, true)
-@@ -383,6 +393,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -405,6 +415,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
          const val FLICK_DOWN_SYMBOLS = "hexPlusFlickDownSymbols"
          const val SUBTLE_HAPTICS = "hexPlusSubtleHaptics"
          const val SCREENSHOTS_IN_CLIPBOARD = "hexPlusScreenshots"
@@ -694,7 +700,7 @@ index e0c1b5495..808f35059 100644
          const val AI_GEMINI_API_KEY = "hexPlusAiGeminiApiKey"
 diff --git a/android/app/src/main/res/drawable/ic_layout.xml b/android/app/src/main/res/drawable/ic_layout.xml
 new file mode 100644
-index 000000000..af6c94a66
+index 0000000..af6c94a
 --- /dev/null
 +++ b/android/app/src/main/res/drawable/ic_layout.xml
 @@ -0,0 +1,25 @@
@@ -724,7 +730,7 @@ index 000000000..af6c94a66
 +        android:fillColor="@android:color/transparent" />
 +</vector>
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index f1348f1b2..0792dcb88 100644
+index 19ca20b..8e0f3c1 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
 @@ -174,6 +174,32 @@
@@ -762,7 +768,7 @@ index f1348f1b2..0792dcb88 100644
      <string name="hexplus_ai_button" translatable="false">AI Quick Fix &amp; Rewrite</string>
 diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt
 new file mode 100644
-index 000000000..f2549de41
+index 0000000..f2549de
 --- /dev/null
 +++ b/android/app/src/test/java/ly/anoma/hex/keyboard/ActionRowTest.kt
 @@ -0,0 +1,98 @@

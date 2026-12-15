@@ -1,5 +1,5 @@
 diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-index 6f3c823..b0e6bf4 100644
+index c5539b6..cab57a3 100644
 --- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
 @@ -88,6 +88,12 @@ internal val Style.label get() = when (this) {
@@ -15,7 +15,16 @@ index 6f3c823..b0e6bf4 100644
  internal val KeyboardHeight.label get() = when (this) {
      KeyboardHeight.ExtraShort -> R.string.keyboard_height_extra_short
      KeyboardHeight.Short -> R.string.keyboard_height_short
-@@ -261,6 +267,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -165,8 +171,6 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val languageList = automaticChoices.joinToString(stringResource(R.string.language_list_separator)) { it.label }
+     val selectedLayout = remember(revision) { typing.layout?.takeIf { !it.labs || (it == Spoken.Arabic && typing.arabicLayout) } }
+     val height = remember(revision) { typing.height }
+-    // Labs › Keyboard › Custom height: its percent stands in for Height's step while it is on.
+-    val customHeight = remember(revision) { if (typing.customHeight) typing.customHeightPercent else null }
+     val style = remember(revision) { speech.style }
+     val translate = remember(revision) { speech.translation }
+     val translatable = remember(revision, LocalConfiguration.current) { speech.translatable }
+@@ -264,6 +268,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
      val haptics = remember(revision) { typing.haptics }
      val letterSymbols = remember(revision) { typing.letterSymbols }
      val numberRow = remember(revision) { typing.numberRow }
@@ -23,30 +32,148 @@ index 6f3c823..b0e6bf4 100644
      val localCurrency = remember(revision) { typing.localCurrency }
      var copied by remember(transcript) { mutableStateOf(false) }
      fun open(next: Page) {
-@@ -446,6 +453,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -448,9 +453,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             Entry(stringResource(R.string.settings_keyboard_layout),
                                  if (selectedLayout == null) stringResource(R.string.settings_layout_follows, automatic.label) else null,
                                  selectedLayout?.label ?: stringResource(R.string.settings_automatic), { open(Page.Layout) })
-                             Rule(); Entry(stringResource(R.string.settings_keyboard_height), value = stringResource(height.label), action = { open(Page.Height) })
+-                            Rule(); Entry(stringResource(R.string.settings_keyboard_height),
+-                                value = if (customHeight != null) stringResource(R.string.custom_height_percent, customHeight) else stringResource(height.label),
+-                                action = { open(Page.Height) })
++                            Rule(); Entry(stringResource(R.string.settings_keyboard_height), value = stringResource(height.label), action = { open(Page.Height) })
 +                            // Hex+ › Unfolded width: each tap moves to the next place (Full, Left, Centre, Right).
 +                            Rule(); Entry(stringResource(R.string.hexplus_unfolded_width), stringResource(R.string.hexplus_unfolded_width_detail),
 +                                value = stringResource(unfoldedWidth.label), action = { typing.unfoldedWidth = unfoldedWidth.next(); unfoldedWidth = typing.unfoldedWidth })
                              Rule(); Toggle(stringResource(R.string.settings_auto_capitalisation), stringResource(R.string.settings_auto_capitalisation_detail),
                                  autoCapitalize) { typing.autoCapitalize = it }
                              Rule(); Toggle(stringResource(R.string.settings_autocorrect), stringResource(R.string.settings_autocorrect_detail), autocorrect) { typing.autocorrect = it }
+@@ -817,9 +823,6 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 // Labs › Keyboard › Keypress vibration strength: off, typing taps are the phone's usual tap.
+                                 KeyVibrationRows(typing, revision)
+                                 Rule()
+-                                // Labs › Keyboard › Custom height: off, the keys are Settings › Keyboard › Height's step.
+-                                CustomHeightRows(typing, revision)
+-                                Rule()
+                                 // Labs › Keyboard › Key colors: iPhone Hex's key themes, the keys only. Off, the keys are
+                                 // Automatic's whatever Color says; the choice is kept for the next time it is on.
+                                 Toggle(stringResource(R.string.key_colors), null, keyColors) { typing.keyColors = it }
+@@ -843,17 +846,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             }
+                         }
+                     }
+-                    // Gboard's list of heights, Normal in the middle; the keyboard changes the next time it opens. With Labs ›
+-                    // Keyboard › Custom height on, a step moves its slider there, and the step at its percent is ticked.
++                    // Gboard's list of heights, Normal in the middle; the keyboard changes the next time it opens.
+                     Page.Height -> Card {
+                         KeyboardHeight.entries.forEachIndexed { i, it ->
+                             if (i != 0) Rule()
+-                            val ticked = if (customHeight != null) it.percent == customHeight else it == height
+-                            Entry(stringResource(it.label), value = if (ticked) "✓" else "", action = {
+-                                typing.height = it
+-                                if (customHeight != null) typing.customHeightPercent = it.percent
+-                                open(Page.Keyboard)
+-                            })
++                            Entry(stringResource(it.label), value = if (it == height) "✓" else "", action = { typing.height = it; open(Page.Keyboard) })
+                         }
+                     }
+                     Page.KeyColors -> Card {
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
-index b1f4190..e513371 100644
+index 5e739f2..e513371 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
-@@ -443,6 +443,7 @@ class HexKeyboard : InputMethodService() {
+@@ -174,8 +174,7 @@ class HexKeyboard : InputMethodService() {
+             collapsed = opensCollapsed(); modeChanged(keepDictation = true)
+         }
+         if (key == TypingPreferences.PASSWORD_MANAGER_SUGGESTIONS) clearInline()
+-        if (key == TypingPreferences.HEIGHT || key == TypingPreferences.CUSTOM_HEIGHT ||
+-            key == TypingPreferences.CUSTOM_HEIGHT_PERCENT) resize()
++        if (key == TypingPreferences.HEIGHT) resize()
+         if (key == TypingPreferences.ADAPTIVE_TOUCH) engine.adaptiveTouchChanged()
+         if (key == TypingPreferences.FAST_TAPS) engine.fastTapsChanged()
+         if (key == TypingPreferences.FAST_TAPS_GAIN) engine.fastTapsGainChanged(feedback.fastTapsGain)
+@@ -443,7 +442,8 @@ class HexKeyboard : InputMethodService() {
+         }
          // Settings › Keyboard › Height or Labs › Keyboard › Key colors changed while a dictation ran: the new keys
          // now, before they show. Labs › Keyboard › Hardware keyboard's lab may have changed too: the strip or the keys.
-         if (view?.sized(feedback.height) == false || view?.colored(feedback.drawnKeyColor) == false ||
+-        if (view?.sized(feedback.heightShare) == false || view?.colored(feedback.drawnKeyColor) == false ||
++        if (view?.sized(feedback.height) == false || view?.colored(feedback.drawnKeyColor) == false ||
 +            (view != null && view?.unfolded != feedback.unfoldedWidth) ||
              (view != null && view?.compact != hardwareStrip())) setInputView(inputView())
          view?.cancelGestures()
          // Another type in the same box: back to its keys, as a new field opens (configureTyping draws them).
+@@ -539,11 +539,11 @@ class HexKeyboard : InputMethodService() {
+         .putExtra(MainActivity.EXTRA_PAGE, MainActivity.PAGE_KEYBOARD)
+         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+ 
+-    /** Settings › Keyboard › Height or Labs › Keyboard › Custom height changed: the keys are built again at the new size, at once unless a
++    /** Settings › Keyboard › Height changed: the keys are built again at the new size, at once unless a
+      * dictation is running (its bar stays until it ends; the next time the keyboard opens has them). */
+     private fun resize() {
+         val old = view ?: return
+-        if (old.sized(feedback.heightShare) || capture.phase != SpeechPhase.Idle) return
++        if (old.sized(feedback.height) || capture.phase != SpeechPhase.Idle) return
+         old.cancelGestures(); old.reset()
+         setInputView(inputView())
+         if (isInputViewShown) { engine.configureTyping(keepWord = true); view?.status(capture.phase, idleHint()) }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt
+index af4964a..c520871 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardSize.kt
+@@ -16,35 +16,16 @@ internal enum class KeyboardHeight(val key: String, val share: Float) {
+     ExtraTall("extra_tall", 1.25f);
+ 
+     /** [rows] at this height: the step scaled, the gap under the keys kept. */
+-    fun of(rows: RowSize): RowSize = scaled(rows, share)
+-
+-    /** This step on Labs › Keyboard › Custom height's slider. */
+-    val percent: Int get() = Math.round(share * 100)
++    fun of(rows: RowSize): RowSize {
++        val pitch = rows.pitch * share
++        return RowSize(pitch, pitch - rows.gap)
++    }
+ 
+     companion object {
+         fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Normal
+-
+-        /** [rows] with their step at [share] of the screen's, the gap under the keys kept. */
+-        fun scaled(rows: RowSize, share: Float): RowSize {
+-            val pitch = rows.pitch * share
+-            return RowSize(pitch, pitch - rows.gap)
+-        }
+     }
+ }
+ 
+-/** Labs › Keyboard › Custom height (#4077): Settings › Keyboard › Height in steps of 1% instead of Gboard's old
+- * named steps, from Extra short's 75% to Extra tall's 125% of Normal, for a height between two of them (Gboard 18.6
+- * on a 384 dp Galaxy S23 Ultra measured 53 dp rows, 105% of Normal's 50.3). The rows change as at a named step:
+- * the gaps between them stay. */
+-internal object CustomHeight {
+-    const val MIN = 75
+-    const val MAX = 125
+-    const val STEP = 1
+-
+-    /** [percent] on the slider: kept inside its range. */
+-    fun clamp(percent: Int) = percent.coerceIn(MIN, MAX)
+-}
+-
+ /** Labs › Keyboard › Hold delay: how long a key is held before its accents or symbols show, and the space bar before
+  * its hold acts. Default is exactly today's: [KeyboardMetrics.HOLD_MS] for the keys and Android's touch-and-hold
+  * delay for the space bar. Every step is inside Gboard's Key long press delay slider (100 to 700 ms, 300 by
+@@ -79,10 +60,9 @@ internal enum class HoldDelay(val key: String, val millis: kotlin.Long) {
+     }
+ }
+ 
+-/** The rows one keyboard view was built with: this screen's ([KeyRows]) with their step at [share] of it (Settings ›
+- * Keyboard › Height's step, or Labs › Keyboard › Custom height's percent). */
+-internal class KeySize private constructor(val share: Float, val rows: RowSize) {
++/** The rows one keyboard view was built with: this screen's ([KeyRows]) at [height]. */
++internal class KeySize private constructor(val height: KeyboardHeight, val rows: RowSize) {
+     companion object {
+-        fun of(resources: Resources, share: Float) = KeySize(share, KeyboardHeight.scaled(KeyRows.of(resources), share))
++        fun of(resources: Resources, height: KeyboardHeight) = KeySize(height, height.of(KeyRows.of(resources)))
+     }
+ }
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
-index 2b504b2..e495fe5 100644
+index 1d31789..e495fe5 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
 @@ -12,6 +12,7 @@ import androidx.core.view.doOnPreDraw
@@ -57,7 +184,19 @@ index 2b504b2..e495fe5 100644
  
  /** The keyboard's root view: the strip, then the keys or the Hex menu in their place. [compact] is Labs › Keyboard ›
   * Hardware keyboard: the strip alone, the keys left out, while a Bluetooth or USB keyboard is attached. */
-@@ -37,8 +38,9 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+@@ -19,9 +20,8 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** Labs › Keyboard › Key colors as these keys were built: another choice builds a new view. */
+     val paints = KeyPaints(context, ime.feedback.drawnKeyColor)
+     private val feedback = LetterFeedback(this, paints)
+-    /** The rows' height these keys were built at (Settings › Keyboard › Height, or Labs › Keyboard › Custom height,
+-     * on this screen). */
+-    private val size = KeySize.of(resources, ime.feedback.heightShare)
++    /** The rows' height these keys were built at (Settings › Keyboard › Height on this screen). */
++    private val size = KeySize.of(resources, ime.feedback.height)
+     private val strip = StripView(context, ime, this, compact)
+     private val keys = KeyPlaneView(context, ime, this, feedback, size)
+     private val menu: SpeechMenu
+@@ -38,8 +38,9 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
          // above it. Where the window already ends above the navigation bar (Android 12) it is 0.
          setOnApplyWindowInsetsListener { _, insets ->
              val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
@@ -69,7 +208,7 @@ index 2b504b2..e495fe5 100644
                  // Insets can arrive inside the layout pass that sized the window without them (a new view after
                  // a rotation): measure again after it, or the window keeps that height and clips the bottom row.
                  post { requestLayout() }
-@@ -54,6 +56,21 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+@@ -55,8 +56,23 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
          status(SpeechPhase.Idle, context.getString(if (compact) R.string.keyboard_hint_hardware else R.string.keyboard_hint_hold))
      }
  
@@ -89,13 +228,16 @@ index 2b504b2..e495fe5 100644
 +        }
 +    }
      /** Whether these keys are still the size Settings asks for: a new height needs a new view. */
-     fun sized(height: KeyboardHeight) = size.height == height
+-    fun sized(share: Float) = size.share == share
++    fun sized(height: KeyboardHeight) = size.height == height
      fun colored(color: KeyColor) = paints.color == color
+ 
+     override fun showPage(page: KeyboardPage) {
 diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-index 72fc9ed..ca19ea5 100644
+index 1e023b7..1b57de5 100644
 --- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-@@ -270,6 +270,11 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -271,6 +271,11 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
      var voiceBarFirst: Boolean
          get() = prefs.getBoolean(VOICE_BAR_FIRST, false)
          set(value) { prefs.edit().putBoolean(VOICE_BAR_FIRST, value).apply() }
@@ -107,7 +249,7 @@ index 72fc9ed..ca19ea5 100644
      /** Settings › Keyboard › Height: Normal until another step is chosen. */
      var height: KeyboardHeight
          get() = KeyboardHeight.of(prefs.getString(HEIGHT, null))
-@@ -317,6 +322,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -339,6 +344,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
      companion object {
          const val SUGGEST_SWEAR_WORDS = "suggestSwearWords"
          const val NUMBER_ROW = "numberRow"
@@ -115,7 +257,7 @@ index 72fc9ed..ca19ea5 100644
          const val LOCAL_CURRENCY = "localCurrency"
          const val EMOJI_SUGGESTIONS = "emojiSuggestions"
          const val EMOJI_SEARCH = "emojiSearch"
-@@ -372,3 +378,16 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -397,3 +403,16 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
          const val TEST_KEYBOARD_ON_HOME = "testKeyboardOnHome"
      }
  }
@@ -133,7 +275,7 @@ index 72fc9ed..ca19ea5 100644
 +    }
 +}
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index dd94f02..3261746 100644
+index 50d60bf..05658bc 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
 @@ -114,6 +114,12 @@

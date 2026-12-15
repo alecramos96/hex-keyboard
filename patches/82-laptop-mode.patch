@@ -1,8 +1,8 @@
 diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-index e7f792e..1cb2b07 100644
+index d54a90d..9080f93 100644
 --- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-@@ -328,6 +328,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -329,6 +329,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
      var photoKey by remember(revision) { mutableStateOf(typing.photoKey) }
      var photoTool by remember(revision) { mutableStateOf(typing.photoTool) }
      var editTool by remember(revision) { mutableStateOf(typing.editTool) }
@@ -10,7 +10,7 @@ index e7f792e..1cb2b07 100644
      var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
      val typingSound = remember(revision) { typing.typingSound }
      // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
-@@ -646,6 +647,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -647,6 +648,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                  Rule(); Toggle(stringResource(R.string.hexplus_tabletop_posture), stringResource(R.string.hexplus_tabletop_posture_detail),
                                      tabletopPosture) { typing.tabletopPosture = it }
                                  TabletopPostureDebug(tabletopPosture)
@@ -20,7 +20,7 @@ index e7f792e..1cb2b07 100644
                              }
                          }
                          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-@@ -1598,7 +1602,7 @@ private fun TabletopPostureDebug(enabled: Boolean) {
+@@ -1594,7 +1598,7 @@ private fun TabletopPostureDebug(enabled: Boolean) {
                      windowHinge = null
                  } else {
                      val horizontal = fold.orientation == FoldingFeature.Orientation.HORIZONTAL
@@ -283,10 +283,10 @@ index 12fa2a0..110f1a7 100644
  }
  
 diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-index 834b811..09febbd 100644
+index 54c7809..95ecb80 100644
 --- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-@@ -413,6 +413,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -414,6 +414,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
      var photoTool: Boolean
          get() = prefs.getBoolean(PHOTO_TOOL, true)
          set(value) { prefs.edit().putBoolean(PHOTO_TOOL, value).apply() }
@@ -297,19 +297,19 @@ index 834b811..09febbd 100644
      /** Hex+ › Text editing pad button in the toolbar. On by default. */
      var editTool: Boolean
          get() = prefs.getBoolean(EDIT_TOOL, true)
-@@ -595,6 +599,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -617,6 +621,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
          const val PHOTO_KEY = "hexPlusPhotoKey"
          const val PHOTO_TOOL = "hexPlusPhotoTool"
          const val EDIT_TOOL = "hexPlusEditTool"
 +        const val LAPTOP_MODE = "hexPlusLaptopMode"
          const val EMOJI_SHORTCODES = "hexPlusEmojiShortcodes"
          const val HEIGHT = "keyboardHeight"
-         const val HOLD_DELAY = "holdDelay"
+         const val CUSTOM_HEIGHT = "customKeyboardHeight"
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index 7754446..47c545d 100644
+index 7162fea..29f8039 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
-@@ -613,6 +613,13 @@
+@@ -617,6 +617,13 @@
      <string name="hexplus_auto_profiles_detail" translatable="false">Show Messaging, Email, Work, Coding or Browser tools above the keys, picked by app. Change one app from the Hex menu › This app</string>
      <string name="hexplus_action_photos" translatable="false">Photos</string>
      <string name="hexplus_action_photos_detail" translatable="false">Pick a photo and send it into the chat</string>

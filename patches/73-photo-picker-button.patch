@@ -1,8 +1,8 @@
 diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-index 8c8cde5..c90adab 100644
+index b260320..906baf4 100644
 --- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-@@ -308,6 +308,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -309,6 +309,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
      var autoProfiles by remember(revision) { mutableStateOf(typing.autoProfiles) }
      var voiceModeButton by remember(revision) { mutableStateOf(typing.voiceModeButton) }
      val startInVoiceMode = remember(revision) { typing.startInVoiceMode }
@@ -10,7 +10,7 @@ index 8c8cde5..c90adab 100644
      val typingSound = remember(revision) { typing.typingSound }
      // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
      LaunchedEffect(page, signature) { if (page != Page.Labs || !signature) signatureDraft = speech.signatureText }
-@@ -687,9 +688,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -688,9 +689,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                  // Hex+ › App profiles: Messaging, Email, Work, Coding and Browser tools picked by app.
                                  Rule(); Toggle(stringResource(R.string.hexplus_auto_profiles), stringResource(R.string.hexplus_auto_profiles_detail),
                                      autoProfiles) { typing.autoProfiles = it; autoProfiles = it }
@@ -74,7 +74,7 @@ index dc9fbeb..7748c2a 100644
              // switch) keeps it idle instead of recording the same field again.
              if (VoiceOnly.startsOnShow(restarting, left)) beginVoice()
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
-index 578bc0e..c1a18cb 100644
+index a6d2c63..d542dc3 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
 @@ -189,6 +189,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
@@ -370,10 +370,10 @@ index b594f07..8adb045 100644
          private const val KEY_GAP_DP = 6
          private const val KEY_RADIUS_DP = 12f
 diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-index 4247d3a..b882a5a 100644
+index a3607fe..85cb72b 100644
 --- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-@@ -404,6 +404,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -405,6 +405,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
      var startInVoiceMode: Boolean
          get() = prefs.getBoolean(START_IN_VOICE_MODE, false)
          set(value) { prefs.edit().putBoolean(START_IN_VOICE_MODE, value).apply() }
@@ -384,19 +384,19 @@ index 4247d3a..b882a5a 100644
      /** Hex+ › Typing sounds. */
      var typingSound: ly.anoma.hex.keyboard.TypingSound
          get() = ly.anoma.hex.keyboard.TypingSound.of(prefs.getString(ly.anoma.hex.keyboard.TypingSound.PREF, null))
-@@ -570,6 +574,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -592,6 +596,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
          const val VOICE_BAR_FIRST = "voiceBarFirst"
          const val VOICE_MODE_BUTTON = "hexPlusVoiceModeButton"
          const val START_IN_VOICE_MODE = "hexPlusStartInVoiceMode"
 +        const val PHOTO_KEY = "hexPlusPhotoKey"
          const val HEIGHT = "keyboardHeight"
-         const val HOLD_DELAY = "holdDelay"
-         const val HOLD_DELAY_CUSTOM = "holdDelayCustom"
+         const val CUSTOM_HEIGHT = "customKeyboardHeight"
+         const val CUSTOM_HEIGHT_PERCENT = "customKeyboardHeightPercent"
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index 9f5f1dd..da78594 100644
+index 4ba44c5..91e7fef 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
-@@ -594,6 +594,8 @@
+@@ -598,6 +598,8 @@
      <string name="hexplus_auto_profiles_detail" translatable="false">Show Messaging, Email, Work, Coding or Browser tools above the keys, picked by app. Change one app from the Hex menu › This app</string>
      <string name="hexplus_action_photos" translatable="false">Photos</string>
      <string name="hexplus_action_photos_detail" translatable="false">Pick a photo and send it into the chat</string>

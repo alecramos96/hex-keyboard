@@ -1,8 +1,8 @@
 diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-index d8cb319..8c8cde5 100644
+index 07de82a..b260320 100644
 --- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-@@ -307,6 +307,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -308,6 +308,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
      val splitDictationStage = remember(revision) { typing.splitDictationStage }
      var autoProfiles by remember(revision) { mutableStateOf(typing.autoProfiles) }
      var voiceModeButton by remember(revision) { mutableStateOf(typing.voiceModeButton) }
@@ -10,7 +10,7 @@ index d8cb319..8c8cde5 100644
      val typingSound = remember(revision) { typing.typingSound }
      // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
      LaunchedEffect(page, signature) { if (page != Page.Labs || !signature) signatureDraft = speech.signatureText }
-@@ -542,6 +543,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -543,6 +544,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                              // Hex+ › Split dictation stage: idle mic button and live visualizer in the split gap.
                              Rule(); Toggle(stringResource(R.string.hexplus_split_dictation_stage), stringResource(R.string.hexplus_split_dictation_stage_detail),
                                  splitDictationStage) { typing.splitDictationStage = it }
@@ -350,10 +350,10 @@ index f77530b..dc9fbeb 100644
      // (Android 14+ delivers TRIM_MEMORY_UI_HIDDEN and TRIM_MEMORY_BACKGROUND rather than RUNNING_*).
      override fun onTrimMemory(level: Int) {
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
-index 0a64ebd..5caaf21 100644
+index 871c1c1..a6d2c63 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
-@@ -215,9 +215,15 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+@@ -218,9 +218,15 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
      private var slidOnto: KeyCap? = null
      private val onScreen = IntArray(2)
      private val hostAt = IntArray(2)
@@ -371,7 +371,7 @@ index 0a64ebd..5caaf21 100644
      private val spaceGesture = SpaceGesture(KeyboardMetrics.CURSOR_START * density, KeyboardMetrics.CURSOR_STEP * density, slop.toFloat())
      private var cursorSlide: CursorSlide? = null
      private var spacePoint: KeyPoint? = null
-@@ -252,9 +258,6 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+@@ -255,9 +261,6 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
              HoldSpace.Hold.Dictation -> if (ime.beginSpeech()) { talkingSpace = true; talkingSpaceKey = key; roll.up(key); clearCallout() }
          }
      }
@@ -381,7 +381,7 @@ index 0a64ebd..5caaf21 100644
      /** Labs › Keyboard › Tick while sliding: a release tick for each step of a space bar or Delete slide, with Haptics on. */
      private fun slideTick() {
          if (ime.feedback.slideTicks && ime.feedback.haptics) tap(context, true, Tap.Release, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics)
-@@ -267,27 +270,6 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+@@ -270,27 +273,6 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
      // Hex+ › Swipe trail: its look is read as each swipe begins; the defaults draw upstream's trail (ink, 6 dp, 450 ms).
      private val trail = SwipeTrail(this, ink, host.paints.hexAccent.fill, host.paints.popup, host.paints.popupRim)
      private val preview = SwipePreview { post(it) }
@@ -409,7 +409,7 @@ index 0a64ebd..5caaf21 100644
  
      init {
          orientation = VERTICAL
-@@ -975,62 +957,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+@@ -978,62 +960,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
      /** Delete: a lifted press deletes once; held still it repeats, slid left it selects words to delete. */
      private fun newDeleteKey(): KeyCap = caps.icon(R.drawable.ic_delete, context.getString(R.string.keyboard_delete), modifier, ime.engine::delete, shape = KeyShape.Modifier).also { k ->
          k.sound = AudioManager.FX_KEYPRESS_DELETE
@@ -473,7 +473,7 @@ index 0a64ebd..5caaf21 100644
      }
  
      /** The emoji panel opens in place of the letter rows and the strip above them ([extra]), and grows as
-@@ -1728,8 +1655,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+@@ -1733,8 +1660,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
      fun cancelGestures() {
          cancelSwipe()
          clearCallout(); endSlide(); roll.clear()
@@ -483,7 +483,7 @@ index 0a64ebd..5caaf21 100644
          cursorSlide = null; spacePoint = null; activeSpaceKey = null
          shiftDown = false; shiftSelecting = false
          clearPressed(rows)
-@@ -1739,7 +1665,6 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+@@ -1744,7 +1670,6 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
          // As the Hex key's: a dictation a held comma or held space started goes on, and ✓ finishes it.
          talkingKey?.isPressed = false; talkingKey = null
          talkingSpace = false; talkingSpaceKey = null
@@ -508,7 +508,7 @@ index 5085c52..eb49f12 100644
                  if (ime.feedback.voiceBarFromMenu && !ime.engine.secure)
                      row(s(R.string.voice_only), "") { close(); ime.collapseKeys() }
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
-index 1047f12..0e3cb06 100644
+index ada2cba..b577c6a 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
 @@ -89,6 +89,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
@@ -520,7 +520,7 @@ index 1047f12..0e3cb06 100644
      private val menuKey = TextView(context)
      // The tools in the hint's place while the strip has nothing else to show (Labs › Keyboard ›
      // Keyboard tools): emoji, paste, Hex's Keyboard settings and undo of the last autocorrection,
-@@ -402,6 +404,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+@@ -404,6 +406,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
          toolsHost.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
          aiKey.visibility = GONE
          toolsHost.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
@@ -529,7 +529,7 @@ index 1047f12..0e3cb06 100644
          menuKey.apply {
              useInter(HexWeights.FUNCTION); gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
              setOnClickListener { host.flushRollover(); if (choosing) host.closeMenu() else host.openMenu() }
-@@ -508,6 +512,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+@@ -511,6 +515,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
                  otherRow.removeAllViews()
                  if (left) {
                      otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
@@ -537,7 +537,7 @@ index 1047f12..0e3cb06 100644
                      otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
                      otherRow.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
                      otherRow.addView(literalKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
-@@ -517,6 +522,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+@@ -520,6 +525,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
                      otherRow.addView(literalKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
                      otherRow.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
                      otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
@@ -545,7 +545,7 @@ index 1047f12..0e3cb06 100644
                      otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
                  }
              }
-@@ -781,6 +787,16 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+@@ -784,6 +790,16 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
          literalKey.visibility = if (idle && !choosing && !reviewActive && !literalActive && !show && !chips && !undo && !noted && !compact && !hideLiteralForActionRow && ime.feedback.literalInStrip && ime.engine.literalEligible && StripTool.Literal !in tools) VISIBLE else GONE
          snippetsKey.visibility = if (idle && !choosing && !reviewActive && !show && !chips && !undo && !noted && !compact && !hideSnippetsForActionRow && !ime.engine.secure && ime.hasSnippets() && StripTool.Snippets !in tools) VISIBLE else GONE
          aiKey.visibility = if (idle && !choosing && !reviewActive && !chips && !compact && !hideAiForActionRow && ime.feedback.aiQuickFix && ime.aiEligible() && !ime.aiBusy) VISIBLE else GONE
@@ -1386,10 +1386,10 @@ index 0000000..9ce3b05
 +    ): Boolean = idle && !choosing && !reviewActive && !chips && !compact && !secure && voiceModeButton && !inToolsGroup
 +}
 diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-index b3d8d07..4247d3a 100644
+index 9f76485..a3607fe 100644
 --- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-@@ -398,8 +398,12 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -399,8 +399,12 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
          set(value) { prefs.edit().putBoolean("hexPlusAutoProfiles", value).apply() }
      /** Hex+ › Voice mode button: a toolbar button that swaps the keys for the voice panel. On by default. */
      var voiceModeButton: Boolean
@@ -1404,15 +1404,15 @@ index b3d8d07..4247d3a 100644
      /** Hex+ › Typing sounds. */
      var typingSound: ly.anoma.hex.keyboard.TypingSound
          get() = ly.anoma.hex.keyboard.TypingSound.of(prefs.getString(ly.anoma.hex.keyboard.TypingSound.PREF, null))
-@@ -564,6 +568,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -586,6 +590,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
          const val VOICE_ONLY = "voiceOnly"
          const val VOICE_BAR_FROM_MENU = "voiceBarFromMenu"
          const val VOICE_BAR_FIRST = "voiceBarFirst"
 +        const val VOICE_MODE_BUTTON = "hexPlusVoiceModeButton"
 +        const val START_IN_VOICE_MODE = "hexPlusStartInVoiceMode"
          const val HEIGHT = "keyboardHeight"
-         const val HOLD_DELAY = "holdDelay"
-         const val HOLD_DELAY_CUSTOM = "holdDelayCustom"
+         const val CUSTOM_HEIGHT = "customKeyboardHeight"
+         const val CUSTOM_HEIGHT_PERCENT = "customKeyboardHeightPercent"
 diff --git a/android/app/src/main/res/drawable/ic_globe.xml b/android/app/src/main/res/drawable/ic_globe.xml
 new file mode 100644
 index 0000000..b591e74
@@ -1477,10 +1477,10 @@ index 0000000..7a57abd
 +    <path android:pathData="M3.5,8 L20.5,8 C21,8 21.5,8.5 21.5,9 L21.5,18.5 C21.5,19 21,19.5 20.5,19.5 L3.5,19.5 C3,19.5 2.5,19 2.5,18.5 L2.5,9 C2.5,8.5 3,8 3.5,8 Z M8.5,8 L8.5,5.5 C8.5,5 9,4.5 9.5,4.5 L14.5,4.5 C15,4.5 15.5,5 15.5,5.5 L15.5,8" android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="round" android:strokeLineCap="round" />
 +</vector>
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index 1241154..9f5f1dd 100644
+index e49c1ff..4ba44c5 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
-@@ -580,6 +580,9 @@
+@@ -584,6 +584,9 @@
      <string name="hexplus_tool_voice" translatable="false">Voice mode</string>
      <string name="hexplus_voice_mode_button" translatable="false">Voice mode button</string>
      <string name="hexplus_voice_mode_button_detail" translatable="false">A waveform button in the toolbar swaps the keys for a voice panel; its keyboard button brings them back</string>

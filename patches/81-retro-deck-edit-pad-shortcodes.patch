@@ -1,8 +1,8 @@
 diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-index d10c126..7d057a9 100644
+index 13bd498..d54a90d 100644
 --- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
-@@ -310,6 +310,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -328,6 +328,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
      val startInVoiceMode = remember(revision) { typing.startInVoiceMode }
      var photoKey by remember(revision) { mutableStateOf(typing.photoKey) }
      var photoTool by remember(revision) { mutableStateOf(typing.photoTool) }
@@ -11,7 +11,7 @@ index d10c126..7d057a9 100644
      val typingSound = remember(revision) { typing.typingSound }
      // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
      LaunchedEffect(page, signature) { if (page != Page.Labs || !signature) signatureDraft = speech.signatureText }
-@@ -505,6 +507,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -523,6 +525,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                              practiceCut = practiceCard!!.height < it.size.height - 1 || practiceCard!!.width < it.size.width - 1
                          }) { practice = it }
                          Updates.HomeCard()
@@ -24,7 +24,7 @@ index d10c126..7d057a9 100644
                          Card {
                              listOf(Page.Dictation, Page.Keyboard, Page.Privacy, Page.Labs).forEachIndexed { i, dest ->
                                  if (i != 0) Rule()
-@@ -695,6 +703,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -714,6 +722,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                      voiceModeButton) { typing.voiceModeButton = it; voiceModeButton = it }
                                  Rule(); Toggle(stringResource(R.string.hexplus_photo_tool), stringResource(R.string.hexplus_photo_tool_detail),
                                      photoTool) { typing.photoTool = it; photoTool = it }
@@ -36,7 +36,7 @@ index d10c126..7d057a9 100644
                                  Rule(); Toggle(stringResource(R.string.hexplus_photo_key), stringResource(R.string.hexplus_photo_key_detail),
                                      photoKey) { typing.photoKey = it; photoKey = it }
                                  Rule(); Entry(stringResource(R.string.hexplus_typing_sound), value = stringResource(typingSound.label),
-@@ -1253,12 +1266,16 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -1273,12 +1286,16 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                  KeyColor.TeField -> stringResource(R.string.hexplus_key_color_te_field_detail)
                                  KeyColor.PocketOperator -> stringResource(R.string.hexplus_key_color_pocket_operator_detail)
                                  KeyColor.SafetyOrange -> stringResource(R.string.hexplus_key_color_safety_orange_detail)
@@ -53,7 +53,7 @@ index d10c126..7d057a9 100644
                                  open(keyColorsFrom)
                              }
                          }
-@@ -1361,7 +1378,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+@@ -1375,7 +1392,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
          if (twoPane) Row(Modifier.fillMaxSize()) {
              // The sidebar: search and the five sections, as the Claude app's; the page itself always fills the right.
              SettingsSidebar(section, search, { search = it; if (it.isNotBlank() && page != Page.Home) open(Page.Home) },
@@ -63,7 +63,7 @@ index d10c126..7d057a9 100644
              Box(Modifier.padding(vertical = 20.dp).width(1.dp).fillMaxHeight()
                  .background(colorResource(R.color.ink).copy(alpha = 0.08f)))
              Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-@@ -1378,7 +1396,7 @@ private val NAV_SECTIONS = listOf(Page.Home, Page.Dictation, Page.Keyboard, Page
+@@ -1392,7 +1410,7 @@ private val NAV_SECTIONS = listOf(Page.Home, Page.Dictation, Page.Keyboard, Page
  
  /** Hex+ › The wide screen's sidebar: the Hex+ name, search, and the five sections with the open one on an ink capsule. */
  @Composable private fun SettingsSidebar(current: Page, search: String, searchChange: (String) -> Unit, mod: Modifier,
@@ -72,7 +72,7 @@ index d10c126..7d057a9 100644
      val ink = colorResource(R.color.ink)
      Column(mod.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 12.dp, top = 18.dp, bottom = 24.dp),
          verticalArrangement = Arrangement.spacedBy(6.dp)) {
-@@ -1390,7 +1408,7 @@ private val NAV_SECTIONS = listOf(Page.Home, Page.Dictation, Page.Keyboard, Page
+@@ -1404,7 +1422,7 @@ private val NAV_SECTIONS = listOf(Page.Home, Page.Dictation, Page.Keyboard, Page
          SettingsSearchField(search, searchChange)
          Spacer(Modifier.height(6.dp))
          NAV_SECTIONS.forEach { p ->
@@ -81,7 +81,7 @@ index d10c126..7d057a9 100644
              val fill by androidx.compose.animation.animateColorAsState(if (on) ink else ink.copy(alpha = 0f), label = "side")
              Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(fill)
                  .clickable(role = Role.Tab) { go(p) }.semantics { selected = on }
-@@ -1402,6 +1420,17 @@ private val NAV_SECTIONS = listOf(Page.Home, Page.Dictation, Page.Keyboard, Page
+@@ -1416,6 +1434,17 @@ private val NAV_SECTIONS = listOf(Page.Home, Page.Dictation, Page.Keyboard, Page
                      weight = if (on) FontWeight.SemiBold else FontWeight.Normal, inverted = on)
              }
          }
@@ -210,7 +210,7 @@ index 0000000..b7b7b3d
 +    }
 +}
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
-index 78e8669..c935f23 100644
+index 746a271..9ac1d28 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
 @@ -233,6 +233,21 @@ class HexKeyboard : InputMethodService() {
@@ -395,10 +395,10 @@ index d9a3e1d..9054b7b 100644
      }
  
 diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
-index 5b9fff8..4c38844 100644
+index 2ec9801..176b43a 100644
 --- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
-@@ -99,7 +99,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+@@ -111,7 +111,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
          addView(keys, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
          if (compact) keys.visibility = GONE
          menu = SpeechMenu(context, ime, strip::title, ::closeMenu, paints.stripInk, paints.stripQuiet, paints.stripPressed,
@@ -407,7 +407,7 @@ index 5b9fff8..4c38844 100644
          // Above the keys: alone it takes their place as before, and with Clipboard search typing, the keys show under it.
          addView(menu, indexOfChild(keys), LayoutParams(-1, keys.menuHeight))
          buildReviewPanel()
-@@ -389,6 +389,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+@@ -496,6 +496,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
          if (!UnfoldedWidth.applies(resources.configuration.smallestScreenWidthDp)) return
          openMenu(); if (menu.visibility == VISIBLE) menu.layoutPage(direct = true)
      }
@@ -725,10 +725,10 @@ index 30b8720..fb40a76 100644
          addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pressedFill) })
          addState(intArrayOf(), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) })
 diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-index e36626c..834b811 100644
+index 1b71daa..54c7809 100644
 --- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
 +++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
-@@ -413,6 +413,14 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -414,6 +414,14 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
      var photoTool: Boolean
          get() = prefs.getBoolean(PHOTO_TOOL, true)
          set(value) { prefs.edit().putBoolean(PHOTO_TOOL, value).apply() }
@@ -743,15 +743,15 @@ index e36626c..834b811 100644
      /** Hex+ › Typing sounds. */
      var typingSound: ly.anoma.hex.keyboard.TypingSound
          get() = ly.anoma.hex.keyboard.TypingSound.of(prefs.getString(ly.anoma.hex.keyboard.TypingSound.PREF, null))
-@@ -586,6 +594,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+@@ -608,6 +616,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
          const val START_IN_VOICE_MODE = "hexPlusStartInVoiceMode"
          const val PHOTO_KEY = "hexPlusPhotoKey"
          const val PHOTO_TOOL = "hexPlusPhotoTool"
 +        const val EDIT_TOOL = "hexPlusEditTool"
 +        const val EMOJI_SHORTCODES = "hexPlusEmojiShortcodes"
          const val HEIGHT = "keyboardHeight"
-         const val HOLD_DELAY = "holdDelay"
-         const val HOLD_DELAY_CUSTOM = "holdDelayCustom"
+         const val CUSTOM_HEIGHT = "customKeyboardHeight"
+         const val CUSTOM_HEIGHT_PERCENT = "customKeyboardHeightPercent"
 diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt
 index 5d24566..c0fa5c3 100644
 --- a/android/app/src/main/java/ly/anoma/hex/typing/TypingWord.kt
@@ -785,10 +785,10 @@ index 0000000..451c255
 +    <path android:pathData="M9,4 L15,4 M12,4 L12,20 M9,20 L15,20 M5,9 L2.5,12 L5,15 M19,9 L21.5,12 L19,15" android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" />
 +</vector>
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index ce41d8b..0ccadef 100644
+index 965b4e4..7162fea 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
-@@ -610,6 +610,29 @@
+@@ -617,6 +617,29 @@
      <string name="hexplus_auto_profiles_detail" translatable="false">Show Messaging, Email, Work, Coding or Browser tools above the keys, picked by app. Change one app from the Hex menu › This app</string>
      <string name="hexplus_action_photos" translatable="false">Photos</string>
      <string name="hexplus_action_photos_detail" translatable="false">Pick a photo and send it into the chat</string>
