@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zt-chat-desk — Chat adds a prompt preview, hands-free dictation and formatting tools. Tabletop › Laptop mode › Chat.
 - 2026-12-15, Astra: 99zs-wheel — Hold Space for the radial Command Center with dictation, editing and shortcuts. Settings › Keyboard.
 - 2026-12-15, Astra: 99zr-flick — Swipe up on an assigned letter to trigger its hotkey. Settings › Keyboard.
 - 2026-12-15, Astra: 99zq-details — Insert your Email or Address snippet with @@ or ## followed by Space. Settings › Keyboard.

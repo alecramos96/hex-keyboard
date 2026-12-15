@@ -1,0 +1,238 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 955159a..dea29a6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Chat adds a prompt preview, hands-free dictation and formatting tools", "Tabletop › Laptop mode › Chat", "Keyboard"),
+             Item("Hold Space for the radial Command Center with dictation, editing and shortcuts", "Settings › Keyboard", "Keyboard"),
+             Item("Swipe up on an assigned letter to trigger its hotkey", "Settings › Keyboard", "Keyboard"),
+             Item("Insert your Email or Address snippet with @@ or ## followed by Space", "Settings › Keyboard", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/DraftPreview.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/DraftPreview.kt
+new file mode 100644
+index 0000000..f06cc1b
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/DraftPreview.kt
+@@ -0,0 +1,15 @@
++package ly.anoma.hex.keyboard
++
++/** Preview a bounded window, without retaining an editor snapshot. */
++internal object DraftPreview {
++    fun render(text: CharSequence, start: Int, end: Int): String? {
++        if (text.isEmpty()) return null
++        val a = minOf(start, end).coerceIn(0, text.length)
++        val b = maxOf(start, end).coerceIn(a, text.length)
++        val left = text.subSequence(0, a).takeLast(800)
++        val right = text.subSequence(b, text.length).take(360)
++        val mark = if (a == b) "┃" else "┃" + text.subSequence(a, minOf(b, a + 160)) +
++            (if (b - a > 160) "…" else "") + "┃"
++        return "$left$mark$right"
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 6347ce4..6f11d3f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -1100,6 +1100,7 @@ class HexKeyboard : InputMethodService() {
+                                    candidatesStart: Int, candidatesEnd: Int) {
+         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+         engine.updateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd)
++        view?.draftChanged()
+         // Hex+ › Highlight to add to dictionary: offer to add highlighted unknown words after selection settles.
+         main.removeCallbacks(checkSelectionDict)
+         if (newSelStart == newSelEnd) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 68236e0..9e3edd9 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -499,6 +499,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         }
+     }
+     /** Hex+ › Laptop mode: a finished dictation's words, shown large. */
++    fun draftChanged() { if (laptop.visibility == VISIBLE) laptop.draftChanged() }
+     fun laptopSaid(text: String) { if (laptop.visibility == VISIBLE) laptop.said(text) }
+     private fun setTabletop(gap: Int, room: Int?) {
+         if (gap == gapPx && room == emojiRoom) return
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+index cb3500b..28dc3b5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+@@ -67,6 +67,55 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+     private var tracking = false
+     private var padOnly = false
+     private var active = false
++    private var chat = false
++    private val chatKey: TextView = action(R.string.hexplus_chat_desk, context.getString(R.string.hexplus_chat_desk)) {
++        chat = !chat
++        padOnly = false
++        refresh()
++    }.apply { textSize = 14f }
++    private val tools: HorizontalScrollView = HorizontalScrollView(context).apply {
++        isHorizontalScrollBarEnabled = false
++        val row = LinearLayout(context)
++        addView(row, FrameLayout.LayoutParams(-2,-1))
++        fun tool(id: Int, run: () -> Unit) {
++            val button = action(id, context.getString(id)) {
++                if (chat && !active && ime.previewAllowed) { run(); draftChanged() }
++            }
++            button.textSize = 14f
++            button.setPadding(dp(14),0,dp(14),0)
++            row.addView(button, LinearLayout.LayoutParams(-2,-1).apply { marginEnd = gap })
++        }
++        tool(R.string.hexplus_chat_lock) { ime.beginSpeech() }
++        tool(R.string.hexplus_chat_line) { ime.pasteCopied("\n") }
++        tool(R.string.hexplus_chat_list) { insertBlock("• ") }
++        tool(R.string.hexplus_chat_paste) { ime.pasteClipboard() }
++        tool(R.string.hexplus_chat_code) { insertBlock("```\n") }
++        for (id in listOf(R.string.hexplus_chat_context, R.string.hexplus_chat_task, R.string.hexplus_chat_format)) {
++            tool(id) { insertBlock(context.getString(id) + ": ") }
++        }
++    }
++    private fun insertBlock(block: String) {
++        val before = ime.currentInputConnection?.getTextBeforeCursor(1,0)
++        ime.pasteCopied(if (before.isNullOrEmpty() || before.last() == '\n') block else "\n$block")
++    }
++    private val readDraft = Runnable {
++        if (chat && !active && isShown && ime.previewAllowed) {
++            val near = ime.currentInputConnection?.getSurroundingText(800, 360, 0)
++            val preview = near?.let { DraftPreview.render(it.text, it.selectionStart, it.selectionEnd) }
++            words.text = preview ?: context.getString(if (near == null) R.string.hexplus_chat_unavailable else R.string.hexplus_chat_blank)
++            words.post {
++                if (chat && !active) {
++                    val layout = words.layout ?: return@post
++                    val line = layout.getLineForOffset(words.text.indexOf('┃').coerceAtLeast(0))
++                    transcript.scrollTo(0, (layout.getLineTop(line) - transcript.height / 2).coerceAtLeast(0))
++                }
++            }
++        }
++    }
++    fun draftChanged() {
++        removeCallbacks(readDraft)
++        if (chat && !active && ime.previewAllowed) postDelayed(readDraft, 110)
++    }
+     private val cancel = action(R.string.hexplus_desk_stop,"×") { ime.cancelSpeech() }
+     private val undo = action(R.string.keyboard_tool_undo,"↶") {
+         if (ime.engine.canUndoAutocorrection) ime.engine.undoAutocorrection() else ime.undoEdit()
+@@ -79,6 +128,7 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+         orientation = VERTICAL
+         setPadding(gap,gap,gap,gap)
+         header.cell(state,0,1f)
++        header.cell(chatKey,64)
+         header.cell(timer,60)
+         header.cell(undo,44)
+         header.cell(redo,44)
+@@ -92,11 +142,12 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+         content.cell(transcript,0,1.25f)
+         content.cell(pad,0,1f)
+         addView(content,LayoutParams(-1,0,1f).apply { topMargin = gap; bottomMargin = gap })
++        addView(tools, LayoutParams(-1,dp(44)).apply { bottomMargin = gap })
+         val back = action(R.string.hexplus_laptop_keys,"⌨") { ime.finishSpeech(); showKeys() }
+         footer.cell(back,if (wide) 64 else 44)
+         footer.cell(mic,0,1f)
+         footer.cell(action(R.string.hexplus_desk_back,"⌫") { ime.engine.delete() },if (wide) 64 else 44)
+-        footer.cell(action(R.string.hexplus_desk_enter,"↵") { ime.engine.enter() },if (wide) 64 else 44)
++        footer.cell(action(R.string.hexplus_desk_enter,"↵") { if (chat) { if (!active && ime.previewAllowed) ime.pasteCopied("\n") } else ime.engine.enter() },if (wide) 64 else 44)
+         addView(footer,LayoutParams(-1,dp(if (wide) 62 else 52)))
+         val scale = ScaleGestureDetector(context,object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+             override fun onScale(d: ScaleGestureDetector): Boolean {
+@@ -140,10 +191,18 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+         refresh()
+     }
+     private fun refresh() {
++        if (!ime.previewAllowed) chat = false
++        chatKey.visibility = if (ime.previewAllowed && !active) VISIBLE else GONE
++        chatKey.background = plate(if (chat) accent.fill else tone)
++        chatKey.setTextColor(if (chat) accent.ink else ink)
++        chatKey.isSelected = chat
++        tools.visibility = if (chat && !active) VISIBLE else GONE
++        words.gravity = if (chat) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER
++        footer.getChildAt(3).contentDescription = context.getString(if (chat) R.string.hexplus_chat_line else R.string.hexplus_desk_enter)
+         state.text = when (current) {
+             SpeechPhase.Opening, SpeechPhase.Listening -> context.getString(R.string.hexplus_desk_status)
+             SpeechPhase.Transcribing -> context.getString(R.string.hexplus_laptop_transcribing)
+-            SpeechPhase.Idle -> ime.preferences.spoken.label + "  ·  " + ime.styleName()
++            SpeechPhase.Idle -> if (chat) context.getString(R.string.hexplus_chat_preview) else ime.preferences.spoken.label + "  ·  " + ime.styleName()
+         }
+         timer.visibility = if (active) VISIBLE else GONE
+         cancel.visibility = if (active) VISIBLE else GONE
+@@ -151,8 +210,12 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+         redo.visibility = undo.visibility
+         pad.visibility = if (wide || padOnly && !active) VISIBLE else GONE
+         transcript.visibility = if (!wide && padOnly && !active) GONE else VISIBLE
+-        words.text = if (active) state.text else last.ifBlank { context.getString(R.string.hexplus_desk_ready) }
+-        mic.text = if (active) state.text else context.getString(R.string.hexplus_desk_hold)
++        if (chat && !active) {
++            if (!words.isSelected) words.text = ""
++            draftChanged()
++        } else words.text = if (active) state.text else last.ifBlank { context.getString(R.string.hexplus_desk_ready) }
++        words.isSelected = chat && !active
++        mic.text = if (chat && current == SpeechPhase.Listening) context.getString(R.string.hexplus_chat_stop) else if (active) state.text else context.getString(R.string.hexplus_desk_hold)
+         mic.isEnabled = current != SpeechPhase.Transcribing
+     }
+     fun status(phase: SpeechPhase, line: String) {
+@@ -171,6 +234,7 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+         }
+     }
+     fun said(text: String) {
++        if (chat) { draftChanged(); return }
+         if (text.isBlank()) return
+         last = text
+         words.text = text
+@@ -178,6 +242,13 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+     }
+     fun live(text: String) { if (active && text.isNotBlank()) { words.text = text; scrollToEnd() } }
+     private fun scrollToEnd() { transcript.post { transcript.fullScroll(FOCUS_DOWN) } }
+-    fun clearPreview() { last = ""; words.text = context.getString(R.string.hexplus_desk_ready) }
++    fun clearPreview() {
++        removeCallbacks(readDraft)
++        chat = false
++        padOnly = false
++        last = ""
++        refresh()
++        words.text = context.getString(R.string.hexplus_desk_ready)
++    }
+     override fun onDetachedFromWindow() { timer.stop(); clearPreview(); super.onDetachedFromWindow() }
+ }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 9c6cc98..455dd8e 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1102,4 +1102,17 @@
+     <string name="hexplus_wheel_close" translatable="false">ABC</string>
+     <string name="hexplus_wheel_lang" translatable="false">Language</string>
+     <string name="hexplus_wheel_settings" translatable="false">Settings</string>
++    <string name="hexplus_chat_desk" translatable="false">Chat</string>
++    <string name="hexplus_chat_blank" translatable="false">Build your prompt here</string>
++    <string name="hexplus_chat_unavailable" translatable="false">Draft preview unavailable</string>
++    <string name="hexplus_chat_line" translatable="false">New line</string>
++    <string name="hexplus_chat_list" translatable="false">Bullet</string>
++    <string name="hexplus_chat_code" translatable="false">Code fence</string>
++    <string name="hexplus_chat_context" translatable="false">Context</string>
++    <string name="hexplus_chat_task" translatable="false">Task</string>
++    <string name="hexplus_chat_format" translatable="false">Format</string>
++    <string name="hexplus_chat_paste" translatable="false">Paste</string>
++    <string name="hexplus_chat_lock" translatable="false">Hands-free</string>
++    <string name="hexplus_chat_stop" translatable="false">Finish</string>
++    <string name="hexplus_chat_preview" translatable="false">Draft near cursor</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DraftPreviewTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DraftPreviewTest.kt
+new file mode 100644
+index 0000000..0a35c71
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DraftPreviewTest.kt
+@@ -0,0 +1,13 @@
++package ly.anoma.hex.keyboard
++import org.junit.Assert.*
++import org.junit.Test
++
++class DraftPreviewTest {
++    @Test fun cursorAndSelection() {
++        assertNull(DraftPreview.render("",0,0))
++        assertEquals("a┃b", DraftPreview.render("ab",1,1))
++        assertEquals("a┃bc┃d", DraftPreview.render("abcd",3,1))
++        assertEquals("┃ok┃", DraftPreview.render("ok",-1,99))
++        assertEquals(163, DraftPreview.render("x".repeat(8000),0,8000)?.length)
++    }
++}
