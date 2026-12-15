@@ -1,0 +1,150 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 4b46a5d..b1b12ce 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -1416,6 +1416,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                         KeyColor.Titanium -> stringResource(R.string.hexplus_key_color_titanium_detail)
+                                         KeyColor.Aurora -> stringResource(R.string.hexplus_key_color_aurora_detail)
+                                         KeyColor.Blueprint -> stringResource(R.string.hexplus_key_color_blueprint_detail)
++                                        KeyColor.Carbon -> stringResource(R.string.hexplus_key_color_carbon_detail)
+                                         KeyColor.NothingRefined -> stringResource(R.string.hexplus_key_color_nothing_refined_detail)
+                                         KeyColor.NothingRefinedLight -> stringResource(R.string.hexplus_key_color_nothing_refined_light_detail)
+                                         KeyColor.NothingMono -> stringResource(R.string.hexplus_key_color_nothing_mono_detail)
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 2f890f2..ab56648 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Carbon pairs forged texture with racing yellow controls", "Settings › Themes", "KeyColors"),
+             Item("Blueprint adds drafting grids and electric blue controls", "Settings › Themes", "KeyColors"),
+             Item("Aurora layers dark glass over aqua and violet light", "Settings › Themes", "KeyColors"),
+             Item("Titanium adds machined keys with fine brushed grain", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt
+index 9f01788..67c3be1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt
+@@ -459,4 +459,30 @@ internal object AstraThemes {
+         spaceStyle = KeyRoleStyle(0xFF082657.toInt(), 0xFF1E4991.toInt(), 0xFFF1FAFF.toInt()),
+         boardPattern = BoardPattern.BlueprintDark,
+     )
++
++    val carbonLight = KeyColorSet(
++        darkLabels = true, alwaysAction = true,
++        backgroundFill = 0xCCD0D1, keyFill = 0xF2F3F3, keyPressedFill = 0xB8BEC1,
++        modifierFill = 0xD4D6D8, functionHeldFill = 0xB8BEC1, bubbleFill = 0xF2F3F3,
++        actionFill = 0xF5CC00, accentSelectFill = 0xF5CC00, actionPressedFill = 0xD3AF00,
++        actionInkColor = 0x101419, choiceInkColor = 0x101419,
++        inkColor = 0x171A1B, quietColor = 0x424649,
++        keyStrokeColor = 0x38212930, pressedStrokeColor = 0xFFF5CC00.toInt(),
++        cornerScale = 0.65f, travelDp = 1.9f, glossy = true,
++        spaceStyle = KeyRoleStyle(0xFFD4D6D8.toInt(), 0xFFB8BEC1.toInt(), 0xFF171A1B.toInt()),
++        boardPattern = BoardPattern.CarbonLight,
++    )
++
++    val carbonDark = KeyColorSet(
++        darkLabels = false, alwaysAction = true,
++        backgroundFill = 0x111215, keyFill = 0x27292D, keyPressedFill = 0x45474B,
++        modifierFill = 0x1B1C1F, functionHeldFill = 0x45474B, bubbleFill = 0x27292D,
++        actionFill = 0xFFD41F, accentSelectFill = 0xFFD41F, actionPressedFill = 0xDBB61B,
++        actionInkColor = 0x101419, choiceInkColor = 0x101419,
++        inkColor = 0xF5F5F4, quietColor = 0xBEC1C9,
++        keyStrokeColor = 0x40CEE7FF, pressedStrokeColor = 0xFFFFD41F.toInt(),
++        cornerScale = 0.65f, travelDp = 1.9f, glossy = true,
++        spaceStyle = KeyRoleStyle(0xFF1B1C1F.toInt(), 0xFF45474B.toInt(), 0xFFF5F5F4.toInt()),
++        boardPattern = BoardPattern.CarbonDark,
++    )
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt
+index 2ca9139..ed54bb9 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt
+@@ -18,7 +18,7 @@ import kotlin.math.pow
+ internal data class KeyRoleStyle(val fill: Int, val pressed: Int, val ink: Int)
+ 
+ /** Hex+ › Optional static Canvas-drawn board background texture (never translucent IME window, zero per-frame allocs). */
+-internal enum class BoardPattern { None, NothingDark, NothingLight, BrushedAluminum, PcbTraces, GlyphDark, GlyphLight, GlyphRed, IonClearLight, IonClearDark, ObsidianLight, ObsidianDark, PolycarbonateLight, PolycarbonateDark, Phase01Light, Phase01Dark, FieldUnitLight, FieldUnitDark, AtomicPurpleLight, AtomicPurpleDark, TitaniumLight, TitaniumDark, AuroraLight, AuroraDark, BlueprintLight, BlueprintDark, IonLight, IonDark }
++internal enum class BoardPattern { None, NothingDark, NothingLight, BrushedAluminum, PcbTraces, GlyphDark, GlyphLight, GlyphRed, IonClearLight, IonClearDark, ObsidianLight, ObsidianDark, PolycarbonateLight, PolycarbonateDark, Phase01Light, Phase01Dark, FieldUnitLight, FieldUnitDark, AtomicPurpleLight, AtomicPurpleDark, TitaniumLight, TitaniumDark, AuroraLight, AuroraDark, BlueprintLight, BlueprintDark, CarbonLight, CarbonDark, IonLight, IonDark }
+ 
+ /** Hex+ › Optional decorative overlay on the Enter keycap. */
+ internal enum class EnterVisual { None, RedDot, GreenDot, HazardStripe }
+@@ -223,6 +223,8 @@ internal object IndustrialThemes {
+             BoardPattern.AuroraDark -> SurfaceBoard(density, 0xFF071631.toInt(), SurfaceFinish.Aurora)
+             BoardPattern.BlueprintLight -> SurfaceBoard(density, 0xFFBDD3F3.toInt(), SurfaceFinish.Blueprint)
+             BoardPattern.BlueprintDark -> SurfaceBoard(density, 0xFF041C4B.toInt(), SurfaceFinish.Blueprint)
++            BoardPattern.CarbonLight -> SurfaceBoard(density, 0xFFCCD0D1.toInt(), SurfaceFinish.Carbon)
++            BoardPattern.CarbonDark -> SurfaceBoard(density, 0xFF111215.toInt(), SurfaceFinish.Carbon)
+             BoardPattern.IonLight -> PcbBoardDrawable(density, ionLight = true)
+             BoardPattern.IonDark -> PcbBoardDrawable(density, ionLight = false)
+             BoardPattern.PcbTraces -> PcbBoardDrawable(density)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index c0834d0..fc958ef 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -38,6 +38,7 @@ internal enum class KeyColor(val key: String, val label: Int, val keys: KeyColor
+     Titanium("titanium", R.string.hexplus_key_color_titanium, AstraThemes.titaniumDark),
+     Aurora("aurora", R.string.hexplus_key_color_aurora, AstraThemes.auroraDark),
+     Blueprint("blueprint", R.string.hexplus_key_color_blueprint, AstraThemes.blueprintDark),
++    Carbon("carbon", R.string.hexplus_key_color_carbon, AstraThemes.carbonDark),
+     /** Hex+ › Warm neutral Pixel-style sand/porcelain palette with bronze accents. */
+     WarmSand("warm_sand", R.string.hexplus_key_color_warm_sand, ModernKeyColors.warmSand),
+     /** Hex+ › Deep midnight slate keyboard with bold electric cobalt accents. */
+@@ -569,6 +570,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+             color == KeyColor.Titanium ||
+             color == KeyColor.Aurora ||
+             color == KeyColor.Blueprint ||
++            color == KeyColor.Carbon ||
+             color == KeyColor.RetroDeck || color == KeyColor.NothingRefined
+ 
+         private fun resolveSet(context: Context, color: KeyColor): KeyColorSet? = when (color) {
+@@ -594,6 +596,7 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
+             KeyColor.Titanium -> if (DynamicKeyColors.isDark(context)) AstraThemes.titaniumDark else AstraThemes.titaniumLight
+             KeyColor.Aurora -> if (DynamicKeyColors.isDark(context)) AstraThemes.auroraDark else AstraThemes.auroraLight
+             KeyColor.Blueprint -> if (DynamicKeyColors.isDark(context)) AstraThemes.blueprintDark else AstraThemes.blueprintLight
++            KeyColor.Carbon -> if (DynamicKeyColors.isDark(context)) AstraThemes.carbonDark else AstraThemes.carbonLight
+             KeyColor.NothingRefined -> if (DynamicKeyColors.isDark(context)) GlyphThemes.refined else GlyphThemes.refinedLight
+             else -> if (ModernKeyColors.isGraphite(color) && !DynamicKeyColors.isDark(context))
+                 ModernKeyColors.graphiteLight(color.keys!!) else color.keys
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SurfaceBoard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SurfaceBoard.kt
+index 82ebacd..08eaef3 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SurfaceBoard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SurfaceBoard.kt
+@@ -3,7 +3,7 @@ package ly.anoma.hex.keyboard
+ import android.graphics.*
+ import android.graphics.drawable.Drawable
+ 
+-internal enum class SurfaceFinish { Blueprint, Aurora, Titanium, AtomicPurple, FieldUnit, Phase01, Polycarbonate, Obsidian, IonClear }
++internal enum class SurfaceFinish { Carbon, Blueprint, Aurora, Titanium, AtomicPurple, FieldUnit, Phase01, Polycarbonate, Obsidian, IonClear }
+ 
+ /** Static finish recorded only when the keyboard changes size. */
+ internal class SurfaceBoard(private val dp: Float, private val base: Int, private val finish: SurfaceFinish) : Drawable() {
+@@ -86,6 +86,16 @@ internal class SurfaceBoard(private val dp: Float, private val base: Int, privat
+                     c.drawLine(0f, i*10f, w, i*10f, p)
+                 }
+             }
++            SurfaceFinish.Carbon -> {
++                val flakes = java.util.Random(28)
++                for (i in 0..(w*h/120f).toInt()) {
++                    val x = flakes.nextFloat()*w
++                    val y = flakes.nextFloat()*h
++                    p.color = if (i%2==0) 0x23FFFFFF else 0x30000000
++                    p.strokeWidth = 1f+flakes.nextFloat()*3f
++                    c.drawLine(x, y, x+flakes.nextFloat()*14f-7f, y+9f, p)
++                }
++            }
+             SurfaceFinish.IonClear -> {
+                 traces()
+                 p.style = Paint.Style.FILL
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index e363e13..bd24a83 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1031,4 +1031,6 @@
+     <string name="hexplus_key_color_aurora_detail" translatable="false">Glowing bands of aqua and violet beneath dark glass</string>
+     <string name="hexplus_key_color_blueprint" translatable="false">Blueprint</string>
+     <string name="hexplus_key_color_blueprint_detail" translatable="false">Electric blue grid with technical drafting marks</string>
++    <string name="hexplus_key_color_carbon" translatable="false">Carbon</string>
++    <string name="hexplus_key_color_carbon_detail" translatable="false">Forged carbon texture and racing-yellow controls</string>
+ </resources>
