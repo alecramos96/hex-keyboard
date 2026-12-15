@@ -1,0 +1,50 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 334f708..6b2ea77 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("A three-dot indicator stays visible after the dictation animation closes", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Refined key spacing now honors your choice on Keyloom and Quillbit", "Settings › Keyboard › Look", "Keyboard"),
+             Item("Try typing in Light, Dark and split previews without changing your theme", "Settings › Themes", "KeyColors"),
+             Item("Ion Green layers translucent green keycaps over a circuit board with bright lime edges", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+index 481b9dd..0ffe697 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+@@ -1735,8 +1735,25 @@ internal class HexScopeView(
+         wavePath.close()
+     }
+ 
++    private fun drawProcessing(canvas: Canvas, cy: Float, dp: Float, animated: Boolean) {
++        val elapsed = phaseSec - finishStart
++        val reveal = if (animated) ((elapsed - 0.25f) / 0.13f).coerceIn(0f, 1f) else 1f
++        val radius = minOf(cy * 0.18f, dp * if (stageMode) 4f else 2.5f)
++        for (i in 0..2) {
++            val pulse = if (animated) 0.66f + 0.34f * sin(elapsed * 6f - i * 1.1f) else 1f
++            fillPaint.color = tint(0.3f + i * 0.2f)
++            fillPaint.alpha = (255f * reveal * pulse).roundToInt()
++            canvas.drawCircle(width / 2f + (i - 1) * radius * 4f, cy, radius * pulse, fillPaint)
++        }
++        fillPaint.alpha = 255
++    }
++
+     private fun drawVoiceMark(canvas: Canvas, cy: Float, dp: Float, animated: Boolean) {
+         val cx = width / 2f
++        if (phase == SpeechPhase.Transcribing) {
++            drawProcessing(canvas, cy, dp, animated)
++            if (!animated || phaseSec - finishStart >= 0.38f) return
++        }
+         val unit = minOf(cy * 0.88f, cx * 0.38f, dp * (if (stageMode) 42f else 22f))
+         val time = if (animated) phaseSec else 0f
+         val intro = if (animated) (time / 0.32f).coerceAtMost(1f) else 1f
+@@ -1762,6 +1779,7 @@ internal class HexScopeView(
+             }
+             HexDictationStyle.BreathingRing -> {
+                 val r = unit * 0.14f
++                pen.alpha = (255 * fade).roundToInt()
+                 canvas.drawRoundRect(cx-r, cy-2.5f*r, cx+r, cy+0.5f*r, r, r, pen)
+                 canvas.drawArc(cx-2*r, cy-2*r, cx+2*r, cy+2*r, 0f, 180f, false, pen)
+                 canvas.drawLine(cx, cy+2*r, cx, cy+3*r, pen)

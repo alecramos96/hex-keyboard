@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99q-processing-cue — A three-dot indicator stays visible after the dictation animation closes. Settings › Dictation › Animation style and colors.
 - 2026-12-15, Astra: 99p-spacing-override — Refined key spacing now honors your choice on Keyloom and Quillbit. Settings › Keyboard › Look.
 - 2026-12-15, Astra: 99o-theme-tryout — Try typing in Light, Dark and split previews without changing your theme. Settings › Themes.
 - 2026-12-15, Astra: 99n-ion-green — Ion Green layers translucent green keycaps over a circuit board with bright lime edges. Settings › Themes.
