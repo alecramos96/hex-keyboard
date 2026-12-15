@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99k-fluxkey — Fluxkey brings glossy raised keys and violet Enter and language controls. Settings › Themes.
 - 2026-12-15, Astra: 99j-quillbit — Quillbit adds flat paper keys and vermilion Enter and Backspace accents. Settings › Themes.
 - 2026-12-15, Astra: 99i-foldscript — Foldscript adds gently raised slate keys, larger labels and blue Space keys. Settings › Themes.
 - 2026-12-15, Astra: 99h-keyloom — Keyloom pairs flat linen keys with plum Shift and Enter. Settings › Themes.
