@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99x-phase-01 — Phase 01 adds illuminated rails and a red accent. Settings › Themes.
 - 2026-12-15, Astra: 99w-polycarbonate — Polycarbonate adds frosted caps and orange controls. Settings › Themes.
 - 2026-12-15, Astra: 99v-obsidian — Obsidian pairs ceramic keys with a black OLED deck. Settings › Themes.
 - 2026-12-15, Astra: 99u-ion-clear — Ion Clear layers crystal keys over silver circuitry. Settings › Themes.
