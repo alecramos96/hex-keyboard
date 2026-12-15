@@ -1,0 +1,169 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+index 19b7db2..00d3cc3 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+@@ -49,6 +49,9 @@ internal val HexDictationStyle.label get() = when (this) {
+     HexDictationStyle.BraunBars -> R.string.hexplus_dictation_style_braun
+     HexDictationStyle.LiquidMetal -> R.string.hexplus_dictation_style_liquid
+     HexDictationStyle.HexPulse -> R.string.hexplus_dictation_style_hex_pulse
++    HexDictationStyle.SignalDots -> R.string.hexplus_dictation_style_signal_dots
++    HexDictationStyle.BreathingRing -> R.string.hexplus_dictation_style_breathing_ring
++    HexDictationStyle.PulseLine -> R.string.hexplus_dictation_style_pulse_line
+     HexDictationStyle.DnaHelix -> R.string.hexplus_dictation_style_dna
+     HexDictationStyle.SonarRadar -> R.string.hexplus_dictation_style_sonar
+     HexDictationStyle.Spirograph -> R.string.hexplus_dictation_style_spirograph
+@@ -76,6 +79,9 @@ private val HexDictationStyle.detail get() = when (this) {
+     HexDictationStyle.BraunBars -> R.string.hexplus_dictation_style_braun_detail
+     HexDictationStyle.LiquidMetal -> R.string.hexplus_dictation_style_liquid_detail
+     HexDictationStyle.HexPulse -> R.string.hexplus_dictation_style_hex_pulse_detail
++    HexDictationStyle.SignalDots -> R.string.hexplus_dictation_style_signal_dots_detail
++    HexDictationStyle.BreathingRing -> R.string.hexplus_dictation_style_breathing_ring_detail
++    HexDictationStyle.PulseLine -> R.string.hexplus_dictation_style_pulse_line_detail
+     HexDictationStyle.DnaHelix -> R.string.hexplus_dictation_style_dna_detail
+     HexDictationStyle.SonarRadar -> R.string.hexplus_dictation_style_sonar_detail
+     HexDictationStyle.Spirograph -> R.string.hexplus_dictation_style_spirograph_detail
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index bd49c20..ebe4cdb 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Pulse Line, Breathing Ring and Signal Dots respond to your voice in both keyboard layouts", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Keyboard name picker: choose Hex+, Glidewell, Keyloom, Foldscript, Quillbit or Fluxkey for the UI header and menu", "Settings › Keyboard › Look › Keyboard name", "KeyboardName"),
+         )),
+         Day("December 14, 2026", listOf(
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+index 41337c8..a85b2eb 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+@@ -54,7 +54,10 @@ internal enum class HexDictationStyle {
+     /** Falling neon rain streaks that accelerate and splash louder as you speak. */
+     SoundRain,
+     /** Glowing planetary core ringed by tilted elliptical trails and orbiting satellites. */
+-    GravityOrbit;
++    GravityOrbit,
++    PulseLine,
++    BreathingRing,
++    SignalDots;
+ 
+     companion object {
+         fun matching(name: String?) = entries.firstOrNull { it.name == name } ?: Honeycomb
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+index 38f6915..481b9dd 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+@@ -217,6 +217,8 @@ internal class HexScopeView(
+     private var phase = SpeechPhase.Idle
+     private var targetLevel = 0f
+     private var liveLevel = 0f
++    private var finishStart = 0f
++    private val pulsePath = Path()
+     private var phaseSec = 0f
+     private var lastFrameMs = 0L
+     private var classicTick = 0
+@@ -285,6 +287,7 @@ internal class HexScopeView(
+             syncTicker()
+             return
+         }
++        if (next == SpeechPhase.Transcribing) finishStart = phaseSec
+         phase = next
+         if (phase == SpeechPhase.Idle) {
+             phaseSec = 0f
+@@ -455,6 +458,8 @@ internal class HexScopeView(
+             HexDictationStyle.SonarRadar -> drawSonarRadar(canvas, waveStartX, endX, cy, density, animated)
+             HexDictationStyle.Spirograph -> drawSpirograph(canvas, waveStartX, endX, cy, density, animated)
+             HexDictationStyle.SoundRain -> drawSoundRain(canvas, waveStartX, endX, cy, density, animated)
++            HexDictationStyle.PulseLine, HexDictationStyle.BreathingRing, HexDictationStyle.SignalDots ->
++                drawVoiceMark(canvas, cy, density, animated)
+             HexDictationStyle.GravityOrbit -> drawGravityOrbit(canvas, waveStartX, endX, cy, density, animated)
+         }
+     }
+@@ -1730,7 +1735,52 @@ internal class HexScopeView(
+         wavePath.close()
+     }
+ 
+-    /** 8. Hex pulse: concentric honeycomb rings sending voice shockwaves outward from the center. */
++    private fun drawVoiceMark(canvas: Canvas, cy: Float, dp: Float, animated: Boolean) {
++        val cx = width / 2f
++        val unit = minOf(cy * 0.88f, cx * 0.38f, dp * (if (stageMode) 42f else 22f))
++        val time = if (animated) phaseSec else 0f
++        val intro = if (animated) (time / 0.32f).coerceAtMost(1f) else 1f
++        val end = if (animated && phase == SpeechPhase.Transcribing)
++            ((time - finishStart) / 0.38f).coerceIn(0f, 1f) else 0f
++        val level = if (animated) liveLevel else 0.35f
++        val amplitude = level * (1f - end * 3f).coerceAtLeast(0f)
++        val spread = intro * (1f - (end * 1.5f - 0.5f).coerceAtLeast(0f))
++        val fade = (3f - end * 3f).coerceIn(0f, 1f)
++        val pen = strokePaint
++        pen.color = tint(0.45f)
++        pen.strokeWidth = 1.6f * dp
++        when (style) {
++            HexDictationStyle.PulseLine -> {
++                pulsePath.rewind()
++                for (i in 0..80) {
++                    val x = i / 40f - 1f
++                    val y = unit * amplitude * intro * (1f - x*x) * sin(x * 10f - time * 6f)
++                    val px = cx + x * cx * 0.69f * spread
++                    if (i == 0) pulsePath.moveTo(px, cy + y) else pulsePath.lineTo(px, cy + y)
++                }
++                canvas.drawPath(pulsePath, pen)
++            }
++            HexDictationStyle.BreathingRing -> {
++                val r = unit * 0.14f
++                canvas.drawRoundRect(cx-r, cy-2.5f*r, cx+r, cy+0.5f*r, r, r, pen)
++                canvas.drawArc(cx-2*r, cy-2*r, cx+2*r, cy+2*r, 0f, 180f, false, pen)
++                canvas.drawLine(cx, cy+2*r, cx, cy+3*r, pen)
++                pen.alpha = (255 * intro * fade).roundToInt()
++                canvas.drawCircle(cx, cy, unit * spread * (0.67f + amplitude * 0.27f + 0.05f*sin(time*4f)), pen)
++                pen.alpha = 255
++            }
++            else -> for (i in 0..2) {
++                val appear = (intro * 3f - i).coerceIn(0f, 1f)
++                val x = cx + (i - 1) * unit * 0.83f * (spread * 1.5f - 0.5f).coerceAtLeast(0f)
++                val y = cy + unit * amplitude * 0.68f * sin(time * (5f+i) + i*2.1f)
++                fillPaint.color = tint(0.25f + i * 0.25f)
++                fillPaint.alpha = (255 * fade).roundToInt()
++                canvas.drawCircle(x, y, unit * 0.19f * appear, fillPaint)
++                fillPaint.alpha = 255
++            }
++        }
++    }
++
+     private fun drawHexPulse(canvas: Canvas, startX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
+         val w = endX - startX
+         val cx = (startX + endX) / 2f
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index ff80671..c465a58 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -966,4 +966,10 @@
+     <string name="hexplus_add_word_prompt" translatable="false">Add “%1$s” to dictionary</string>
+     <string name="hexplus_add_words_prompt" translatable="false">Add %1$d words to dictionary: %2$s</string>
+     <string name="hexplus_added_words_note" translatable="false">Added %1$d words to dictionary · Tap to undo</string>
++    <string name="hexplus_dictation_style_pulse_line" translatable="false">Pulse Line</string>
++    <string name="hexplus_dictation_style_pulse_line_detail" translatable="false">A thin line opens from the center and ripples with speech</string>
++    <string name="hexplus_dictation_style_breathing_ring" translatable="false">Breathing Ring</string>
++    <string name="hexplus_dictation_style_breathing_ring_detail" translatable="false">A ring around the microphone grows with your voice</string>
++    <string name="hexplus_dictation_style_signal_dots" translatable="false">Signal Dots</string>
++    <string name="hexplus_dictation_style_signal_dots_detail" translatable="false">Three dots dance with speech and merge as you finish</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
+index a7aa0c2..6cdcfee 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
+@@ -15,11 +15,12 @@ class HexDictationFxTest {
+             "GlyphMatrix", "TapeReels", "VuMeter", "Oscilloscope",
+             "CircuitPulse", "BraunBars", "LiquidMetal", "HexPulse",
+             "DnaHelix", "SonarRadar", "Spirograph", "SoundRain", "GravityOrbit",
++            "PulseLine", "BreathingRing", "SignalDots",
+         )
+         for (name in names) {
+             assertEquals(name, HexDictationStyle.matching(name).name)
+         }
+-        assertEquals(24, HexDictationStyle.entries.size)
++        assertEquals(27, HexDictationStyle.entries.size)
+     }
+ 
+     @Test fun orbBreathesAndSwellsButHoldsStillWithAnimationsOff() {
