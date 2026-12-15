@@ -1,0 +1,84 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 3a5278a..d6752a0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -341,6 +341,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     var foldConsole by remember(revision) { mutableStateOf(typing.foldConsole) }
+     var floatingKeys by remember(revision) { mutableStateOf(typing.floatingKeys) }
+     var inlineMath by remember(revision) { mutableStateOf(typing.inlineMath) }
++    var smartDetails by remember(revision) { mutableStateOf(typing.smartDetails) }
+     var glyphLights by remember(revision) { mutableStateOf(typing.glyphLights) }
+     var emojiShortcodes by remember(revision) { mutableStateOf(typing.emojiShortcodes) }
+     val typingSound = remember(revision) { typing.typingSound }
+@@ -771,6 +772,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     floatingKeys) { typing.floatingKeys = it; floatingKeys = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_inline_math), stringResource(R.string.hexplus_inline_math_detail),
+                                     inlineMath) { typing.inlineMath = it; inlineMath = it }
++                                Rule(); Toggle(stringResource(R.string.hexplus_smart_details), stringResource(R.string.hexplus_smart_details_detail),
++                                    smartDetails) { typing.smartDetails = it; smartDetails = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_glyph_lights), stringResource(R.string.hexplus_glyph_lights_detail),
+                                     glyphLights) { typing.glyphLights = it; glyphLights = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 46ff102..0ac4c60 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Insert your Email or Address snippet with @@ or ## followed by Space", "Settings › Keyboard", "Keyboard"),
+             Item("Type an expression ending in = to see a calculator suggestion", "Settings › Keyboard", "Keyboard"),
+             Item("Organize pinned clips into Work, Personal and Saved folders", "Keyboard › Clipboard", "Keyboard"),
+             Item("Drag a floating one-handed keyboard to your preferred position", "Settings › Keyboard", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index e615d50..147a990 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -1255,6 +1255,20 @@ internal class KeyboardEngine(
+         // Space never changes a swiped word: it is a reading, not a typo (iPhone Hex).
+         val afterSwipe = sameAnchor(swipeAnchor, b)
+         clearSpaces()
++        if (feedback.smartDetails && !secure && !privateSession && !keyEventEditor && pad == null &&
++            !hasSelection() && (b.endsWith("@@") || b.endsWith("##")) &&
++            (b.length == 2 || b[b.lastIndex-2].isWhitespace())) {
++            val title = if (b.endsWith("@@")) "Email" else "Address"
++            val body = snippets().firstOrNull { it.title.trim().equals(title, ignoreCase = true) }?.body
++            if (!body.isNullOrBlank() && replace(b.takeLast(2), body)) {
++                editBoundary(false)
++                resetTyping()
++                clearSpaces()
++                showStrip(emptyList())
++                inputDone()
++                return
++            }
++        }
+         // Hex+ › Text snippets: expand an optional keyword shortcut followed by space.
+         if (!secure && !exactField && !keyEventEditor && pad == null && !afterSwipe && canEndWord()) {
+             val match = TextSnippets.matchAtEnd(b, snippets())
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 8ef00ee..e87f125 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -462,6 +462,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         get() = prefs.getBoolean("hexPlusInlineMath", false)
+         set(value) { prefs.edit().putBoolean("hexPlusInlineMath", value).apply() }
+ 
++    var smartDetails: Boolean
++        get() = prefs.getBoolean("hexPlusSmartDetails", false)
++        set(value) { prefs.edit().putBoolean("hexPlusSmartDetails", value).apply() }
++
+     var glyphLights: Boolean
+         get() = prefs.getBoolean(GLYPH_LIGHTS, true)
+         set(value) { prefs.edit().putBoolean(GLYPH_LIGHTS, value).apply() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 5374907..7f7bc29 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1086,4 +1086,6 @@
+     <string name="hexplus_folder_hint" translatable="false">Move pinned clip</string>
+     <string name="hexplus_inline_math" translatable="false">Calculator suggestions</string>
+     <string name="hexplus_inline_math_detail" translatable="false">End an expression with = and tap the result to insert it</string>
++    <string name="hexplus_smart_details" translatable="false">Personal details</string>
++    <string name="hexplus_smart_details_detail" translatable="false">Type @@ or ## then Space to insert your Email or Address snippet. Uses only snippets you create.</string>
+ </resources>

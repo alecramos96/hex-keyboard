@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zq-details — Insert your Email or Address snippet with @@ or ## followed by Space. Settings › Keyboard.
 - 2026-12-15, Astra: 99zp-calculator — Type an expression ending in = to see a calculator suggestion. Settings › Keyboard.
 - 2026-12-15, Astra: 99zo-folders — Organize pinned clips into Work, Personal and Saved folders. Keyboard › Clipboard.
 - 2026-12-15, Astra: 99zn-floating — Drag a floating one-handed keyboard to your preferred position. Settings › Keyboard.
