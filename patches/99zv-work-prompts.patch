@@ -1,0 +1,169 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 1bb7451..405e789 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("AI adds Brief, Plan and Review to split and tabletop Chat. Customize with snippets named AI Brief, AI Plan or AI Review", "Keyboard › Split › AI", "Keyboard"),
+             Item("Split keyboards gain Edit, Write and Media tabs with draggable cursor keys", "Settings › Keyboard › Center console", "Keyboard"),
+             Item("Chat adds a prompt preview, hands-free dictation and formatting tools", "Tabletop › Laptop mode › Chat", "Keyboard"),
+             Item("Hold Space for the radial Command Center with dictation, editing and shortcuts", "Settings › Keyboard", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 6f11d3f..57415d5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -659,6 +659,14 @@ class HexKeyboard : InputMethodService() {
+         return true
+     }
+     /** Hex+ › Text snippets: checks saved snippets and inserts a snippet body into the active field. */
++    internal fun insertPrompt(prompt: WorkPrompt) {
++        if (!previewAllowed || engine.secure) return
++        val ic = currentInputConnection ?: return
++        val selected = ic.getSelectedText(0)?.toString().orEmpty()
++        val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
++        val body = prompt.compose(feedback.snippets, getString(prompt.body), before, selected)
++        insertSnippet(TextSnippet("", getString(prompt.title), body))
++    }
+     internal fun hasSnippets(): Boolean = feedback.snippets.isNotEmpty()
+     internal fun insertSnippet(snippet: TextSnippet): Boolean {
+         if (engine.secure) return false
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+index 28dc3b5..4faa010 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+@@ -89,6 +89,7 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+         tool(R.string.hexplus_chat_line) { ime.pasteCopied("\n") }
+         tool(R.string.hexplus_chat_list) { insertBlock("• ") }
+         tool(R.string.hexplus_chat_paste) { ime.pasteClipboard() }
++        for (prompt in WorkPrompt.entries) tool(prompt.title) { ime.insertPrompt(prompt) }
+         tool(R.string.hexplus_chat_code) { insertBlock("```\n") }
+         for (id in listOf(R.string.hexplus_chat_context, R.string.hexplus_chat_task, R.string.hexplus_chat_format)) {
+             tool(id) { insertBlock(context.getString(id) + ": ") }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
+index 27a070f..6ddccc6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
+@@ -174,6 +174,7 @@ internal class SplitDictationStageView(
+         isFocusable = true
+         useInter(600)
+         setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (glyph == null) 12f else 19f)
++        if (glyph == null) setAutoSizeTextTypeUniformWithConfiguration(10, 12, 1, TypedValue.COMPLEX_UNIT_DIP)
+         setTextColor(paints.stripInk)
+         background = cardPressable(paints.stripWell, paints.stripPressed, dp(15).toFloat(), paints.keyStroke)
+         setOnClickListener {
+@@ -204,6 +205,15 @@ internal class SplitDictationStageView(
+                 actions.slot(chip(R.string.hexplus_fold_pad) { host.openEditPad() })
+             }
+             1 -> {
++                for (prompt in WorkPrompt.entries) {
++                    val button = chip(prompt.title) { ime.insertPrompt(prompt) }
++                    button.setOnLongClickListener { host.openSnippets(); true }
++                    actions.slot(button)
++                }
++                if (ime.aiEligible()) actions.slot(chip(R.string.hexplus_work_rewrite) { host.openAi() })
++                else actions.slot(chip(R.string.hexplus_fold_snips) { host.openSnippets() })
++            }
++            2 -> {
+                 actions.slot(chip(R.string.hexplus_console_clip) { host.openClipboard() })
+                 actions.slot(chip(R.string.hexplus_fold_snips) { host.openSnippets() })
+                 actions.slot(chip(R.string.hexplus_fold_list) { ime.pasteCopied("\n• ") })
+@@ -256,8 +266,14 @@ internal class SplitDictationStageView(
+     private fun updateConsole() {
+         val show = ime.feedback.foldConsole && phase == SpeechPhase.Idle && !ime.engine.secure &&
+             !ime.privateSession && measuredWidth >= dp(100) && measuredHeight >= dp(160)
++        if (!show && page != 0 && (ime.engine.secure || ime.privateSession)) displayPage(0)
+         val expanded = show && SplitDictationStageLayout.expanded(measuredWidth / density, measuredHeight / density)
+         console.forEach { it.visibility = if (show && !expanded) VISIBLE else GONE }
++        if (expanded != idleFace.isSelected) {
++            idleFace.isSelected = expanded
++            idleFace.background = circlePressable(if (expanded) paints.hexAccent.fill else paints.stripTonal, paints.stripPressed, paints.keyStroke)
++            idleIcon.imageTintList = ColorStateList.valueOf(if (expanded) paints.hexAccent.ink else paints.stripInk)
++        }
+         val mode = if (expanded) VISIBLE else GONE
+         tabs.visibility = mode
+         actions.visibility = mode
+@@ -267,7 +283,8 @@ internal class SplitDictationStageView(
+     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+         val w = MeasureSpec.getSize(widthMeasureSpec)
+         val inset = ((w - dp(288)) / 2).coerceAtLeast(0)
+-        for (row in listOf(tabs, actions)) row.setPadding(inset, 0, inset, 0)
++        tabs.setPadding(inset + dp(3), dp(3), inset + dp(3), dp(3))
++        actions.setPadding(inset, 0, inset, 0)
+         for (key in arrows) (key.layoutParams as LayoutParams).apply {
+             marginStart = inset
+             marginEnd = inset
+@@ -350,9 +367,10 @@ internal class SplitDictationStageView(
+ 
+         addView(tabs, LayoutParams(-1,dp(44),Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+         addView(actions, LayoutParams(-1,dp(46),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+-        for ((index, label) in listOf(R.string.hexplus_console_edit,R.string.hexplus_fold_write,R.string.hexplus_fold_media).withIndex()) {
++        for ((index, label) in listOf(R.string.hexplus_console_edit,R.string.hexplus_work_ai,R.string.hexplus_fold_write,R.string.hexplus_fold_media).withIndex()) {
+             tabs.slot(chip(label) { displayPage(index) })
+         }
++        tabs.background = cardPressable(paints.stripWell, paints.stripWell, dp(22).toFloat(), paints.keyStroke)
+         displayPage(0)
+         arrow(true)
+         arrow(false)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/WorkPrompt.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/WorkPrompt.kt
+new file mode 100644
+index 0000000..1ded7cc
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/WorkPrompt.kt
+@@ -0,0 +1,21 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.R
++
++/** Local templates. No editor action, clipboard read, or model request. */
++internal enum class WorkPrompt(val title: Int, val body: Int, private val savedTitle: String) {
++    Brief(R.string.hexplus_work_brief, R.string.hexplus_work_brief_body, "AI Brief"),
++    Plan(R.string.hexplus_work_plan, R.string.hexplus_work_plan_body, "AI Plan"),
++    Review(R.string.hexplus_work_review, R.string.hexplus_work_review_body, "AI Review");
++
++    fun compose(snippets: List<TextSnippet>, fallback: String, before: String, selected: String): String {
++        val template = snippets.firstOrNull { it.title.trim().equals(savedTitle, true) && it.body.isNotBlank() }?.body ?: fallback
++        val gap = when {
++            before.isEmpty() || before.endsWith("\n\n") -> ""
++            before.endsWith("\n") -> "\n"
++            else -> "\n\n"
++        }
++        val join = if (template.lastOrNull()?.isWhitespace() == true) "" else " "
++        return gap + template + join + selected
++    }
++}
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index bd6d479..c82cdc1 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1127,4 +1127,12 @@
+     <string name="hexplus_fold_line" translatable="false">Line</string>
+     <string name="hexplus_fold_list" translatable="false">List</string>
+     <string name="hexplus_fold_pad" translatable="false">Pad</string>
++    <string name="hexplus_work_ai" translatable="false">AI</string>
++    <string name="hexplus_work_brief" translatable="false">Brief</string>
++    <string name="hexplus_work_plan" translatable="false">Plan</string>
++    <string name="hexplus_work_review" translatable="false">Review</string>
++    <string name="hexplus_work_rewrite" translatable="false">Rewrite</string>
++    <string name="hexplus_work_brief_body" translatable="false">Turn these notes into a concise work update with decisions, blockers, and next steps. Flag missing details.\n\nNotes: </string>
++    <string name="hexplus_work_plan_body" translatable="false">Build a step-by-step plan. Include dependencies, risks, and how to verify each step.\n\nGoal: </string>
++    <string name="hexplus_work_review_body" translatable="false">Review this for errors, assumptions, and missing evidence. Prioritize concrete fixes.\n\nMaterial: </string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+index 1cede78..2062f54 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+@@ -9,6 +9,12 @@ class DeskTest {
+         assertEquals(true, SplitDictationStageLayout.expanded(224f,166f))
+         assertEquals(true, SplitDictationStageLayout.expanded(300f,210f))
+     }
++    @Test fun workTemplatesKeepSelectionAndUseOnlyNamedOverrides() {
++        val saved = listOf(TextSnippet("1","ai PLAN","Custom:"))
++        assertEquals("Custom: test", WorkPrompt.Plan.compose(saved, "Goal: ", "", "test"))
++        assertEquals("\n\nNotes: ", WorkPrompt.Brief.compose(saved, "Notes: ", "x", ""))
++        assertEquals("Review: x", WorkPrompt.Review.compose(saved, "Review: ", "\n\n", "x"))
++    }
+     @Test fun extraSpaceStaysBelowCrease() {
+         assertEquals(180, TabletopPosture.deckExtra(200,220,380))
+         assertEquals(0, TabletopPosture.deckExtra(200,220,150))
