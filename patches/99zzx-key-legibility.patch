@@ -1,0 +1,112 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 364bd9b..0bd472c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Symbols follow rounded key edges and transparent keys add contrast around the letters", "Keyboard › Rounded and glass themes"),
+             Item("Voice mode keeps your style pinned and highlights the active app profile. The timer stops when recording ends", "Voice mode › Toolbar and recording controls"),
+             Item("Highlight text to copy, quote, format code, make a list or change case without leaving the keyboard", "Keyboard › Toolbar › Select text and swipe"),
+             Item("Swipe the toolbar for more shortcuts. Voice stays in reach on the cover screen and the style chip adapts to fit", "Keyboard › Toolbar"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index cdca303..4398187 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -20,6 +20,15 @@ import ly.anoma.hex.HexWeights
+ import ly.anoma.hex.useInter
+ import kotlin.math.roundToInt
+ 
++/** Contrast immediately around a glyph on see-through keys, without darkening the whole key. */
++private fun TextView.glassContrast(paints: KeyPaints) {
++    if (!paints.frost.enabled) return
++    val ink = currentTextColor or 0xFF000000.toInt()
++    val darkInk = androidx.core.graphics.ColorUtils.calculateLuminance(ink) < 0.35
++    val density = resources.displayMetrics.density
++    setShadowLayer(1.3f * density, 0f, 0.35f * density, if (darkInk) 0xB3FFFFFF.toInt() else 0xAD000000.toInt())
++}
++
+ /** One key. The whole view is its touch target; its padding places the drawn keycap (KeyRowLayout sets it). */
+ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints, description: String,
+                       private val haptics: () -> Boolean, private val clickPercent: () -> Int?,
+@@ -204,6 +213,7 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+         if (text == null) { if (hint?.visibility == VISIBLE) { hint?.visibility = GONE; requestLayout() }; return }
+         val h = hint ?: TextView(context).apply {
+             useInter(500); includeFontPadding = false; setTextColor(paints.quiet)
++            glassContrast(paints)
+             face.addView(this, LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+         }.also { hint = it }
+         if (h.text != text || h.visibility != VISIBLE) requestLayout()
+@@ -242,7 +252,8 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+         val label = label
+         val shown = hint?.takeIf { it.visibility == VISIBLE }
+         val sizes = KeyLabels.sizes(width.toFloat(), height.toFloat(), resources.displayMetrics.density, labelBase, labelSize,
+-            label?.let { shape(it, it.text?.toString().orEmpty()) }, shown?.let { shape(it, it.text?.toString().orEmpty()) })
++            label?.let { shape(it, it.text?.toString().orEmpty()) }, shown?.let { shape(it, it.text?.toString().orEmpty()) },
++            cornerDp * paints.cornerScale * resources.displayMetrics.density)
+         if (label != null && label.textSize != sizes.label) label.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizes.label)
+         shown?.let { h ->
+             if (h.textSize != sizes.hint) h.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizes.hint)
+@@ -308,6 +319,7 @@ internal class KeyCaps(private val context: Context, val paints: KeyPaints, priv
+             if (dotFace != null) typeface = dotFace else useInter(HexWeights.forKeyLabel(size))
+             gravity = Gravity.CENTER; includeFontPadding = false
+             maxLines = 1; setTextColor(tint)
++            if (fill == key) glassContrast(paints)
+             c.face.addView(this, FrameLayout.LayoutParams(-1, -1))
+         }
+         return c
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyLabels.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyLabels.kt
+index a05b8a8..507ce5c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyLabels.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyLabels.kt
+@@ -34,11 +34,17 @@ internal object KeyLabels {
+ 
+     /** Sizes for a keycap [width] by [height] px at [density] on a screen whose keycaps are [base] dp tall, for a
+      * label [nominal] dp at the reference keycap and shaped [label]; [hint] is the corner hint's shape, or null. */
+-    fun sizes(width: Float, height: Float, density: Float, base: Float, nominal: Float, label: TextShape?, hint: TextShape?): KeyLabelSizes {
++    fun sizes(width: Float, height: Float, density: Float, base: Float, nominal: Float, label: TextShape?,
++              hint: TextShape?, cornerPx: Float = 0f): KeyLabelSizes {
+         val scale = min(min(width / (REF_WIDTH * density), base / REF_HEIGHT), STRETCH * height / (REF_HEIGHT * density))
+         val hintSize = HINT * density * scale
+         val hintTop = HINT_TOP * density * scale
+-        val hintEnd = HINT_END * density * scale
++        // A fixed inset leaves symbols outside the key on capsule faces. Follow the actual
++        // quarter circle at the top of the hint, before fitting the main letter around it.
++        val radius = cornerPx.coerceIn(0f, min(width, height) / 2f)
++        val y = (radius - kotlin.math.floor(hintTop + 0.5f)).coerceAtLeast(0f)
++        val edge = radius - kotlin.math.sqrt((radius * radius - y * y).coerceAtLeast(0f))
++        val hintEnd = max(HINT_END * density * scale, edge + density)
+         var size = nominal * density * scale
+         if (label != null && label.advance > 0f) {
+             size = min(size, (width - 2 * SIDE * density * scale) / label.advance)
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyboardPageTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyboardPageTest.kt
+index f4210b2..1a39173 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyboardPageTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyboardPageTest.kt
+@@ -238,6 +238,25 @@ class KeyboardPageTest {
+         }
+     }
+ 
++    @Test fun hintsStayInsideRoundedRimsWithoutCrossingTheLetter() {
++        for (density in listOf(1f, 2.625f, 3.5f)) {
++            for (w in listOf(24f, 31.9f, 35.43f, 46f, 60f)) for (h in listOf(28f, 39f, 40.3f, 47f)) {
++                val width = w * density
++                val height = h * density
++                for (corner in listOf(7f, 10f, 16.5f, 999f)) {
++                    val s = KeyLabels.sizes(width, height, density, minOf(h, KeyLabels.REF_HEIGHT),
++                        26f, letterW, wideHint, corner * density)
++                    val r = minOf(width / 2, height / 2, corner * density)
++                    val x = (r - kotlin.math.floor(s.hintEnd + 0.5f)).coerceAtLeast(0f)
++                    val y = (r - kotlin.math.floor(s.hintTop + 0.5f)).coerceAtLeast(0f)
++                    assertTrue(x * x + y * y <= r * r)
++                    assertFalse(touches(width, height, s, letterW, wideHint))
++                    assertTrue(s.label > 0f)
++                }
++            }
++        }
++    }
++
+     @Test fun aLongLabelFitsItsKeyInsteadOfAnEllipsis() {
+         val d = 2.625f
+         // ?123 on a 1.5-cell modifier key of a 360 dp phone.
