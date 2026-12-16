@@ -1,0 +1,248 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index db1e4a5..72505da 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -575,7 +575,29 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                         }
+                         Updates.SettingsCard()
+                     }
++
+                     Page.Dictation -> {
++                        Card {
++                            val turbo = ModelStore.turbo
++                            val status = turbo.state.collectAsState().value
++                            val mode = remember(revision) { speech.speechMode }
++                            Entry("* Dictation mode", mode.detail, mode.title, {
++                                speech.speechMode = SpeechMode.entries[(mode.ordinal + 1) % SpeechMode.entries.size]
++                            }, noteLines = Int.MAX_VALUE)
++                            Rule()
++                            val hint = if (status == ModelStore.State.Ready) "Stored on this device" else
++                                "574 MB · Wi-Fi first. Standard Whisper takes over if Turbo is missing or memory is low."
++                            when (status) {
++                                ModelStore.State.Ready -> Entry("* Whisper Large V3 Turbo", hint, "Delete", {
++                                    turbo.delete(context)
++                                    if (mode == SpeechMode.Precision) speech.speechMode = SpeechMode.Standard
++                                })
++                                ModelStore.State.WaitingForWifi -> Entry("Turbo · Waiting for Wi-Fi", "574 MB", stringResource(R.string.model_use_mobile_data), { turbo.useMobileData(context) })
++                                is ModelStore.State.Loading -> Entry("Turbo · ${status.percent}%", "574 MB", "Cancel", { turbo.delete(context) })
++                                is ModelStore.State.Retry -> Entry("* Whisper Large V3 Turbo", stringResource(fastEnglishProblem(status.problem)), "Retry", { turbo.download(context) })
++                                ModelStore.State.Available -> Entry("* Whisper Large V3 Turbo", hint, "Download", { turbo.download(context) }, noteLines = Int.MAX_VALUE)
++                            }
++                        }
+                         Card {
+                             Entry(stringResource(R.string.settings_style), value = stringResource(style.label), action = { open(Page.Styles) })
+                             Rule(); Toggle(stringResource(R.string.dictation_lowercase), stringResource(R.string.dictation_lowercase_detail),
+diff --git a/android/app/src/main/java/ly/anoma/hex/MainActivity.kt b/android/app/src/main/java/ly/anoma/hex/MainActivity.kt
+index b56a40d..8cc90f6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/MainActivity.kt
++++ b/android/app/src/main/java/ly/anoma/hex/MainActivity.kt
+@@ -115,6 +115,7 @@ class MainActivity : ComponentActivity() {
+         for (name in listOf(Settings.Secure.DEFAULT_INPUT_METHOD, Settings.Secure.ENABLED_INPUT_METHODS))
+             contentResolver.registerContentObserver(Settings.Secure.getUriFor(name), false, changed)
+         refresh()
++        ModelStore.turbo.refresh(this)
+         ModelStore.small.refresh(this)
+         ModelStore.english.refresh(this)
+         setContent {
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 5a7c5b8..549167e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Download Whisper Large V3 Turbo and choose Precision for offline dictation", "Settings › Dictation › Dictation mode", "Dictation"),
+             Item("Gemma handles restarted phrases and rejects changes to common English negatives", "Settings › Dictation › Gemma dictation review", "Dictation"),
+             Item("Review likely dictation mistakes with offline Gemma and choose which version to insert", "Settings › Dictation › Gemma dictation review", "Dictation"),
+             Item("Tabletop opens expanded again. Collapse to the voice bar and tap Expand to return", "Settings › Keyboard › Laptop mode", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 033c699..e2cf895 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -250,7 +250,7 @@ class HexKeyboard : InputMethodService() {
+         ly.anoma.hex.speech.Style.Verbatim -> R.string.style_verbatim
+     })
+     private fun dictationOptions() = preferences.options(nextEnglish).let { o ->
+-        activeStyle.let { if (it == o.style) o else o.copy(style = it) }
++        preferences.speechMode.applyTo(activeStyle.let { if (it == o.style) o else o.copy(style = it) })
+     }
+     /** Hex+ › App profiles: a key the Coding tools send (Tab, Shift+Tab, arrows). */
+     internal fun profileKey(code: Int, meta: Int = 0) {
+@@ -1479,7 +1479,7 @@ class HexKeyboard : InputMethodService() {
+         engine.clearForDictation()
+         val base = dictationOptions()
+         val options = if (translation) base.copy(spoken = ly.anoma.hex.speech.DictationLanguage.Spanish,
+-            translate = true, candidates = emptyList(), fastEnglish = false, learnFixes = false, fixes = emptyList()) else base
++            translate = true, turbo = false, candidates = emptyList(), fastEnglish = false, learnFixes = false, fixes = emptyList()) else base
+         capture.start(options, field.current)
+         nextEnglish = null
+         return true
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/ModelStore.kt b/android/app/src/main/java/ly/anoma/hex/speech/ModelStore.kt
+index 45e66c9..315d4c1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/ModelStore.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/ModelStore.kt
+@@ -45,6 +45,10 @@ internal class ModelStore private constructor(private val name: String, private
+                                               private val url: String, private val extension: String,
+                                               internal val wifiFirst: Boolean = false) {
+     companion object {
++        val turbo = ModelStore("whisper-large-v3-turbo", 574041195L, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
++            "https://huggingface.co/ggerganov/whisper.cpp/resolve/0b364b566045a405be7225ee1e415a073e04da77/ggml-large-v3-turbo-q5_0.bin",
++            "bin", wifiFirst = true)
++
+         /** Whisper small, the default speech model. */
+         val small = ModelStore("whisper-small", 190085487L, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+             "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin", "bin",
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+index 4287f7d..a0c9a10 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+@@ -120,6 +120,14 @@ internal fun swipeUnreadableIn(pinned: Spoken?, spoken: DictationLanguage): Stri
+     }
+ }
+ 
++internal enum class SpeechMode(val title: String, val detail: String) {
++    Standard("Standard", "Use your usual local speech model and Labs preferences."),
++    Precision("Precision", "Use Whisper Large V3 Turbo for keyboard dictation. Slower on long clips. Translation stays on standard Whisper.");
++
++    fun applyTo(options: SpeechOptions) = if (this == Precision && !options.translate)
++        options.copy(turbo = true, fastEnglish = false) else options
++}
++
+ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguage, val clean: Boolean, val translate: Boolean,
+                                    val lowercase: Boolean = false, val endWithPeriod: Boolean = true,
+                                    val formatLists: Boolean = false, val spokenPunctuation: Boolean = false,
+@@ -137,7 +145,8 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
+                                    val replacements: List<WordReplacement> = emptyList(),
+                                    /** Labs › Automatic listens for the language's candidates, [spoken] first: empty unless
+                                     * Automatic is chosen with the lab on. One candidate decodes as the lab off does. */
+-                                   val candidates: List<DictationLanguage> = emptyList()) {
++                                   val candidates: List<DictationLanguage> = emptyList(),
++                                   val turbo: Boolean = false) {
+     /** The languages the standard model may write in, [spoken] first. */
+     val languages get() = candidates.ifEmpty { listOf(spoken) }
+     /** These options once the decode chose [heard] among [candidates]: the text is formatted and inserted in it, and it
+@@ -220,6 +229,10 @@ internal class SpeechPreferences(private val context: Context) {
+     var endWithPeriod: Boolean
+         get() = prefs.getBoolean("endWithPeriod", true)
+         set(value) { prefs.edit().putBoolean("endWithPeriod", value).apply() }
++    var speechMode: SpeechMode
++        get() = SpeechMode.entries.firstOrNull { it.name == prefs.getString("hexPlusSpeechMode", null) } ?: SpeechMode.Standard
++        set(value) { prefs.edit().putString("hexPlusSpeechMode", value.name).apply() }
++
+     var gemmaReview: Boolean
+         get() = prefs.getBoolean("hexPlusGemmaReview", false)
+         set(value) { prefs.edit().putBoolean("hexPlusGemmaReview", value).apply() }
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt b/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt
+index f775da4..03bc0c5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt
+@@ -35,7 +35,7 @@ internal interface Recognizer {
+ internal const val LOW_MEMORY_NOTE = "Low on memory: used standard dictation."
+ 
+ internal class LocalSpeech(private val app: Context) : Recognizer {
+-    override fun prepare(options: SpeechOptions) = SpeechModel.prepare(app, engineFor(options))
++    override fun prepare(options: SpeechOptions) = SpeechModel.prepare(app, engineFor(options), options.turbo && !options.translate)
+     override fun decode(pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Heard {
+         val decoded = SpeechModel.decode(app, pcm, count, options, job)
+         return Heard(decoded.text, if (decoded.lowMemory && lowMemoryNoteDue()) LOW_MEMORY_NOTE else null,
+@@ -111,9 +111,9 @@ internal object SpeechModel {
+     /** Models opened since the process started (today's or the faster one), so a caller can tell whether a load read one. */
+     private var opened = 0L
+ 
+-    @Synchronized fun prepare(app: Context, engine: Engine): Boolean {
++    @Synchronized fun prepare(app: Context, engine: Engine, turbo: Boolean = false): Boolean {
+         val before = opened
+-        if (engine == Engine.Standard || openEnglish(app) != null) { load(app); ensurePool() }
++        if (engine == Engine.Standard || openEnglish(app) != null) { load(app, turbo); ensurePool() }
+         keep()
+         return opened != before
+     }
+@@ -143,7 +143,7 @@ internal object SpeechModel {
+         val decoded = transcribe(engineFor(options), pcm, count, { abandoned == job },
+             english = { audio, n -> openEnglish(app) ?: decodeEnglish(app, audio, n, options.recognitionHints, job) },
+             standard = { audio, n -> decodeStandard(app, audio, n, options.languages.joinToString(",") { it.code }, options.translate,
+-                whisperPrompt(options.recognitionHints), job) })
++                whisperPrompt(options.recognitionHints), job, options.turbo && !options.translate) })
+         val ended = System.nanoTime()
+         val started = if (decodeAt != 0L) decodeAt else ended
+         val processor = cpuMs().let { if (it < 0 || decodeCpu < 0) -1L else it - decodeCpu }
+@@ -192,16 +192,19 @@ internal object SpeechModel {
+         return model.index(word) >= 0 && (model.capitals?.percent(word) ?: -1) < 0 && model.spellings?.of(word) == null
+     }
+ 
+-    private fun decodeStandard(app: Context, pcm: ShortArray, count: Int, language: String, translate: Boolean, prompt: String?, job: Long): String? {
+-        val small = load(app)
++    private fun decodeStandard(app: Context, pcm: ShortArray, count: Int, language: String, translate: Boolean, prompt: String?, job: Long, turbo: Boolean): String? {
++        val small = load(app, turbo)
+         ensurePool()
+         decodeStarts()
+         // whisper.cpp's timings belong to this decode only once one ran; with no model they are an earlier one's.
+         if (handle != 0L) whisperRan = true
+-        var bytes = if (handle != 0L) Whisper.decode(handle, small, pcm, count, threads, language, translate, prompt, job) else null
++        val usingTurbo = turbo && loaded?.endsWith("/" + ModelStore.turbo.fileName) == true
++        // Only the small model was tuned for a shortened encoder window.
++        var bytes = if (handle != 0L) Whisper.decode(handle, small && !usingTurbo, pcm, count, threads, language, translate, prompt, job) else null
+         // Unusable downloaded weights are removed and fall back to the bundled model.
+         if (bytes == null && small && abandoned != job) {
+             unload()
++            if (usingTurbo) return decodeStandard(app, pcm, count, language, translate, prompt, job, false)
+             ModelStore.small.delete(app)
+             if (open(app, null)) { whisperRan = true; bytes = Whisper.decode(handle, false, pcm, count, threads, language, translate, prompt, job) }
+         }
+@@ -261,7 +264,16 @@ internal object SpeechModel {
+     @Synchronized private fun release() { pending?.cancel(false); pending = null; unload(); freeEnglish() }
+ 
+     /** Returns whether the downloaded model is the one loaded. */
+-    private fun load(app: Context): Boolean {
++    private fun load(app: Context, turbo: Boolean = false): Boolean {
++        if (turbo) {
++            val path = ModelStore.turbo.installed(app)?.absolutePath
++            if (path != null && handle != 0L && loaded == path) return true
++            if (path != null && !shortOfMemory(app, 1_600_000_000L) && ModelStore.turbo.verified(app) != null) {
++                unload()
++                freeEnglish()
++                if (open(app, path)) return true
++            }
++        }
+         val installed = ModelStore.small.installed(app)?.absolutePath
+         if (handle != 0L && loaded == (installed ?: "")) return installed != null
+         unload(); freeEnglish()
+@@ -309,12 +321,12 @@ internal object SpeechModel {
+ 
+     private fun freeEnglish() { if (english != 0L) Parakeet.free(english); english = 0L }
+ 
+-    private fun shortOfMemory(app: Context): Boolean {
++    private fun shortOfMemory(app: Context, minimum: Long = SHORT_OF_MEMORY): Boolean {
+         // Debug builds only: "adb shell setprop log.tag.HexLowMemory DEBUG" acts out a shortage, to see the fallback.
+         if (BuildConfig.DEBUG && Log.isLoggable("HexLowMemory", Log.DEBUG)) return true
+         val info = ActivityManager.MemoryInfo()
+         app.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info) ?: return false
+-        return info.lowMemory || info.availMem < SHORT_OF_MEMORY
++        return info.lowMemory || info.availMem < minimum
+     }
+ 
+     private fun keep() {
+diff --git a/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt b/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt
+new file mode 100644
+index 0000000..5da55b6
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt
+@@ -0,0 +1,17 @@
++package ly.anoma.hex.speech
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class SpeechModeTest {
++    private val base = SpeechOptions(Style.Casual, DictationLanguage.English, true, false, fastEnglish = true)
++
++    @Test fun precisionOverridesFastEnglishAndLeavesTranslationAlone() {
++        val precision = SpeechMode.Precision.applyTo(base)
++        assertTrue(precision.turbo)
++        assertEquals(Engine.Standard, engineFor(precision))
++        assertEquals(base, SpeechMode.Standard.applyTo(base))
++        val translation = base.copy(translate = true, spoken = DictationLanguage.Spanish)
++        assertEquals(translation, SpeechMode.Precision.applyTo(translation))
++    }
++}
