@@ -1,0 +1,158 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index afd74ca..166bd07 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -679,6 +679,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 // Hex+ › Tabletop posture: half open with the hinge across the inner screen, no key on the crease.
+                                 Rule(); Toggle("* " + stringResource(R.string.hexplus_tabletop_posture), stringResource(R.string.hexplus_tabletop_posture_detail),
+                                     tabletopPosture) { typing.tabletopPosture = it }
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_lower_strip), stringResource(R.string.hexplus_lower_strip_detail),
++                                    typing.lowerStrip, noteLines = Int.MAX_VALUE) { typing.lowerStrip = it }
+                                 TabletopPostureDebug(tabletopPosture)
+                                 // Hex+ › Laptop mode: a big Hold to talk pad below the fold in tabletop.
+                                 Rule(); Toggle("* " + stringResource(R.string.hexplus_laptop_mode), stringResource(R.string.hexplus_laptop_mode_detail),
+diff --git a/android/app/src/main/java/ly/anoma/hex/NewSettings.kt b/android/app/src/main/java/ly/anoma/hex/NewSettings.kt
+index 90a0c82..490af10 100644
+--- a/android/app/src/main/java/ly/anoma/hex/NewSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/NewSettings.kt
+@@ -15,6 +15,7 @@ private data class SwitchRow(val group: Int, val title: Int, val detail: Int, va
+     val switches = remember(revision) {
+         listOf(
+             SwitchRow(R.string.hexplus_controls_screen, R.string.hexplus_tabletop_posture, R.string.hexplus_tabletop_posture_detail, typing.tabletopPosture, true) { typing.tabletopPosture = it },
++            SwitchRow(R.string.hexplus_controls_screen, R.string.hexplus_lower_strip, R.string.hexplus_lower_strip_detail, typing.lowerStrip, false) { typing.lowerStrip = it },
+             SwitchRow(R.string.hexplus_controls_screen, R.string.hexplus_laptop_mode, R.string.hexplus_laptop_mode_detail, typing.laptopMode, true) { typing.laptopMode = it },
+             SwitchRow(R.string.hexplus_controls_screen, R.string.hexplus_split_dictation_stage, R.string.hexplus_split_dictation_stage_detail, typing.splitDictationStage, true) { typing.splitDictationStage = it },
+             SwitchRow(R.string.hexplus_controls_screen, R.string.hexplus_fold_console, R.string.hexplus_fold_console_detail, typing.foldConsole, true) { typing.foldConsole = it },
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 3af6c73..be2e9ce 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Keep the top half for your app with the toolbar below the hinge when space allows", "Settings › Keyboard › Toolbar below hinge", "Keyboard"),
+             Item("Chat scrolling starts inside the conversation in both directions. Older and Newer also scroll one step", "Tabletop › Chat", "Keyboard"),
+             Item("Reveal apps through the keyboard with optional window blur and overlay mode", "Settings › Themes › Liquid glass", "KeyColors"),
+             Item("Starred settings and one-tap Fold essentials are together on the home screen", "Settings › New settings", "NewSettings"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index f03a44b..95f6a15 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -431,7 +431,8 @@ class HexKeyboard : InputMethodService() {
+         if (key == "hexPlusFloatingKeys" && capture.phase == SpeechPhase.Idle) rebuildView()
+         if (key == TypingPreferences.EXPRESSIVE_SHAPES || key == "hexPlusGlassMotion") reshape()
+         if (key == TypingPreferences.REFINED_SPACING) respace()
+-        if (key == TypingPreferences.TABLETOP_POSTURE) view?.tabletopChanged()
++        if (key == TypingPreferences.TABLETOP_POSTURE || key == "hexPlusLowerStrip" ||
++            key == TypingPreferences.LAPTOP_MODE) view?.tabletopChanged()
+         if (key == TypingPreferences.ADAPTIVE_TOUCH) engine.adaptiveTouchChanged()
+         if (key == TypingPreferences.FAST_TAPS) engine.fastTapsChanged()
+         if (key == TypingPreferences.FAST_TAPS_GAIN) engine.fastTapsGainChanged(feedback.fastTapsGain)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 51ac900..8fff2b6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -451,6 +451,18 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         val margin = (TabletopPosture.CREASE_MARGIN_DP * resources.displayMetrics.density).roundToInt()
+         val keysHeight = keys.menuHeight
+         val stripHeight = if (keys.emojiOpen || keys.gifOpen) emojiStrip else strip.stripHeight + actionRow.currentHeight
++        val room = TabletopPosture.roomBelow(active, contentBottom, margin)
++        val desk = ime.feedback.laptopMode && !laptopDismissed && !ime.engine.secure &&
++            menu.visibility != VISIBLE && reviewPanel.visibility != VISIBLE
++        if (ime.feedback.lowerStrip && !keys.emojiOpen && !keys.gifOpen &&
++            TabletopPosture.lowerHeight(room, stripHeight, keysHeight, (220 * resources.displayMetrics.density).roundToInt(), desk) != null) {
++            report(TabletopReport(hinge = raw, angle = sensorAngle, placement = TabletopPlacement.Normal,
++                error = windowError, enabled = enabled))
++            // Remove the spacer from the measured input window so Android restores chat height.
++            setTabletop(0,room)
++            applyGap()
++            return
++        }
+         val fixed = keys.fixedHeight
+         val minKeys = fixed + ((keysHeight - fixed) * KeyboardHeight.entries.first().share / size.share).roundToInt()
+         val placed = TabletopPosture.place(active, windowTop, contentBottom, keysHeight, stripHeight, margin, minKeys)
+@@ -523,8 +535,12 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         val extra = if (laptop.visibility == VISIBLE)
+             TabletopPosture.deckExtra(keys.menuHeight, gapPx, emojiRoom) else 0
+         val deck = laptop.layoutParams
+-        if (deck != null && deck.height != keys.menuHeight + extra) {
+-            deck.height = keys.menuHeight + extra
++        val lower = if (gapPx == 0 && laptop.visibility == VISIBLE && ime.feedback.lowerStrip)
++            TabletopPosture.lowerHeight(emojiRoom, strip.stripHeight + actionRow.currentHeight, keys.menuHeight,
++                (220 * resources.displayMetrics.density).roundToInt(), true) else null
++        val desired = lower ?: (keys.menuHeight + extra)
++        if (deck != null && deck.height != desired) {
++            deck.height = desired
+             laptop.layoutParams = deck
+         }
+         val height = gapPx - extra + if (emojiAboveFold) emojiStrip else 0
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+index 6d1bd5e..bcf0918 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+@@ -176,6 +176,15 @@ internal object TabletopPosture {
+ 
+     /** The px between the crease and [contentBottom] in tabletop posture, which the emoji panel stays within as it
+      * grows; null when flat, in book posture or with no hinge. */
++    /** Reserve the real toolbar and optional action row before sizing the lower surface.
++     * The transcript may shrink but a key plane must keep its touch targets intact. */
++    fun lowerHeight(below: Int?, strip: Int, keys: Int, minimumDeck: Int, deck: Boolean): Int? {
++        val room = (below ?: return null) - strip
++        if (room < (if (deck) minimumDeck else keys)) return null
++        return if (deck) room else keys
++    }
++
++
+     /** Borrow only the unused area below the hinge. Preserve the IME height and strip position. */
+     fun deckExtra(keys: Int, gap: Int, below: Int?): Int =
+         ((below ?: keys) - keys).coerceIn(0, gap.coerceAtLeast(0))
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 32b6d08..8d58265 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -376,6 +376,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         set(value) { prefs.edit().putBoolean(REFINED_SPACING, value).apply() }
+     /** Hex+ › Keyboard › Tabletop posture: half open with the hinge across the inner screen, every key stays below
+      * the crease and the strip off it. On by default. */
++    var lowerStrip: Boolean
++        get() = prefs.getBoolean("hexPlusLowerStrip",true)
++        set(value) { prefs.edit().putBoolean("hexPlusLowerStrip",value).apply() }
++
+     var tabletopPosture: Boolean
+         get() = prefs.getBoolean(TABLETOP_POSTURE, true)
+         set(value) { prefs.edit().putBoolean(TABLETOP_POSTURE, value).apply() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 6d0ecd0..ce1c727 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1180,4 +1180,6 @@
+     <string name="hexplus_overlay_detail" translatable="false">For apps that move content above the keyboard. May cover the input field. Turn off to restore normal spacing.</string>
+     <string name="hexplus_older" translatable="false">↑ Older</string>
+     <string name="hexplus_newer" translatable="false">↓ Newer</string>
++    <string name="hexplus_lower_strip" translatable="false">Toolbar below hinge</string>
++    <string name="hexplus_lower_strip_detail" translatable="false">Give the app the full top half in tabletop mode. If there is too little room below the hinge, the toolbar moves back above it.</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+index f5e2f84..61bb831 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+@@ -61,6 +61,18 @@ class DeskTest {
+         assertEquals(0,glass.windowRadius(600,1800,2f))
+         assertEquals(0,Frost(45,12).windowRadius(600,600,2f))
+     }
++    @Test fun lowerToolbarReturnsTheWholeTopPaneToTheApp() {
++        val below = TabletopPosture.roomBelow(Hinge(965,965,true,true,false),1812,15)
++        assertEquals(832,below)
++        val deck = TabletopPosture.lowerHeight(below,96,560,440,true)!!
++        assertEquals(980,1812 - deck - 96)
++        assertEquals(560,TabletopPosture.lowerHeight(below,96,560,440,false))
++        assertEquals(null,TabletopPosture.lowerHeight(535,96,560,440,true))
++        assertEquals(null,TabletopPosture.lowerHeight(655,96,560,440,false))
++        assertEquals(440,TabletopPosture.lowerHeight(600,160,560,440,true))
++        assertEquals(null,TabletopPosture.lowerHeight(null,96,560,440,true))
++    }
++
+     @Test fun extraSpaceStaysBelowCrease() {
+         assertEquals(180, TabletopPosture.deckExtra(200,220,380))
+         assertEquals(0, TabletopPosture.deckExtra(200,220,150))
