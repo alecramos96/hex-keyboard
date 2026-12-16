@@ -1,0 +1,390 @@
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index fb039a9..5447f25 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -247,6 +247,7 @@ dependencies {
+     implementation("androidx.window:window:1.4.0")
+     // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano via ML Kit GenAI (AICore).
+     implementation("com.google.mlkit:genai-proofreading:1.0.0-beta1")
++    implementation("com.google.ai.edge.litertlm:litertlm-android:0.12.0")
+     implementation("com.google.mlkit:genai-rewriting:1.0.0-beta1")
+     implementation("com.google.guava:guava:32.0.1-android")
+     testImplementation("junit:junit:4.13.2")
+diff --git a/android/app/proguard-rules.pro b/android/app/proguard-rules.pro
+index bfe22f6..5fb7081 100644
+--- a/android/app/proguard-rules.pro
++++ b/android/app/proguard-rules.pro
+@@ -17,3 +17,6 @@
+     public static int wtf(...);
+     public static int println(...);
+ }
++
++# Native LiteRT-LM callbacks and JNI lookups.
++-keep class com.google.ai.edge.litertlm.** { *; }
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index c5b394a..5becea8 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Download Gemma 4 E2B for offline Quick Fix and Rewrite without an API key", "Hex menu › AI › Local model", "Keyboard"),
+             Item("Quick Fix and Rewrite can finish model setup in a visible window and preview the result", "Hex menu › AI › Test on-device AI", "Keyboard"),
+             Item("Quiet speech adapts to low microphone levels for softer keyboard dictation", "Settings › Dictation › Quiet speech", "Dictation"),
+             Item("Keep the top half for your app with the toolbar below the hinge when space allows", "Settings › Keyboard › Toolbar below hinge", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AiRewriteActivity.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AiRewriteActivity.kt
+index aaac963..28b39f7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/AiRewriteActivity.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AiRewriteActivity.kt
+@@ -16,6 +16,8 @@ import ly.anoma.hex.R
+ 
+ /** Only opened by an explicit AI action when the IME cannot run Nano, or by Test on-device AI. */
+ internal class AiRewriteActivity : Activity() {
++    private val local by lazy { intent.getBooleanExtra("local", false) }
++    private lateinit var remove: Button
+     private val token by lazy { intent.getLongExtra("request", -1) }
+     private val main = Handler(Looper.getMainLooper())
+     private val worker = Executors.newSingleThreadExecutor()
+@@ -48,7 +50,7 @@ internal class AiRewriteActivity : Activity() {
+             setPadding(0, 0, 0, pad / 2)
+             card.addView(this)
+         }
+-        label(21f).text = "Hex+  ·  " + (aiRecovery.job(token)?.action?.name ?: getString(R.string.hexplus_ai_test))
++        label(21f).text = if (local) "Hex+  ·  Gemma 4 E2B" else "Hex+  ·  " + (aiRecovery.job(token)?.action?.name ?: getString(R.string.hexplus_ai_test))
+         status = label(16f)
+         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+         fun button(title: String) = Button(this).apply {
+@@ -62,6 +64,15 @@ internal class AiRewriteActivity : Activity() {
+             visibility = View.GONE
+             setOnClickListener { runModel() }
+         }
++        remove = button("Remove model").apply {
++            visibility = View.GONE
++            setOnClickListener {
++                runLocalTask("Removing model…") {
++                    LocalGemma.remove(applicationContext)
++                    "Model removed. Quick Fix and Rewrite will use the previous settings."
++                }
++            }
++        }
+         button(getString(android.R.string.cancel)).setOnClickListener { finish() }
+         val scroll = ScrollView(this).apply {
+             setPadding(pad, pad * 2, pad, pad * 2)
+@@ -72,14 +83,91 @@ internal class AiRewriteActivity : Activity() {
+             addView(scroll, android.widget.FrameLayout.LayoutParams(
+                 resources.displayMetrics.widthPixels.coerceAtMost((540 * dp).toInt()), -2, Gravity.CENTER))
+         })
+-        main.postDelayed({ finish() }, 600_000)
++        if (!local || aiRecovery.job(token) != null) main.postDelayed({ finish() }, 600_000)
+     }
+ 
+     override fun onWindowFocusChanged(hasFocus: Boolean) {
+         super.onWindowFocusChanged(hasFocus)
+         if (hasFocus && !started && !isFinishing) {
+             started = true
+-            runModel()
++            if (local) {
++                val job = aiRecovery.job(token)
++                if (job == null) localControls("") else localRewrite(job)
++            } else runModel()
++        }
++    }
++
++    private fun preview(result: AiResult.Success) {
++        if (isDestroyed || isFinishing) return
++        applyButton.visibility = View.VISIBLE
++        applyButton.setOnClickListener {
++            aiRecovery.approve(token, result)
++            approved = true
++            finish()
++        }
++    }
++
++    private fun localControls(note: String) {
++        val installed = LocalGemma.ready(this)
++        val partial = LocalGemma.received(this) > 0
++        status.text = (if (note.isEmpty()) "" else note + "\n\n") + when {
++            installed -> "Active for Quick Fix and Rewrite. Text stays on this device. Test with a sample below."
++            else -> "Download 2.59 GB from Hugging Face over Wi-Fi to use Gemma offline for Quick Fix and Rewrite. No API key needed. Allow at least 3.8 GB free."
++        }
++        retry.visibility = View.VISIBLE
++        retry.text = if (installed) "Test Gemma" else if (partial) "Resume download" else "Download and use · 2.59 GB"
++        retry.setOnClickListener {
++            runLocalTask(if (installed) "Testing Gemma…" else "Connecting…") {
++                if (!installed) LocalGemma.download(applicationContext) { message ->
++                    main.post { if (!isFinishing && !isDestroyed) status.text = message }
++                }
++                val sample = "She go to work yesterday."
++                main.post { if (!isFinishing && !isDestroyed) status.text = "Testing Gemma…" }
++                val fixed = LocalGemma.rewrite(applicationContext, AiAction.QuickFix, sample)
++                "Sample · $sample\nGemma · $fixed"
++            }
++        }
++        remove.visibility = if (installed || partial) View.VISIBLE else View.GONE
++        remove.text = if (installed) "Remove model" else "Discard partial download"
++    }
++
++    private fun runLocalTask(label: String, task: () -> String) {
++        status.text = label
++        retry.visibility = View.GONE
++        remove.visibility = View.GONE
++        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
++        worker.execute {
++            val note = try { task() }
++            catch (_: LocalGemma.NoSpace) { "Free up space before resuming." }
++            catch (_: Throwable) {
++                if (LocalGemma.ready(applicationContext)) "Gemma could not run. Close other apps and retry."
++                else "Download interrupted or verification failed. Check Wi-Fi and retry."
++            }
++            main.post {
++                if (!isFinishing && !isDestroyed) {
++                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
++                    localControls(note)
++                }
++            }
++        }
++    }
++
++    private fun localRewrite(job: AiJob) {
++        status.text = "Editing on this device…"
++        retry.visibility = View.GONE
++        worker.execute {
++            val text = runCatching { LocalGemma.rewrite(applicationContext, job.action, job.target.core) }.getOrNull()
++            main.post {
++                if (isDestroyed || isFinishing) return@post
++                if (text == null) {
++                    status.text = "Gemma could not run. Close other apps or try a shorter selection."
++                    retry.visibility = View.VISIBLE
++                    retry.setOnClickListener { localRewrite(job) }
++                } else {
++                    status.text = text
++                    preview(AiResult.Success(text))
++                }
++            }
+         }
+     }
+ 
+@@ -111,16 +199,7 @@ internal class AiRewriteActivity : Activity() {
+                 lines.add(prefix + message)
+                 progress(message)
+                 if (job != null && result is AiResult.Success) {
+-                    main.post {
+-                        if (!isDestroyed && !isFinishing) {
+-                            applyButton.visibility = View.VISIBLE
+-                            applyButton.setOnClickListener {
+-                                aiRecovery.approve(token, result)
+-                                approved = true
+-                                finish()
+-                            }
+-                        }
+-                    }
++                    main.post { preview(result) }
+                     return@execute
+                 }
+                 if (result == AiResult.Downloading) break
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index e4e6c8c..c1f95f9 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -747,12 +747,16 @@ class HexKeyboard : InputMethodService() {
+         AiField(it.packageName ?: return null, it.fieldId, engine.selectionStart, engine.selectionEnd)
+     }
+ 
+-    private fun openAiWindow(job: AiJob?) {
++    internal fun manageLocalAi() {
++        if (!aiBusy && aiEligible()) openAiWindow(null, true)
++    }
++
++    private fun openAiWindow(job: AiJob?, local: Boolean = false) {
+         val token = aiRecovery.begin(job)
+         main.postDelayed({ aiRecovery.expire(token) }, 660_000)
+         runCatching {
+             startActivity(Intent(this, AiRewriteActivity::class.java)
+-                .putExtra("request", token).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
++                .putExtra("local", local).putExtra("request", token).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+         }.onFailure {
+             aiRecovery.expire(token)
+             showAiNote(getString(R.string.hexplus_ai_failed), AI_NOTE_MS)
+@@ -769,10 +773,15 @@ class HexKeyboard : InputMethodService() {
+             AiExtraction.TooLong -> { showAiNote(getString(R.string.hexplus_ai_too_long), AI_NOTE_MS); return }
+             is AiExtraction.Ready -> extracted
+         }
+-        val gen = ++aiGeneration
+-        aiBusy = true
+         val language = layoutLanguage.layoutCode
+         val field = aiField()
++        if (LocalGemma.ready(this)) {
++            if (field != null) openAiWindow(AiJob(action, target, language, field), true)
++            else showAiNote(getString(R.string.hexplus_ai_changed), AI_NOTE_MS)
++            return
++        }
++        val gen = ++aiGeneration
++        aiBusy = true
+         showAiProgress(getString(if (action == AiAction.QuickFix) R.string.hexplus_ai_fixing else R.string.hexplus_ai_rewriting))
+         view?.toolsChanged()
+         aiWorker.execute {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/LocalGemma.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/LocalGemma.kt
+new file mode 100644
+index 0000000..448f295
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/LocalGemma.kt
+@@ -0,0 +1,106 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Context
++import com.google.ai.edge.litertlm.Backend
++import com.google.ai.edge.litertlm.Engine
++import com.google.ai.edge.litertlm.EngineConfig
++import java.io.File
++import java.io.IOException
++import java.net.HttpURLConnection
++import java.net.URL
++import java.security.MessageDigest
++
++internal object LocalGemma {
++    const val SIZE = 2_588_147_712L
++    private const val SHA = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
++    private const val SOURCE = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/" +
++        "resolve/6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm"
++
++    private fun model(c: Context) = File(c.noBackupFilesDir, "gemma4-e2b-18193810.litertlm")
++    private fun partial(c: Context) = File(c.noBackupFilesDir, "gemma4-e2b-18193810.part")
++    private fun cache(c: Context) = File(c.cacheDir, "gemma4-e2b")
++    fun ready(c: Context) = model(c).length() == SIZE
++    fun received(c: Context) = partial(c).length()
++
++    @Synchronized fun remove(c: Context) {
++        for (f in listOf(model(c), partial(c), cache(c))) check(!f.exists() || f.deleteRecursively())
++    }
++
++    internal fun appendAllowed(offset: Long, code: Int, range: String?): Boolean {
++        if (code == 200) return false
++        if (code == 206 && range == "bytes $offset-${SIZE - 1}/$SIZE") return true
++        throw IOException("Unexpected model response")
++    }
++
++    private fun active() {
++        if (Thread.currentThread().isInterrupted) throw InterruptedException()
++    }
++
++    @Synchronized fun download(c: Context, update: (String) -> Unit) {
++        val part = partial(c)
++        val offset = part.length()
++        if (c.noBackupFilesDir.usableSpace < SIZE - offset + 1_200_000_000L) throw NoSpace()
++        if (offset < SIZE) {
++            val conn = URL(SOURCE).openConnection() as HttpURLConnection
++            try {
++                conn.connectTimeout = 15000
++                conn.readTimeout = 30000
++                conn.setRequestProperty("Accept-Encoding", "identity")
++                if (offset > 0) conn.setRequestProperty("Range", "bytes=$offset-")
++                val append = appendAllowed(offset, conn.responseCode, conn.getHeaderField("Content-Range"))
++                var count = if (append) offset else 0L
++                var percent = -1L
++                val buffer = ByteArray(128 * 1024)
++                conn.inputStream.use { input ->
++                    java.io.FileOutputStream(part, append).use { out ->
++                        while (count < SIZE) {
++                            active()
++                            val n = input.read(buffer)
++                            if (n < 0 || count + n > SIZE) throw IOException()
++                            out.write(buffer, 0, n)
++                            count += n
++                            if (percent != count * 100 / SIZE) {
++                                percent = count * 100 / SIZE
++                                update("Downloading Gemma 4 E2B · $percent%\nKeep this window open. Cancel pauses the download.")
++                            }
++                        }
++                    }
++                }
++            } finally { conn.disconnect() }
++        }
++        update("Verifying download…")
++        val digest = MessageDigest.getInstance("SHA-256")
++        part.inputStream().use { input ->
++            val buffer = ByteArray(256 * 1024)
++            while (true) {
++                active()
++                val n = input.read(buffer)
++                if (n < 0) break
++                digest.update(buffer, 0, n)
++            }
++        }
++        if (digest.digest().joinToString("") { "%02x".format(it) } != SHA) {
++            part.delete()
++            throw IOException()
++        }
++        active()
++        check(part.renameTo(model(c)))
++    }
++
++    class NoSpace : IOException()
++
++    @Synchronized fun rewrite(c: Context, action: AiAction, text: String): String {
++        active()
++        check(ready(c))
++        val config = EngineConfig(modelPath = model(c).absolutePath, backend = Backend.CPU(),
++            maxNumTokens = 4096, cacheDir = cache(c).apply { mkdirs() }.absolutePath)
++        return Engine(config).use { engine ->
++            engine.initialize()
++            active()
++            engine.createConversation().use { chat ->
++                val prompt = GeminiApiFallback.instructionFor(action) + "\n\nText to edit:\n" + text
++                chat.sendMessage(prompt).contents.toString().trim().also { check(it.isNotBlank()) }
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 5f44b45..f9beb80 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -237,8 +237,12 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                         else -> R.string.hexplus_ai_key_set
+                     })
+                 }
++                row("* Local model", if (LocalGemma.ready(context)) "Gemma 4 E2B · Active" else "Gemma 4 E2B · Free") {
++                    close()
++                    ime.manageLocalAi()
++                }
+                 body.addView(report)
+-                row(s(R.string.hexplus_ai_test), "") { ime.checkAi(false) { report.text = it } }
++                row(s(R.string.hexplus_ai_test), "Gemini Nano") { ime.checkAi(false) { report.text = it } }
+                 if (ime.feedback.aiGeminiFallback && ime.feedback.aiGeminiApiKey.isNotBlank())
+                     row(s(R.string.hexplus_ai_check_cloud), s(R.string.hexplus_ai_cloud_sample)) { ime.checkAi(true) { report.text = it } }
+                 row(s(R.string.hexplus_ai_quick_fix), s(R.string.hexplus_ai_quick_fix_detail)) { close(); ime.runAi(AiAction.QuickFix) }
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/LocalGemmaTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/LocalGemmaTest.kt
+new file mode 100644
+index 0000000..e4553bf
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/LocalGemmaTest.kt
+@@ -0,0 +1,16 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class LocalGemmaTest {
++    @Test fun resumeUsesLongOffsetsAndRequiresExactRange() {
++        val offset = 2_300_000_000L
++        val range = "bytes $offset-${LocalGemma.SIZE - 1}/${LocalGemma.SIZE}"
++        assertTrue(LocalGemma.appendAllowed(offset, 206, range))
++        assertFalse(LocalGemma.appendAllowed(offset, 200, null))
++        for (code in listOf(206, 403, 416)) {
++            assertThrows(java.io.IOException::class.java) { LocalGemma.appendAllowed(offset - 1, code, range) }
++        }
++    }
++}
+diff --git a/android/build.gradle.kts b/android/build.gradle.kts
+index 1f80cd7..e09e558 100644
+--- a/android/build.gradle.kts
++++ b/android/build.gradle.kts
+@@ -1,5 +1,5 @@
+ plugins {
+     id("com.android.application") version "8.10.1" apply false
+-    kotlin("android") version "2.1.20" apply false
+-    id("org.jetbrains.kotlin.plugin.compose") version "2.1.20" apply false
++    kotlin("android") version "2.2.21" apply false
++    id("org.jetbrains.kotlin.plugin.compose") version "2.2.21" apply false
+ }
