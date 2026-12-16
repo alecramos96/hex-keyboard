@@ -1,0 +1,272 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index a678dcd..45d595c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Check on-device AI and optional Gemini with sample text before editing your drafts", "Hex menu › AI Quick Fix and Rewrite", "Keyboard"),
+             Item("Tune transparency and blur per theme with a live keyboard preview", "Settings › Themes › Liquid glass", "KeyColors"),
+             Item("The split toolbar fits a full style name or a tinted pencil button. Hold to read the style", "Keyboard › Split", "Keyboard"),
+             Item("AI adds Brief, Plan and Review to split and tabletop Chat. Customize with snippets named AI Brief, AI Plan or AI Review", "Keyboard › Split › AI", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AiText.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AiText.kt
+index 3f82494..f524154 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/AiText.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AiText.kt
+@@ -32,6 +32,13 @@ internal sealed interface AiExtraction {
+ 
+ /** Pure logic for Hex+ › AI Quick Fix & Rewrite: field eligibility and safe text-range selection. */
+ internal object AiText {
++    fun suffixEnd(offset: Int, start: Int, end: Int, text: CharSequence, original: String): Int? {
++        if (offset < 0 || start != end || original.isEmpty() || end !in original.length..text.length) return null
++        if (text.subSequence(end - original.length, end).toString() != original) return null
++        if (offset > Int.MAX_VALUE - end) return null
++        return offset + end
++    }
++
+     /** Maximum characters sent to the model in one tap. */
+     const val MAX_CHARS = 1000
+     /** How many characters before the cursor to read so paragraph/sentence boundaries are visible. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/GeminiApiFallback.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/GeminiApiFallback.kt
+index 42fe422..6a50a11 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/GeminiApiFallback.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/GeminiApiFallback.kt
+@@ -53,6 +53,8 @@ internal object GeminiApiFallback {
+         val root = runCatching { StrictJson.parse(body, maxDepth = 20) }.getOrNull() as? Json.Obj ?: return null
+         val candidates = root.members["candidates"] as? Json.Arr ?: return null
+         val first = candidates.items.firstOrNull() as? Json.Obj ?: return null
++        val reason = (first.members["finishReason"] as? Json.Str)?.value
++        if (reason != null && reason != "STOP") return null
+         val content = first.members["content"] as? Json.Obj ?: return null
+         val parts = content.members["parts"] as? Json.Arr ?: return null
+         val joined = buildString {
+@@ -66,13 +68,14 @@ internal object GeminiApiFallback {
+         return joined.takeIf { it.isNotEmpty() }
+     }
+ 
+-    fun run(action: AiAction, text: String, apiKey: String, endpoint: String = ENDPOINT): AiResult {
++    fun run(action: AiAction, text: String, apiKey: String, endpoint: String = ENDPOINT,
++        connect: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection }): AiResult {
+         val trimmedKey = apiKey.trim()
+         if (trimmedKey.isEmpty()) return AiResult.Error(ERROR_AUTH)
+         val payload = buildRequestBody(action, text).toByteArray(Charsets.UTF_8)
+         var connection: HttpURLConnection? = null
+         return try {
+-            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
++            connection = connect(endpoint).apply {
+                 requestMethod = "POST"
+                 connectTimeout = CONNECT_TIMEOUT_MS
+                 readTimeout = READ_TIMEOUT_MS
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 73344ab..47b3a64 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -712,8 +712,50 @@ class HexKeyboard : InputMethodService() {
+         nanoAi.cancel()
+     }
+ 
++    /** Explicit diagnostic uses a constant English sample and never touches the input connection. */
++    internal fun checkAi(cloud: Boolean, report: (String) -> Unit) {
++        if (aiBusy || !aiEligible()) return
++        val gen = ++aiGeneration
++        aiBusy = true
++        report(getString(if (cloud) R.string.hexplus_ai_gemini_running else R.string.hexplus_ai_checking))
++        view?.toolsChanged()
++        aiWorker.execute {
++            val lines = mutableListOf<String>()
++            val actions = if (cloud) listOf(AiAction.QuickFix) else AiAction.entries
++            for (action in actions) {
++                if (gen != aiGeneration || privateSession) break
++                val sample = if (action == AiAction.QuickFix) "She go to work yesterday." else
++                    "I wanted to ask if you could please send me the project update before the end of the day."
++                val result = if (cloud) {
++                    if (!feedback.aiGeminiFallback) break
++                    GeminiApiFallback.run(action, sample, feedback.aiGeminiApiKey)
++                } else runCatching { nanoAi.run(action, sample, "en") }.getOrElse { AiResult.Error() }
++                val status = when (result) {
++                    is AiResult.Success -> if (result.text == sample) R.string.hexplus_ai_same else R.string.hexplus_ai_ok
++                    is AiResult.Unavailable -> R.string.hexplus_ai_local_fail
++                    AiResult.Downloading -> R.string.hexplus_ai_pending
++                    is AiResult.Error -> when (result.message) {
++                        GeminiApiFallback.ERROR_AUTH -> R.string.hexplus_ai_gemini_auth
++                        GeminiApiFallback.ERROR_RATE_LIMIT -> R.string.hexplus_ai_gemini_rate_limit
++                        GeminiApiFallback.ERROR_REQUEST -> R.string.hexplus_ai_gemini_failed
++                        else -> R.string.hexplus_ai_retry
++                    }
++                }
++                lines.add((if (cloud) "Gemini API" else action.name) + " · " + getString(status))
++                val progress = lines.joinToString("\n")
++                main.post { if (gen == aiGeneration) report(progress) }
++            }
++            main.post {
++                if (gen == aiGeneration) {
++                    aiBusy = false
++                    view?.toolsChanged()
++                }
++            }
++        }
++    }
++
+     internal fun runAi(action: AiAction) {
+-        if (!PrivateSession.allowsAi(privateSession) || !aiEligible()) return
++        if (aiBusy || !PrivateSession.allowsAi(privateSession) || !aiEligible()) return
+         val ic = currentInputConnection ?: return
+         val selected = runCatching { ic.getSelectedText(0)?.toString() }.getOrNull()
+         val before = if (selected.isNullOrEmpty()) runCatching { ic.getTextBeforeCursor(AiText.READ_BEFORE, 0)?.toString() }.getOrNull() else null
+@@ -728,7 +770,8 @@ class HexKeyboard : InputMethodService() {
+         showAiProgress(getString(if (action == AiAction.QuickFix) R.string.hexplus_ai_fixing else R.string.hexplus_ai_rewriting))
+         view?.toolsChanged()
+         aiWorker.execute {
+-            val result = executeAi(action, target.core, language, gen)
++            if (gen != aiGeneration) return@execute
++            val result = runCatching { executeAi(action, target.core, language, gen) }.getOrElse { AiResult.Error() }
+             main.post { finishAi(gen, action, target, result) }
+         }
+     }
+@@ -767,7 +810,8 @@ class HexKeyboard : InputMethodService() {
+                 }
+             }
+             AiResult.Downloading -> showAiNote(getString(R.string.hexplus_ai_downloading_wait), AI_LONG_NOTE_MS)
+-            is AiResult.Unavailable -> showAiNote(getString(R.string.hexplus_ai_unavailable), AI_LONG_NOTE_MS)
++            is AiResult.Unavailable -> showAiNote(getString(if (feedback.aiGeminiFallback && feedback.aiGeminiApiKey.isBlank())
++                R.string.hexplus_ai_missing else R.string.hexplus_ai_unavailable), AI_LONG_NOTE_MS)
+             is AiResult.Error -> when (result.message) {
+                 "cancelled" -> Unit
+                 GeminiApiFallback.ERROR_AUTH -> showAiNote(getString(R.string.hexplus_ai_gemini_auth), AI_LONG_NOTE_MS)
+@@ -779,6 +823,20 @@ class HexKeyboard : InputMethodService() {
+         view?.toolsChanged()
+     }
+ 
++    /** Select the verified suffix first. A rejected commit must never erase the user's original. */
++    private fun replaceSuffix(ic: android.view.inputmethod.InputConnection, original: String, replacement: String): Boolean {
++        val near = ic.getSurroundingText(original.length, 0, 0) ?: return false
++        val end = AiText.suffixEnd(near.offset, near.selectionStart, near.selectionEnd, near.text, original) ?: return false
++        if (!ic.setSelection(end - original.length, end)) return false
++        if (ic.getSelectedText(0)?.toString() != original) {
++            ic.setSelection(end, end)
++            return false
++        }
++        if (ic.commitText(replacement, 1)) return true
++        ic.setSelection(end, end)
++        return false
++    }
++
+     private fun applyAiReplacement(target: AiExtraction.Ready, replacement: String): Boolean {
+         if (!aiEligible()) return false
+         val ic = currentInputConnection ?: return false
+@@ -793,7 +851,7 @@ class HexKeyboard : InputMethodService() {
+                 val selected = ic.getSelectedText(0)?.toString()
+                 val before = ic.getTextBeforeCursor(target.original.length, 0)?.toString()
+                 if (!selected.isNullOrEmpty() || before != target.original) false
+-                else ic.deleteSurroundingText(target.original.length, 0) && ic.commitText(replacement, 1)
++                else replaceSuffix(ic, target.original, replacement)
+             }
+         } catch (_: Throwable) {
+             false
+@@ -813,7 +871,7 @@ class HexKeyboard : InputMethodService() {
+             val selected = ic.getSelectedText(0)?.toString()
+             val before = ic.getTextBeforeCursor(replacement.length, 0)?.toString()
+             if (!selected.isNullOrEmpty() || before != replacement) false
+-            else ic.deleteSurroundingText(replacement.length, 0) && ic.commitText(original, 1)
++            else replaceSuffix(ic, replacement, original)
+         } catch (_: Throwable) {
+             false
+         } finally {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 4860149..5f44b45 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -144,6 +144,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                 // Labs › Keyboard › Clipboard history; never in a password field or Private session.
+                 if (ime.feedback.clipboardHistory && !ime.engine.secure && PrivateSession.allowsClipboardPreview(ime.privateSession))
+                     row(s(R.string.keyboard_menu_clipboard), s(R.string.keyboard_menu_arrow)) { clipboardPage(direct = false) }
++                if (ime.aiEligible()) row(s(R.string.hexplus_ai_button), s(R.string.keyboard_menu_arrow)) { aiPage(false) }
+                 // Hex+ › Photo picker: always reachable from the Hex menu in any non-password field.
+                 if (!ime.engine.secure)
+                     row(s(R.string.hexplus_action_photos), "") { close(); ime.pickPhoto() }
+@@ -226,6 +227,20 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+             Page.Clipboard -> clipboard.fill()
+             Page.CropScreenshot -> fillCropScreenshot()
+             Page.Ai -> {
++                val report = TextView(context).apply {
++                    setTextColor(inkColor)
++                    setPadding(dp(16),dp(8),dp(16),dp(8))
++                    accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
++                    text = s(R.string.hexplus_ai_test_detail) + "\n" + s(when {
++                        !ime.feedback.aiGeminiFallback -> R.string.hexplus_ai_off
++                        ime.feedback.aiGeminiApiKey.isBlank() -> R.string.hexplus_ai_missing
++                        else -> R.string.hexplus_ai_key_set
++                    })
++                }
++                body.addView(report)
++                row(s(R.string.hexplus_ai_test), "") { ime.checkAi(false) { report.text = it } }
++                if (ime.feedback.aiGeminiFallback && ime.feedback.aiGeminiApiKey.isNotBlank())
++                    row(s(R.string.hexplus_ai_check_cloud), s(R.string.hexplus_ai_cloud_sample)) { ime.checkAi(true) { report.text = it } }
+                 row(s(R.string.hexplus_ai_quick_fix), s(R.string.hexplus_ai_quick_fix_detail)) { close(); ime.runAi(AiAction.QuickFix) }
+                 row(s(R.string.hexplus_ai_shorter), s(R.string.hexplus_ai_rewrite)) { close(); ime.runAi(AiAction.Shorter) }
+                 row(s(R.string.hexplus_ai_formal), s(R.string.hexplus_ai_rewrite)) { close(); ime.runAi(AiAction.Formal) }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 50015f3..cf5fe32 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1140,4 +1140,18 @@
+     <string name="hexplus_frost_blur" translatable="false">Backdrop blur</string>
+     <string name="hexplus_frost_reset" translatable="false">Restore theme</string>
+     <string name="hexplus_frost_detail" translatable="false">Adjust the keyboard artwork behind the keys. Text and icons stay sharp.</string>
++    <string name="hexplus_ai_test" translatable="false">Test on-device AI</string>
++    <string name="hexplus_ai_test_detail" translatable="false">Sample only · may download models</string>
++    <string name="hexplus_ai_checking" translatable="false">Testing on-device AI…</string>
++    <string name="hexplus_ai_ok" translatable="false">Ready</string>
++    <string name="hexplus_ai_same" translatable="false">No change</string>
++    <string name="hexplus_ai_local_fail" translatable="false">Unavailable</string>
++    <string name="hexplus_ai_pending" translatable="false">Downloading</string>
++    <string name="hexplus_ai_retry" translatable="false">Retry</string>
++    <string name="hexplus_ai_off" translatable="false">Cloud fallback off</string>
++    <string name="hexplus_ai_missing" translatable="false">Gemini API key missing</string>
++    <string name="hexplus_ai_key_set" translatable="false">Cloud fallback configured</string>
++    <string name="hexplus_ai_check_cloud" translatable="false">Test Gemini API</string>
++    <string name="hexplus_ai_cloud_sample" translatable="false">Sends a sample only</string>
++    <string name="hexplus_ai_cloud_ready" translatable="false">Gemini API responded</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/GeminiApiFallbackTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/GeminiApiFallbackTest.kt
+index 3042c3d..fb01132 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/GeminiApiFallbackTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/GeminiApiFallbackTest.kt
+@@ -9,6 +9,36 @@ import org.junit.Assert.assertTrue
+ import org.junit.Test
+ 
+ class GeminiApiFallbackTest {
++    @Test fun suffixGuardKeepsTheRightEditorRange() {
++        assertEquals(42,AiText.suffixEnd(38,4,4,"xabc","abc"))
++        assertNull(AiText.suffixEnd(-1,4,4,"xabc","abc"))
++        assertNull(AiText.suffixEnd(38,0,4,"xabc","abc"))
++        assertNull(AiText.suffixEnd(38,4,4,"xabd","abc"))
++    }
++
++    @Test fun allModesExerciseTransportWithSyntheticData() {
++        val body = """{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Corrected."}]}}]}"""
++        fun send(action: AiAction, status: Int, response: String): AiResult {
++            val sink = java.io.ByteArrayOutputStream()
++            val result = GeminiApiFallback.run(action, "A test.", "fake") { endpoint ->
++                object : java.net.HttpURLConnection(java.net.URL(endpoint)) {
++                    override fun connect() {}
++                    override fun disconnect() {}
++                    override fun usingProxy() = false
++                    override fun getOutputStream() = sink
++                    override fun getResponseCode() = status
++                    override fun getInputStream() = response.byteInputStream()
++                }
++            }
++            assertTrue(sink.toString("UTF-8").contains("A test."))
++            return result
++        }
++        for (action in AiAction.entries) assertEquals(AiResult.Success("Corrected."),send(action,200,body))
++        assertEquals(AiResult.Error(GeminiApiFallback.ERROR_AUTH),send(AiAction.QuickFix,403,""))
++        assertEquals(AiResult.Error(GeminiApiFallback.ERROR_RATE_LIMIT),send(AiAction.Formal,429,""))
++        assertEquals(AiResult.Error(GeminiApiFallback.ERROR_REQUEST),send(AiAction.Shorter,200,body.replace("STOP","MAX_TOKENS")))
++    }
++
+     @Test fun fallbackOnlyRunsWhenNanoUnavailableAndOptedInWithKey() {
+         assertTrue(GeminiApiFallback.shouldFallback(AiResult.Unavailable(), enabled = true, apiKey = "AIza-test"))
+         assertFalse(GeminiApiFallback.shouldFallback(AiResult.Unavailable(), enabled = false, apiKey = "AIza-test"))
