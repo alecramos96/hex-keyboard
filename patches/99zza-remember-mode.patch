@@ -1,0 +1,171 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 4b41cde..91422f3 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -599,6 +599,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             // Hex+ › Split dictation stage: idle mic button and live visualizer in the split gap.
+                             Rule(); Toggle(stringResource(R.string.hexplus_split_dictation_stage), stringResource(R.string.hexplus_split_dictation_stage_detail),
+                                 splitDictationStage) { typing.splitDictationStage = it }
++                            Rule(); Toggle(stringResource(R.string.hexplus_remember_voice), stringResource(R.string.hexplus_remember_voice_detail),
++                                typing.rememberVoice, noteLines = Int.MAX_VALUE) { typing.rememberVoice = it }
+                             // Hex+ › Start in voice mode: open directly in voice mode for text fields.
+                             Rule(); Toggle(stringResource(R.string.hexplus_start_in_voice_mode), stringResource(R.string.hexplus_start_in_voice_mode_detail),
+                                 startInVoiceMode) { typing.startInVoiceMode = it }
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index a1e48b7..57a7dd9 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Voice and Keys remember your last choice across apps without starting the microphone", "Settings › Dictation › Remember last input mode", "Dictation"),
+             Item("The center console fits shorter landscape keyboards and supports two-thumb selection across both arrows", "Keyboard › Split", "Keyboard"),
+             Item("Check on-device AI and optional Gemini with sample text before editing your drafts", "Hex menu › AI Quick Fix and Rewrite", "Keyboard"),
+             Item("Tune transparency and blur per theme with a live keyboard preview", "Settings › Themes › Liquid glass", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 47b3a64..95365a7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -112,7 +112,7 @@ class HexKeyboard : InputMethodService() {
+     private fun barKind(subtype: InputMethodSubtype? = null): Boolean? = when {
+         voiceOnly(subtype) -> false
+         collapsed && collapsedByAuto -> if (VoiceModeMath.shouldAutoOpen(
+-            feedback.startInVoiceMode,
++            !privateSession,
+             engine.secure,
+             engine.learnsTyping,
+             currentInputEditorInfo?.inputType ?: 0,
+@@ -124,8 +124,9 @@ class HexKeyboard : InputMethodService() {
+     private fun opensCollapsed() = VoiceOnly.opensCollapsed(feedback.voiceBarFromMenu, feedback.voiceBarFirst) || feedback.startInVoiceMode
+     private fun resetCollapsedForNextShow() {
+         val labsFirst = VoiceOnly.opensCollapsed(feedback.voiceBarFromMenu, feedback.voiceBarFirst)
+-        collapsed = labsFirst || feedback.startInVoiceMode
+-        collapsedByAuto = !labsFirst && feedback.startInVoiceMode
++        val last = feedback.lastVoice
++        collapsed = VoiceModeMath.restoreVoice(last, feedback.startInVoiceMode, labsFirst)
++        collapsedByAuto = collapsed && (last != null || !labsFirst)
+     }
+     private lateinit var capture: MicCapture
+     /** The field dictations are spoken in, so a text only ever goes back into its own. */
+@@ -414,7 +415,8 @@ class HexKeyboard : InputMethodService() {
+         if (key == TypingPreferences.TOOLS_BETWEEN_WORDS) engine.keyboardToolsChanged()
+         if (key == TypingPreferences.VOICE_ONLY) modeChanged()
+         if (key == TypingPreferences.VOICE_BAR_FROM_MENU || key == TypingPreferences.VOICE_BAR_FIRST ||
+-            key == TypingPreferences.START_IN_VOICE_MODE) {
++            key == TypingPreferences.START_IN_VOICE_MODE || key == TypingPreferences.REMEMBER_VOICE) {
++            feedback.lastVoice = null
+             resetCollapsedForNextShow(); modeChanged(keepDictation = true)
+         }
+         if (key == TypingPreferences.VOICE_MODE_BUTTON) view?.toolsChanged()
+@@ -1094,6 +1096,8 @@ class HexKeyboard : InputMethodService() {
+             !typeChanged && attribute.packageName == fieldPackage && attribute.fieldId == fieldId &&
+             !FieldTyping.of(attribute.inputType, attribute.imeOptions).secure &&
+             (attribute.fieldId > 0 || (attribute.initialSelStart == engine.selectionStart && attribute.initialSelEnd == engine.selectionEnd))
++        if (!sameEditor && (!restarting || typeChanged || fieldPackage != attribute.packageName ||
++            fieldId != attribute.fieldId) && feedback.lastVoice != null) resetCollapsedForNextShow()
+         fieldPackage = attribute.packageName
+         // Hex+ › Quick style switch: a picked style lasts until another app's field opens (not on every restart).
+         styleOverride?.let { if (attribute.packageName != null && attribute.packageName != it.first) styleOverride = null }
+@@ -1491,6 +1495,7 @@ class HexKeyboard : InputMethodService() {
+      * field; the text, the cursor and the field stay, as does a dictation still transcribing. */
+     internal fun collapseKeys() {
+         if (!(feedback.voiceBarFromMenu || feedback.voiceModeButton || feedback.startInVoiceMode) || engine.secure) return
++        if (!privateSession && engine.learnsTyping && feedback.rememberVoice) feedback.lastVoice = true
+         collapsed = true
+         collapsedByAuto = false
+         modeChanged(keepDictation = true)
+@@ -1511,7 +1516,11 @@ class HexKeyboard : InputMethodService() {
+     }
+     /** The voice panel's Keyboard key: returns to the letter keyboard (or leaves the voice-only subtype). */
+     private fun showKeyboardFromVoice() {
+-        if (bar?.collapsed == true) { expandKeys(); return }
++        if (bar?.collapsed == true) {
++            if (!privateSession && engine.learnsTyping && feedback.rememberVoice) feedback.lastVoice = false
++            expandKeys()
++            return
++        }
+         cancelSpeech()
+         left = false
+         leaveVoiceOnly()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt
+index ca345b2..27a6be0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt
+@@ -92,6 +92,10 @@ internal object VoiceModeMath {
+     fun acceptsText(inputType: Int): Boolean = (inputType and TYPE_MASK_CLASS) == TYPE_CLASS_TEXT
+ 
+     /** Hex+ › Start in voice mode: auto-opens only in text fields that are neither password nor no-learning. */
++    fun restoreVoice(last: Boolean?, startup: Boolean, menuFirst: Boolean): Boolean =
++        last ?: (startup || menuFirst)
++
++
+     fun shouldAutoOpen(
+         startInVoiceMode: Boolean,
+         secure: Boolean,
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index b0f1839..32b6d08 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -408,6 +408,17 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         get() = prefs.getBoolean("hexPlusStyleSwitch", true)
+         set(value) { prefs.edit().putBoolean("hexPlusStyleSwitch", value).apply() }
+     /** Hex+ › Voice mode button: a toolbar button that swaps the keys for the voice panel. On by default. */
++    var rememberVoice: Boolean
++        get() = prefs.getBoolean(REMEMBER_VOICE, true)
++        set(value) { prefs.edit().putBoolean(REMEMBER_VOICE,value).remove(LAST_VOICE).apply() }
++    var lastVoice: Boolean?
++        get() = if (rememberVoice && prefs.contains(LAST_VOICE)) prefs.getBoolean(LAST_VOICE,false) else null
++        set(value) {
++            val edit = prefs.edit()
++            if (value == null || !rememberVoice) edit.remove(LAST_VOICE) else edit.putBoolean(LAST_VOICE,value)
++            edit.apply()
++        }
++
+     var voiceModeButton: Boolean
+         get() = prefs.getBoolean(VOICE_MODE_BUTTON, true)
+         set(value) { prefs.edit().putBoolean(VOICE_MODE_BUTTON, value).apply() }
+@@ -699,6 +710,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         const val VOICE_ONLY = "voiceOnly"
+         const val VOICE_BAR_FROM_MENU = "voiceBarFromMenu"
+         const val VOICE_BAR_FIRST = "voiceBarFirst"
++        const val REMEMBER_VOICE = "hexPlusRememberVoice"
++        private const val LAST_VOICE = "hexPlusLastVoice"
+         const val VOICE_MODE_BUTTON = "hexPlusVoiceModeButton"
+         const val START_IN_VOICE_MODE = "hexPlusStartInVoiceMode"
+         const val PHOTO_KEY = "hexPlusPhotoKey"
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index cf5fe32..c17104e 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1154,4 +1154,6 @@
+     <string name="hexplus_ai_check_cloud" translatable="false">Test Gemini API</string>
+     <string name="hexplus_ai_cloud_sample" translatable="false">Sends a sample only</string>
+     <string name="hexplus_ai_cloud_ready" translatable="false">Gemini API responded</string>
++    <string name="hexplus_remember_voice" translatable="false">Remember last input mode</string>
++    <string name="hexplus_remember_voice_detail" translatable="false">Keep Voice or Keys across apps until you switch again. Voice opens idle. Turn off to use your startup setting every time.</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceModeMathTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceModeMathTest.kt
+index 5bfcb95..29856d7 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceModeMathTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceModeMathTest.kt
+@@ -5,7 +5,19 @@ import org.junit.Assert.assertFalse
+ import org.junit.Assert.assertTrue
+ import org.junit.Test
+ 
++
+ class VoiceModeMathTest {
++    @Test fun explicitChoiceSurvivesTemporaryFieldsAndOverridesStartup() {
++        assertFalse(VoiceModeMath.restoreVoice(false, true, true))
++        assertTrue(VoiceModeMath.restoreVoice(null, true, false))
++        assertTrue(VoiceModeMath.restoreVoice(null, false, true))
++        assertFalse(VoiceModeMath.restoreVoice(null, false, false))
++        val voice = VoiceModeMath.restoreVoice(true, false, false)
++        assertFalse(VoiceModeMath.shouldAutoOpen(voice, true, true, 1))
++        assertFalse(VoiceModeMath.shouldAutoOpen(voice, false, false, 1))
++        assertFalse(VoiceModeMath.shouldAutoOpen(voice, false, true, 2))
++        assertTrue(VoiceModeMath.shouldAutoOpen(voice, false, true, 1))
++    }
+     @Test
+     fun barCountClampsAndScalesWithWidth() {
+         assertEquals(VoiceModeMath.MIN_BARS, VoiceModeMath.barCount(0f))
