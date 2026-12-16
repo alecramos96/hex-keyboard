@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zzb-chat-scroll — Swipe vertically in tabletop Chat to scroll above the hinge with optional Accessibility access. Settings › Keyboard › Hex+ tabletop scroll.
 - 2026-12-15, Astra: 99zza-remember-mode — Voice and Keys remember your last choice across apps without starting the microphone. Settings › Dictation › Remember last input mode.
 - 2026-12-15, Astra: 99zz-landscape-console — The center console fits shorter landscape keyboards and supports two-thumb selection across both arrows. Keyboard › Split.
 - 2026-12-15, Astra: 99zy-ai-check — Check on-device AI and optional Gemini with sample text before editing your drafts. Hex menu › AI Quick Fix and Rewrite.

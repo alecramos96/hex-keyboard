@@ -1,0 +1,224 @@
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 9f492d1..3a60091 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -61,6 +61,13 @@
+             </intent-filter>
+             <meta-data android:name="android.view.im" android:resource="@xml/input_method" />
+         </service>
++        <service android:name=".keyboard.TabletopScrollService" android:label="@string/hexplus_scroll_title"
++            android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
++            <intent-filter>
++                <action android:name="android.accessibilityservice.AccessibilityService" />
++            </intent-filter>
++            <meta-data android:name="android.accessibilityservice" android:resource="@xml/hexplus_tabletop_scroll" />
++        </service>
+         <!-- Labs › Dictate from Quick Settings. Off in the manifest: the Labs switch enables the tile service, so with the
+              lab off Android offers no Hex tile. The sheet is Hex's own (not exported), in a task of its own so it opens
+              over the app in front rather than bringing Hex forward, and kept out of Recents. -->
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 91422f3..af362b5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -679,6 +679,14 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 // Hex+ › Laptop mode: a big Hold to talk pad below the fold in tabletop.
+                                 Rule(); Toggle(stringResource(R.string.hexplus_laptop_mode), stringResource(R.string.hexplus_laptop_mode_detail),
+                                     laptopMode, noteLines = Int.MAX_VALUE) { typing.laptopMode = it; laptopMode = it }
++                                if (laptopMode) {
++                                    Rule()
++                                    Label(stringResource(R.string.hexplus_scroll_detail), muted = true, size = 13, lines = 10,
++                                        mod = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
++                                    Action(stringResource(R.string.hexplus_scroll_title)) {
++                                        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
++                                    }
++                                }
+                             }
+                         }
+                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 57a7dd9..662ea7e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Swipe vertically in tabletop Chat to scroll above the hinge with optional Accessibility access", "Settings › Keyboard › Hex+ tabletop scroll", "Keyboard"),
+             Item("Voice and Keys remember your last choice across apps without starting the microphone", "Settings › Dictation › Remember last input mode", "Dictation"),
+             Item("The center console fits shorter landscape keyboards and supports two-thumb selection across both arrows", "Keyboard › Split", "Keyboard"),
+             Item("Check on-device AI and optional Gemini with sample text before editing your drafts", "Hex menu › AI Quick Fix and Rewrite", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+index 4faa010..1e9f6b7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+@@ -161,18 +161,55 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+         var slide: CursorSlide? = null
+         var startX = 0f
+         var startY = 0f
++        var scrolling = false
++        var editing = false
++        var allowScroll = false
+         pad.setOnTouchListener { _,ev ->
+             when (ev.actionMasked) {
+-                MotionEvent.ACTION_DOWN -> { startX = ev.x; startY = ev.y; slide = ime.engine.cursorSlide() }
+-                MotionEvent.ACTION_POINTER_DOWN -> slide?.setSelecting(true)
++                MotionEvent.ACTION_DOWN -> {
++                    startX = ev.x
++                    startY = ev.y
++                    scrolling = false
++                    editing = false
++                    allowScroll = chat && !active && ime.previewAllowed && TabletopScrollService.ready
++                    slide = null
++                }
++                MotionEvent.ACTION_POINTER_DOWN -> {
++                    scrolling = false
++                    editing = true
++                    if (slide == null) slide = ime.engine.cursorSlide()
++                    slide?.setSelecting(true)
++                }
+                 MotionEvent.ACTION_MOVE -> {
++                    if (!editing && !scrolling) {
++                        val dy = kotlin.math.abs(ev.y - startY)
++                        val dx = kotlin.math.abs(ev.x - startX)
++                        if (maxOf(dx,dy) < dp(8)) return@setOnTouchListener true
++                        scrolling = allowScroll && dy > dx * 1.2f
++                        editing = !scrolling
++                        if (editing) slide = ime.engine.cursorSlide()
++                    }
++                    if (scrolling) {
++                        pad.translationY = ((ev.y-startY)*.04f).coerceIn(-gap.toFloat(),gap.toFloat())
++                        return@setOnTouchListener true
++                    }
+                     if (ev.pointerCount == 1 && kotlin.math.abs(ev.y-startY) > dp(30)) {
+                         ime.profileKey(if (ev.y < startY) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN)
+                         startY = ev.y; startX = ev.x
+                         slide = ime.engine.cursorSlide()
+                     } else slide?.moveTo(((ev.x-startX)/dp(10)).toInt())
+                 }
+-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> slide = null
++                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
++                    val dy = ev.y - startY
++                    if (scrolling && ev.actionMasked == MotionEvent.ACTION_UP && chat && ime.previewAllowed &&
++                        !active && ime.isInputViewShown && kotlin.math.abs(dy) >= dp(24)) {
++                        if (!TabletopScrollService.swipe(this,dy))
++                            Toast.makeText(context,R.string.hexplus_scroll_failed,Toast.LENGTH_SHORT).show()
++                    }
++                    pad.translationY = 0f
++                    slide = null
++                    scrolling = false
++                }
+             }
+             true
+         }
+@@ -209,6 +246,8 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+         cancel.visibility = if (active) VISIBLE else GONE
+         undo.visibility = if (!active && ime.feedback.undoHistory && !ime.privateSession) VISIBLE else GONE
+         redo.visibility = undo.visibility
++        pad.text = if (chat && TabletopScrollService.ready && !active) context.getString(R.string.hexplus_scroll_hint)
++            else context.getString(R.string.hexplus_desk_pad) + "\n\n←     •     →\n\n" + context.getString(R.string.hexplus_desk_help)
+         pad.visibility = if (wide || padOnly && !active) VISIBLE else GONE
+         transcript.visibility = if (!wide && padOnly && !active) GONE else VISIBLE
+         if (chat && !active) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopScrollService.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopScrollService.kt
+new file mode 100644
+index 0000000..816613d
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopScrollService.kt
+@@ -0,0 +1,52 @@
++package ly.anoma.hex.keyboard
++
++import android.accessibilityservice.AccessibilityService
++import android.accessibilityservice.GestureDescription
++import android.graphics.Path
++import android.view.View
++import android.view.accessibility.AccessibilityEvent
++
++/** No event subscription or window access. A single stroke is created only at the end of a user swipe. */
++internal class TabletopScrollService : AccessibilityService() {
++    override fun onServiceConnected() { connected = this }
++    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
++    override fun onInterrupt() = Unit
++    override fun onUnbind(intent: android.content.Intent?): Boolean {
++        if (connected === this) connected = null
++        return super.onUnbind(intent)
++    }
++    override fun onDestroy() {
++        if (connected === this) connected = null
++        super.onDestroy()
++    }
++    companion object {
++        private var connected: TabletopScrollService? = null
++        val ready get() = connected != null
++        fun swipe(deck: View, delta: Float): Boolean {
++            val service = connected ?: return false
++            if (!deck.isShown || !deck.isAttachedToWindow) return false
++            val root = deck.rootView
++            val top = IntArray(2).also { (deck.parent as? View ?: deck).getLocationOnScreen(it) }
++            val density = deck.resources.displayMetrics.density
++            val travel = ScrollStroke.plan(top[1].toFloat(), density, delta) ?: return false
++            val x = top[0] + (deck.parent as? View ?: deck).width * .58f
++            val line = Path().apply { moveTo(x, travel.from); lineTo(x, travel.to) }
++            val gesture = GestureDescription.Builder().setDisplayId(root.display?.displayId ?: return false)
++                .addStroke(GestureDescription.StrokeDescription(line,0L,280L)).build()
++            return runCatching { service.dispatchGesture(gesture, null, null) }.getOrDefault(false)
++        }
++    }
++}
++
++internal data class ScrollStroke(val from: Float, val to: Float) {
++    companion object {
++        fun plan(top: Float, density: Float, delta: Float): ScrollStroke? {
++            if (density <= 0f || top < 240 * density || kotlin.math.abs(delta) < 24 * density) return null
++            val lo = 78 * density
++            val hi = top - 84 * density
++            val middle = (lo + hi) / 2
++            val half = (delta * 1.4f).coerceIn(-(hi - lo) / 2, (hi - lo) / 2)
++            return ScrollStroke(middle - half, middle + half)
++        }
++    }
++}
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index c17104e..be7022e 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1156,4 +1156,9 @@
+     <string name="hexplus_ai_cloud_ready" translatable="false">Gemini API responded</string>
+     <string name="hexplus_remember_voice" translatable="false">Remember last input mode</string>
+     <string name="hexplus_remember_voice_detail" translatable="false">Keep Voice or Keys across apps until you switch again. Voice opens idle. Turn off to use your startup setting every time.</string>
++    <string name="hexplus_scroll_title" translatable="false">Hex+ tabletop scroll</string>
++    <string name="hexplus_scroll_detail" translatable="false">Optional. Enable Hex+ tabletop scroll in Android Accessibility. In tabletop Chat, swipe vertically on the trackpad and lift to scroll the area above the keyboard. Use only with one app above the hinge. No screen content is read.</string>
++    <string name="hexplus_scroll_service" translatable="false">Performs one vertical swipe above the keyboard when you swipe on the trackpad in tabletop Chat. Cannot read screen contents.</string>
++    <string name="hexplus_scroll_hint" translatable="false">Swipe up or down to scroll chat · drag sideways to edit · two fingers select</string>
++    <string name="hexplus_scroll_failed" translatable="false">Cannot scroll this view</string>
+ </resources>
+diff --git a/android/app/src/main/res/xml/hexplus_tabletop_scroll.xml b/android/app/src/main/res/xml/hexplus_tabletop_scroll.xml
+new file mode 100644
+index 0000000..e005f38
+--- /dev/null
++++ b/android/app/src/main/res/xml/hexplus_tabletop_scroll.xml
+@@ -0,0 +1,6 @@
++<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
++    android:description="@string/hexplus_scroll_service"
++    android:accessibilityFeedbackType="feedbackGeneric"
++    android:canRetrieveWindowContent="false"
++    android:canPerformGestures="true"
++    android:isAccessibilityTool="false" />
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+index a2c72b6..bb3fe4c 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+@@ -34,6 +34,14 @@ class DeskTest {
+         assertEquals(0x99123456.toInt(), Frost(75,12).tint(0xff123456.toInt(),false))
+         assertEquals(false, Frost().enabled)
+     }
++    @Test fun chatScrollRespectsToolbarComposerAndDirection() {
++        assertEquals(null, ScrollStroke.plan(400f,2f,120f))
++        assertEquals(null, ScrollStroke.plan(900f,2f,30f))
++        val up = ScrollStroke.plan(900f,2f,-1000f)!!
++        assertEquals(732f, up.from)
++        assertEquals(156f, up.to)
++        assertEquals(ScrollStroke(up.to, up.from), ScrollStroke.plan(900f,2f,1000f))
++    }
+     @Test fun extraSpaceStaysBelowCrease() {
+         assertEquals(180, TabletopPosture.deckExtra(200,220,380))
+         assertEquals(0, TabletopPosture.deckExtra(200,220,150))
