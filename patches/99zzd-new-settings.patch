@@ -1,0 +1,345 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/GlassControls.kt b/android/app/src/main/java/ly/anoma/hex/GlassControls.kt
+index 29192c8..201dbb6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/GlassControls.kt
++++ b/android/app/src/main/java/ly/anoma/hex/GlassControls.kt
+@@ -16,7 +16,7 @@ import ly.anoma.hex.keyboard.*
+     var open by remember { mutableStateOf(false) }
+     var draft by remember(color) { mutableStateOf(Frost.read(context,color)) }
+     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+-        Action(stringResource(R.string.hexplus_frost) + " · " + stringResource(color.label)) { open = !open }
++        Action("* " + stringResource(R.string.hexplus_frost) + " · " + stringResource(color.label)) { open = !open }
+         if (!open) return@Column
+         Label(stringResource(R.string.hexplus_frost_detail), muted = true, size = 13, lines = 3)
+         key(color,night,draft) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index af362b5..afd74ca 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -88,7 +88,7 @@ import ly.anoma.hex.words.WordsRows
+ import ly.anoma.hex.words.WordsStore
+ 
+ private enum class Page(val title: Int) {
+-    Home(R.string.app_name), Dictation(R.string.settings_dictation), Keyboard(R.string.settings_keyboard), Privacy(R.string.settings_privacy),
++    NewSettings(R.string.hexplus_new_controls), Home(R.string.app_name), Dictation(R.string.settings_dictation), Keyboard(R.string.settings_keyboard), Privacy(R.string.settings_privacy),
+     Labs(R.string.settings_labs),
+     Language(R.string.settings_dictation_language), Layout(R.string.settings_keyboard_layout), Height(R.string.settings_keyboard_height),
+     UnfoldedHeight(R.string.hexplus_unfolded_height), SplitWidth(R.string.hexplus_split_width),
+@@ -513,6 +513,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                 @Suppress("NAME_SHADOWING")
+                 val body: @Composable ColumnScope.(Page) -> Unit = { page -> when (page) {
+                     Page.Home -> {
++                        Card {
++                            Entry("* " + stringResource(R.string.hexplus_new_controls), stringResource(R.string.hexplus_controls_detail),
++                                action = { open(Page.NewSettings) })
++                        }
+                         // Hex+ › What's new: everything added, newest first, one tap from Home.
+                         Card {
+                             Entry(stringResource(R.string.hexplus_whats_new), stringResource(R.string.hexplus_whats_new_detail,
+@@ -583,10 +587,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             Rule(); Toggle(stringResource(R.string.dictation_end_with_period), stringResource(R.string.dictation_end_with_period_detail),
+                                 endWithPeriod) { speech.endWithPeriod = it }
+                             // Hex+ › Review before inserting dictation: opt-in confirmation with Insert, Retry and Discard.
+-                            Rule(); Toggle(stringResource(R.string.hexplus_dictation_review), stringResource(R.string.hexplus_dictation_review_detail),
++                            Rule(); Toggle("* " + stringResource(R.string.hexplus_dictation_review), stringResource(R.string.hexplus_dictation_review_detail),
+                                 reviewDictation) { speech.reviewBeforeInsert = it }
+                             // Hex+ › Hex dictation animation: pulsing hexagon emblem and honeycomb waveform while dictating.
+-                            Rule(); Toggle(stringResource(R.string.hexplus_dictation_animation), stringResource(R.string.hexplus_dictation_animation_detail),
++                            Rule(); Toggle("* " + stringResource(R.string.hexplus_dictation_animation), stringResource(R.string.hexplus_dictation_animation_detail),
+                                 hexDictationAnimation) { speech.hexDictationAnimation = it }
+                             if (hexDictationAnimation) {
+                                 Rule(); Entry(stringResource(R.string.hexplus_dictation_look),
+@@ -597,9 +601,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             Rule(); Entry(stringResource(R.string.hexplus_dictation_icon), value = stringResource(dictationIcon.label),
+                                 action = { open(Page.DictationIcons) })
+                             // Hex+ › Split dictation stage: idle mic button and live visualizer in the split gap.
+-                            Rule(); Toggle(stringResource(R.string.hexplus_split_dictation_stage), stringResource(R.string.hexplus_split_dictation_stage_detail),
++                            Rule(); Toggle("* " + stringResource(R.string.hexplus_split_dictation_stage), stringResource(R.string.hexplus_split_dictation_stage_detail),
+                                 splitDictationStage) { typing.splitDictationStage = it }
+-                            Rule(); Toggle(stringResource(R.string.hexplus_remember_voice), stringResource(R.string.hexplus_remember_voice_detail),
++                            Rule(); Toggle("* " + stringResource(R.string.hexplus_remember_voice), stringResource(R.string.hexplus_remember_voice_detail),
+                                 typing.rememberVoice, noteLines = Int.MAX_VALUE) { typing.rememberVoice = it }
+                             // Hex+ › Start in voice mode: open directly in voice mode for text fields.
+                             Rule(); Toggle(stringResource(R.string.hexplus_start_in_voice_mode), stringResource(R.string.hexplus_start_in_voice_mode_detail),
+@@ -673,17 +677,17 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 Rule(); Entry(stringResource(R.string.hexplus_split_width), stringResource(R.string.hexplus_split_width_detail),
+                                     value = stringResource(R.string.hexplus_split_width_dp, splitHalfDp), action = { open(Page.SplitWidth) })
+                                 // Hex+ › Tabletop posture: half open with the hinge across the inner screen, no key on the crease.
+-                                Rule(); Toggle(stringResource(R.string.hexplus_tabletop_posture), stringResource(R.string.hexplus_tabletop_posture_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_tabletop_posture), stringResource(R.string.hexplus_tabletop_posture_detail),
+                                     tabletopPosture) { typing.tabletopPosture = it }
+                                 TabletopPostureDebug(tabletopPosture)
+                                 // Hex+ › Laptop mode: a big Hold to talk pad below the fold in tabletop.
+-                                Rule(); Toggle(stringResource(R.string.hexplus_laptop_mode), stringResource(R.string.hexplus_laptop_mode_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_laptop_mode), stringResource(R.string.hexplus_laptop_mode_detail),
+                                     laptopMode, noteLines = Int.MAX_VALUE) { typing.laptopMode = it; laptopMode = it }
+                                 if (laptopMode) {
+                                     Rule()
+                                     Label(stringResource(R.string.hexplus_scroll_detail), muted = true, size = 13, lines = 10,
+                                         mod = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+-                                    Action(stringResource(R.string.hexplus_scroll_title)) {
++                                    Action("* " + stringResource(R.string.hexplus_scroll_title)) {
+                                         context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                     }
+                                 }
+@@ -763,34 +767,34 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 Rule(); Toggle(stringResource(R.string.hexplus_auto_profiles), stringResource(R.string.hexplus_auto_profiles_detail),
+                                     autoProfiles) { typing.autoProfiles = it; autoProfiles = it }
+                                 // Hex+ › Voice mode button, Photo button on keyboard, and Typing sounds.
+-                                Rule(); Toggle(stringResource(R.string.hexplus_voice_mode_button), stringResource(R.string.hexplus_voice_mode_button_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_voice_mode_button), stringResource(R.string.hexplus_voice_mode_button_detail),
+                                     voiceModeButton) { typing.voiceModeButton = it; voiceModeButton = it }
+-                                Rule(); Toggle(stringResource(R.string.hexplus_style_switch), stringResource(R.string.hexplus_style_switch_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_style_switch), stringResource(R.string.hexplus_style_switch_detail),
+                                     styleSwitch) { typing.styleSwitch = it; styleSwitch = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_photo_tool), stringResource(R.string.hexplus_photo_tool_detail),
+                                     photoTool) { typing.photoTool = it; photoTool = it }
+                                 // Hex+ › Text editing pad button and Emoji shortcodes.
+-                                Rule(); Toggle(stringResource(R.string.hexplus_glass_motion), stringResource(R.string.hexplus_glass_motion_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_glass_motion), stringResource(R.string.hexplus_glass_motion_detail),
+                                     glassMotion) { typing.glassMotion = it; glassMotion = it }
+-                                Rule(); Toggle(stringResource(R.string.hexplus_smart_typing), stringResource(R.string.hexplus_smart_typing_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_smart_typing), stringResource(R.string.hexplus_smart_typing_detail),
+                                     smartTyping) { typing.smartTyping = it; smartTyping = it }
+-                                Rule(); Toggle(stringResource(R.string.hexplus_voice_island), stringResource(R.string.hexplus_voice_island_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_voice_island), stringResource(R.string.hexplus_voice_island_detail),
+                                     voiceIsland) { typing.voiceIsland = it; voiceIsland = it }
+-                                Rule(); Toggle(stringResource(R.string.hexplus_voice_commands), stringResource(R.string.hexplus_voice_commands_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_voice_commands), stringResource(R.string.hexplus_voice_commands_detail),
+                                     voiceCommands) { typing.voiceCommands = it; voiceCommands = it }
+-                                Rule(); Toggle(stringResource(R.string.hexplus_fold_console), stringResource(R.string.hexplus_fold_console_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_fold_console), stringResource(R.string.hexplus_fold_console_detail),
+                                     foldConsole) { typing.foldConsole = it; foldConsole = it }
+-                                Rule(); Toggle(stringResource(R.string.hexplus_floating_keys), stringResource(R.string.hexplus_floating_keys_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_floating_keys), stringResource(R.string.hexplus_floating_keys_detail),
+                                     floatingKeys) { typing.floatingKeys = it; floatingKeys = it }
+-                                Rule(); Toggle(stringResource(R.string.hexplus_inline_math), stringResource(R.string.hexplus_inline_math_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_inline_math), stringResource(R.string.hexplus_inline_math_detail),
+                                     inlineMath) { typing.inlineMath = it; inlineMath = it }
+-                                Rule(); Toggle(stringResource(R.string.hexplus_smart_details), stringResource(R.string.hexplus_smart_details_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_smart_details), stringResource(R.string.hexplus_smart_details_detail),
+                                     smartDetails) { typing.smartDetails = it; smartDetails = it }
+-                                Rule(); Toggle(stringResource(R.string.hexplus_flick_hotkeys), stringResource(R.string.hexplus_flick_hotkeys_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_flick_hotkeys), stringResource(R.string.hexplus_flick_hotkeys_detail),
+                                     flickHotkeys) { typing.flickHotkeys = it; flickHotkeys = it }
+-                                Rule(); Toggle(stringResource(R.string.hexplus_command_wheel), stringResource(R.string.hexplus_command_wheel_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_command_wheel), stringResource(R.string.hexplus_command_wheel_detail),
+                                     commandWheel) { typing.commandWheel = it; commandWheel = it }
+-                                Rule(); Toggle(stringResource(R.string.hexplus_glyph_lights), stringResource(R.string.hexplus_glyph_lights_detail),
++                                Rule(); Toggle("* " + stringResource(R.string.hexplus_glyph_lights), stringResource(R.string.hexplus_glyph_lights_detail),
+                                     glyphLights) { typing.glyphLights = it; glyphLights = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_edit_tool), stringResource(R.string.hexplus_edit_tool_detail),
+                                     editTool) { typing.editTool = it; editTool = it }
+@@ -851,7 +855,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 mod = Modifier.padding(start = 16.dp).semantics { heading() })
+                             Card {
+                                 // Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano button in the strip.
+-                                Toggle(stringResource(R.string.hexplus_ai_button), stringResource(R.string.hexplus_ai_button_detail),
++                                Toggle("* " + stringResource(R.string.hexplus_ai_button), stringResource(R.string.hexplus_ai_button_detail),
+                                     aiQuickFix) { typing.aiQuickFix = it }
+                                 // Hex+ › Gemini API key fallback: opt-in, off by default; stored only on this phone.
+                                 Rule(); Toggle(stringResource(R.string.hexplus_gemini_fallback), stringResource(R.string.hexplus_gemini_fallback_detail),
+@@ -1158,7 +1162,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     keyboardTools) { typing.keyboardTools = it }
+                                 Rule()
+                                 // Hex+ › Labs › AI actions: off by default; gates the AI sparkle button on all toolbars.
+-                                Toggle(stringResource(R.string.hexplus_labs_ai_actions), stringResource(R.string.hexplus_labs_ai_actions_detail),
++                                Toggle("* " + stringResource(R.string.hexplus_labs_ai_actions), stringResource(R.string.hexplus_labs_ai_actions_detail),
+                                     aiActions, noteLines = Int.MAX_VALUE) { typing.aiActions = it }
+                                 Rule()
+                                 // Labs › Keyboard › Keyboard tools between words: needs Keyboard tools; off, the strip is as before.
+@@ -1228,7 +1232,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 Rule()
+                                 // Labs › Keyboard › Adaptive touch: off, the keys read the drawn centres and learn nothing;
+                                 // what was learned stays on the phone until Reset touch learning or Delete what Hex learned.
+-                                Toggle(stringResource(R.string.adaptive_touch), stringResource(R.string.adaptive_touch_detail),
++                                Toggle("* " + stringResource(R.string.adaptive_touch), stringResource(R.string.adaptive_touch_detail),
+                                     adaptiveTouch, noteLines = Int.MAX_VALUE) { typing.adaptiveTouch = it }
+                                 touchStatus?.let { (taps, active) ->
+                                     Label(if (active) stringResource(R.string.adaptive_touch_active) else stringResource(
+@@ -1395,7 +1399,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                         var pickedLight by remember(revision) { mutableStateOf(keyColor) }
+                         var pickedDark by remember(revision) { mutableStateOf(keyColorDark) }
+                         Card {
+-                            Toggle(stringResource(R.string.hexplus_themes_split), stringResource(R.string.hexplus_themes_split_detail),
++                            Toggle("* " + stringResource(R.string.hexplus_themes_split), stringResource(R.string.hexplus_themes_split_detail),
+                                 dayNight, noteLines = Int.MAX_VALUE) {
+                                 typing.dayNightColors = it; dayNight = it
+                                 if (!typing.keyColors) typing.keyColors = true
+@@ -1492,6 +1496,30 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                         }
+                     }
+                     Page.Sounds -> SoundSetPage(soundSet) { speech.soundSet = it }
++                    Page.NewSettings -> {
++                        NewSettings(typing, speech, revision)
++                        Card {
++                            Entry(stringResource(R.string.hexplus_controls_themes), action = {
++                                keyColorsFrom = Page.NewSettings; keyColorsDark = false; open(Page.KeyColors)
++                            }, titleLines = 2)
++                            Rule()
++                            ScreenProfiles(typing)
++                            Rule()
++                            Entry(stringResource(R.string.hexplus_letter_hotkeys), action = { open(Page.LetterHotkeys) })
++                            Rule()
++                            Entry(stringResource(R.string.hexplus_snippets), action = { open(Page.Snippets) })
++                            Rule()
++                            Entry(stringResource(R.string.hexplus_gemini_fallback),
++                                stringResource(R.string.hexplus_gemini_fallback_detail),
++                                value = stringResource(if (typing.aiGeminiFallback) R.string.keyboard_on else R.string.keyboard_off),
++                                action = { open(Page.Keyboard) }, noteLines = Int.MAX_VALUE)
++                            Rule()
++                            Entry("* " + stringResource(R.string.hexplus_scroll_title), stringResource(R.string.hexplus_scroll_detail),
++                                value = stringResource(if (ly.anoma.hex.keyboard.TabletopScrollService.ready) R.string.keyboard_on else R.string.keyboard_off),
++                                action = { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
++                                noteLines = Int.MAX_VALUE)
++                        }
++                    }
+                     Page.WhatsNew -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                         Label(stringResource(R.string.hexplus_whats_new_subtitle, keyboardName.displayName), muted = true, size = 14,
+                             lines = 2, mod = Modifier.padding(horizontal = 4.dp))
+diff --git a/android/app/src/main/java/ly/anoma/hex/NewSettings.kt b/android/app/src/main/java/ly/anoma/hex/NewSettings.kt
+new file mode 100644
+index 0000000..90a0c82
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/NewSettings.kt
+@@ -0,0 +1,64 @@
++package ly.anoma.hex
++
++import androidx.compose.runtime.*
++import androidx.compose.foundation.layout.*
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import ly.anoma.hex.speech.SpeechPreferences
++import ly.anoma.hex.typing.TypingPreferences
++
++private data class SwitchRow(val group: Int, val title: Int, val detail: Int, val on: Boolean,
++    val essential: Boolean, val change: (Boolean) -> Unit)
++
++@Composable internal fun NewSettings(typing: TypingPreferences, speech: SpeechPreferences, revision: Int) {
++    val switches = remember(revision) {
++        listOf(
++            SwitchRow(R.string.hexplus_controls_screen, R.string.hexplus_tabletop_posture, R.string.hexplus_tabletop_posture_detail, typing.tabletopPosture, true) { typing.tabletopPosture = it },
++            SwitchRow(R.string.hexplus_controls_screen, R.string.hexplus_laptop_mode, R.string.hexplus_laptop_mode_detail, typing.laptopMode, true) { typing.laptopMode = it },
++            SwitchRow(R.string.hexplus_controls_screen, R.string.hexplus_split_dictation_stage, R.string.hexplus_split_dictation_stage_detail, typing.splitDictationStage, true) { typing.splitDictationStage = it },
++            SwitchRow(R.string.hexplus_controls_screen, R.string.hexplus_fold_console, R.string.hexplus_fold_console_detail, typing.foldConsole, true) { typing.foldConsole = it },
++            SwitchRow(R.string.hexplus_controls_screen, R.string.hexplus_floating_keys, R.string.hexplus_floating_keys_detail, typing.floatingKeys, false) { typing.floatingKeys = it },
++            SwitchRow(R.string.hexplus_controls_speech, R.string.hexplus_voice_mode_button, R.string.hexplus_voice_mode_button_detail, typing.voiceModeButton, true) { typing.voiceModeButton = it },
++            SwitchRow(R.string.hexplus_controls_speech, R.string.hexplus_remember_voice, R.string.hexplus_remember_voice_detail, typing.rememberVoice, true) { typing.rememberVoice = it },
++            SwitchRow(R.string.hexplus_controls_speech, R.string.hexplus_dictation_review, R.string.hexplus_dictation_review_detail, speech.reviewBeforeInsert, false) { speech.reviewBeforeInsert = it },
++            SwitchRow(R.string.hexplus_controls_speech, R.string.hexplus_dictation_animation, R.string.hexplus_dictation_animation_detail, speech.hexDictationAnimation, true) { speech.hexDictationAnimation = it },
++            SwitchRow(R.string.hexplus_controls_speech, R.string.hexplus_voice_island, R.string.hexplus_voice_island_detail, typing.voiceIsland, false) { typing.voiceIsland = it },
++            SwitchRow(R.string.hexplus_controls_speech, R.string.hexplus_voice_commands, R.string.hexplus_voice_commands_detail, typing.voiceCommands, false) { typing.voiceCommands = it },
++            SwitchRow(R.string.hexplus_controls_speech, R.string.hexplus_style_switch, R.string.hexplus_style_switch_detail, typing.styleSwitch, false) { typing.styleSwitch = it },
++            SwitchRow(R.string.hexplus_controls_work, R.string.hexplus_smart_typing, R.string.hexplus_smart_typing_detail, typing.smartTyping, true) { typing.smartTyping = it },
++            SwitchRow(R.string.hexplus_controls_work, R.string.hexplus_inline_math, R.string.hexplus_inline_math_detail, typing.inlineMath, true) { typing.inlineMath = it },
++            SwitchRow(R.string.hexplus_controls_work, R.string.hexplus_smart_details, R.string.hexplus_smart_details_detail, typing.smartDetails, false) { typing.smartDetails = it },
++            SwitchRow(R.string.hexplus_controls_work, R.string.hexplus_flick_hotkeys, R.string.hexplus_flick_hotkeys_detail, typing.flickHotkeys, false) { typing.flickHotkeys = it },
++            SwitchRow(R.string.hexplus_controls_work, R.string.hexplus_command_wheel, R.string.hexplus_command_wheel_detail, typing.commandWheel, false) { typing.commandWheel = it },
++            SwitchRow(R.string.hexplus_controls_work, R.string.adaptive_touch, R.string.adaptive_touch_detail, typing.adaptiveTouch, false) { typing.adaptiveTouch = it },
++            SwitchRow(R.string.hexplus_controls_other, R.string.hexplus_glass_motion, R.string.hexplus_glass_motion_detail, typing.glassMotion, false) { typing.glassMotion = it },
++            SwitchRow(R.string.hexplus_controls_other, R.string.hexplus_glyph_lights, R.string.hexplus_glyph_lights_detail, typing.glyphLights, false) { typing.glyphLights = it },
++            SwitchRow(R.string.hexplus_controls_other, R.string.hexplus_labs_ai_actions, R.string.hexplus_labs_ai_actions_detail, typing.aiActions, false) { typing.aiActions = it },
++            SwitchRow(R.string.hexplus_controls_other, R.string.hexplus_ai_button, R.string.hexplus_ai_button_detail, typing.aiQuickFix, false) { typing.aiQuickFix = it },
++        )
++    }
++    Card {
++        Label(stringResource(R.string.hexplus_controls_count, switches.count { it.on }, switches.size),
++            mod = Modifier.padding(16.dp))
++        Label(stringResource(R.string.hexplus_controls_note), size = 13, muted = true, lines = 12,
++            mod = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
++        val missing = switches.filter { it.essential && !it.on }
++        if (missing.isNotEmpty()) Action(stringResource(R.string.hexplus_controls_apply)) {
++            missing.forEach { it.change(true) }
++        }
++    }
++    for ((title, items) in switches.groupBy { it.group }) {
++        Label(stringResource(title), muted = true, size = 14, mod = Modifier.padding(start = 16.dp, top = 8.dp))
++        Card {
++            for ((i, item) in items.withIndex()) {
++                if (i > 0) Rule()
++                Toggle("* " + stringResource(item.title), stringResource(item.detail), item.on,
++                    noteLines = Int.MAX_VALUE, change = item.change)
++            }
++        }
++    }
++    Label(stringResource(R.string.hexplus_controls_setup), muted = true, size = 14,
++        mod = Modifier.padding(start = 16.dp, top = 8.dp))
++    Label(stringResource(R.string.hexplus_controls_auto), size = 14, lines = 6, mod = Modifier.padding(horizontal = 16.dp))
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/ScreenProfiles.kt b/android/app/src/main/java/ly/anoma/hex/ScreenProfiles.kt
+index 46f0ab8..7a4a3d2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/ScreenProfiles.kt
++++ b/android/app/src/main/java/ly/anoma/hex/ScreenProfiles.kt
+@@ -14,7 +14,7 @@ import ly.anoma.hex.typing.UnfoldedWidth
+ @Composable internal fun ScreenProfiles(typing: TypingPreferences) {
+     var open by remember { mutableStateOf(false) }
+     Column(Modifier.padding(horizontal = 16.dp)) {
+-        Action(stringResource(R.string.hexplus_layout_profiles)) { open = !open }
++        Action("* " + stringResource(R.string.hexplus_layout_profiles)) { open = !open }
+         if (!open) return@Column
+         Label(stringResource(R.string.hexplus_layout_profiles_detail), size = 13, muted = true, lines = 3)
+         for (wide in listOf(false,true)) for (land in listOf(false,true)) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/ThemeStudio.kt b/android/app/src/main/java/ly/anoma/hex/ThemeStudio.kt
+index 12d09e7..57ac34d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/ThemeStudio.kt
++++ b/android/app/src/main/java/ly/anoma/hex/ThemeStudio.kt
+@@ -58,7 +58,7 @@ import kotlinx.coroutines.*
+         }
+     }
+     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+-        Action(stringResource(R.string.hexplus_studio)) { open = !open }
++        Action("* " + stringResource(R.string.hexplus_studio)) { open = !open }
+         if (!open) return@Column
+         Label(stringResource(R.string.hexplus_studio_detail), muted = true, size = 13, lines = 2)
+         Studio.options.forEachIndexed { i, choices ->
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index ae8fba2..8d911d1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Starred settings and one-tap Fold essentials are together on the home screen", "Settings › New settings", "NewSettings"),
+             Item("Review dictation in parts. Add more, undo the last chunk and insert the whole draft together", "Settings › Dictation › Review before inserting", "Dictation"),
+             Item("Swipe vertically in tabletop Chat to scroll above the hinge with optional Accessibility access", "Settings › Keyboard › Hex+ tabletop scroll", "Keyboard"),
+             Item("Voice and Keys remember your last choice across apps without starting the microphone", "Settings › Dictation › Remember last input mode", "Dictation"),
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index e0899c3..79bfebb 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -169,7 +169,7 @@
+     <string name="hexplus_paste_queue_paste" translatable="false">Paste next (%1$d left): %2$s</string>
+     <string name="hexplus_paste_queue_clear" translatable="false">Clear paste queue</string>
+     <string name="hexplus_dictation_review" translatable="false">Review before inserting</string>
+-    <string name="hexplus_dictation_review_detail" translatable="false">Show the completed transcript with Insert, Retry and Discard before inserting it</string>
++    <string name="hexplus_dictation_review_detail" translatable="false">Review from the keyboard, add more speech or undo the last part before inserting. Voice bar inserts directly.</string>
+     <string name="hexplus_dictation_animation" translatable="false">Hex dictation animation</string>
+     <string name="hexplus_dictation_animation_detail" translatable="false">Show the pulsing hexagon emblem and an animated waveform while dictating; stays still when animations are off</string>
+     <string name="hexplus_dictation_look" translatable="false">Animation style and colors</string>
+@@ -1064,7 +1064,7 @@
+     <string name="hexplus_studio_sound" translatable="false">Click</string>
+     <string name="hexplus_studio_haptics" translatable="false">Haptics</string>
+     <string name="hexplus_fold_console" translatable="false">Center console</string>
+-    <string name="hexplus_fold_console_detail" translatable="false">Edit, Write and Media tabs in wide split layouts. Tap arrows to step, drag to move, add a finger to select.</string>
++    <string name="hexplus_fold_console_detail" translatable="false">Edit, AI, Write and Media tabs in wide split layouts. Tap arrows to step, drag to move, add a finger to select.</string>
+     <string name="hexplus_console_clip" translatable="false">Clips</string>
+     <string name="hexplus_console_edit" translatable="false">Edit</string>
+     <string name="hexplus_console_play" translatable="false">Play or pause media</string>
+@@ -1163,4 +1163,16 @@
+     <string name="hexplus_scroll_failed" translatable="false">Cannot scroll this view</string>
+     <string name="hexplus_review_add" translatable="false">Add more</string>
+     <string name="hexplus_review_undo" translatable="false">Undo last</string>
++    <string name="hexplus_new_controls" translatable="false">New settings</string>
++    <string name="hexplus_controls_detail" translatable="false">Review starred switches and set up Fold essentials</string>
++    <string name="hexplus_controls_count" translatable="false">%1$d of %2$d switches on</string>
++    <string name="hexplus_controls_apply" translatable="false">Enable Fold essentials</string>
++    <string name="hexplus_controls_note" translatable="false">Turns on tabletop, laptop mode, the center console, the split dictation stage, Voice button, mode memory, animations, precision typing and calculator suggestions. Use Split layout and turn off Floating keyboard to see the console.</string>
++    <string name="hexplus_controls_setup" translatable="false">Set up separately</string>
++    <string name="hexplus_controls_themes" translatable="false">Theme Studio, light and dark themes, transparency and blur</string>
++    <string name="hexplus_controls_auto" translatable="false">Chat, trackpad and AI prompt templates are built in. Clip folders live in Clipboard. AI tests are in the Hex menu.</string>
++    <string name="hexplus_controls_work" translatable="false">Work and typing</string>
++    <string name="hexplus_controls_screen" translatable="false">Fold and layout</string>
++    <string name="hexplus_controls_speech" translatable="false">Voice and review</string>
++    <string name="hexplus_controls_other" translatable="false">Appearance and AI</string>
+ </resources>
