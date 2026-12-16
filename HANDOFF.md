@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zze-app-glass — Reveal apps through the keyboard with optional window blur and overlay mode. Settings › Themes › Liquid glass.
 - 2026-12-15, Astra: 99zzd-new-settings — Starred settings and one-tap Fold essentials are together on the home screen. Settings › New settings.
 - 2026-12-15, Astra: 99zzc-review-parts — Review dictation in parts. Add more, undo the last chunk and insert the whole draft together. Settings › Dictation › Review before inserting.
 - 2026-12-15, Astra: 99zzb-chat-scroll — Swipe vertically in tabletop Chat to scroll above the hinge with optional Accessibility access. Settings › Keyboard › Hex+ tabletop scroll.
