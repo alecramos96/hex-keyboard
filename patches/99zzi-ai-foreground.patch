@@ -1,0 +1,449 @@
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 3a60091..776959a 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -78,6 +78,9 @@
+                 <action android:name="android.service.quicksettings.action.QS_TILE" />
+             </intent-filter>
+         </service>
++        <activity android:name=".keyboard.AiRewriteActivity" android:exported="false" android:theme="@style/HexSheet"
++            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
++            android:taskAffinity="" android:excludeFromRecents="true" />
+         <activity android:name=".PhotoPickActivity" android:exported="false" android:theme="@style/HexSheet"
+             android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="false" />
+         <activity android:name=".QuickDictationActivity" android:exported="false" android:theme="@style/HexSheet"
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 1ed19fb..c5b394a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Quick Fix and Rewrite can finish model setup in a visible window and preview the result", "Hex menu › AI › Test on-device AI", "Keyboard"),
+             Item("Quiet speech adapts to low microphone levels for softer keyboard dictation", "Settings › Dictation › Quiet speech", "Dictation"),
+             Item("Keep the top half for your app with the toolbar below the hinge when space allows", "Settings › Keyboard › Toolbar below hinge", "Keyboard"),
+             Item("Chat scrolling starts inside the conversation in both directions. Older and Newer also scroll one step", "Tabletop › Chat", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AiRecovery.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AiRecovery.kt
+new file mode 100644
+index 0000000..61adbcc
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AiRecovery.kt
+@@ -0,0 +1,37 @@
++package ly.anoma.hex.keyboard
++
++internal data class AiField(val app: String, val id: Int, val start: Int, val end: Int)
++internal data class AiJob(val action: AiAction, val target: AiExtraction.Ready, val language: String?, val field: AiField)
++
++/** Main thread only. Never put editor contents in an Intent, saved state or clipboard. */
++internal class AiRecovery {
++    private var serial = 0L
++    private var pending: AiJob? = null
++    private var answer: AiResult.Success? = null
++
++    fun begin(job: AiJob?): Long {
++        pending = job
++        answer = null
++        return ++serial
++    }
++
++    fun current(token: Long) = serial == token
++    fun job(token: Long) = pending.takeIf { current(token) }
++
++    fun expire(token: Long) {
++        if (current(token)) begin(null)
++    }
++
++    fun approve(token: Long, result: AiResult.Success) {
++        if (current(token) && pending != null) answer = result
++    }
++
++    fun take(field: AiField): Pair<AiJob, AiResult.Success>? {
++        val result = answer ?: return null
++        val job = pending ?: return null
++        begin(null)
++        return if (field == job.field) job to result else null
++    }
++}
++
++internal val aiRecovery = AiRecovery()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AiRewriteActivity.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AiRewriteActivity.kt
+new file mode 100644
+index 0000000..aaac963
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AiRewriteActivity.kt
+@@ -0,0 +1,144 @@
++package ly.anoma.hex.keyboard
++
++import android.app.Activity
++import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
++import android.view.Gravity
++import android.view.View
++import android.view.WindowManager
++import android.widget.Button
++import android.widget.LinearLayout
++import android.widget.ScrollView
++import android.widget.TextView
++import java.util.concurrent.Executors
++import ly.anoma.hex.R
++
++/** Only opened by an explicit AI action when the IME cannot run Nano, or by Test on-device AI. */
++internal class AiRewriteActivity : Activity() {
++    private val token by lazy { intent.getLongExtra("request", -1) }
++    private val main = Handler(Looper.getMainLooper())
++    private val worker = Executors.newSingleThreadExecutor()
++    private val nano by lazy { NanoAi(applicationContext, foreground = true) }
++    private lateinit var status: TextView
++    private lateinit var retry: Button
++    private lateinit var applyButton: Button
++    private var approved = false
++    private var started = false
++
++    override fun onCreate(state: Bundle?) {
++        super.onCreate(state)
++        if (!aiRecovery.current(token)) { finish(); return }
++        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
++        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
++        val dp = resources.displayMetrics.density
++        val pad = (24 * dp).toInt()
++        val card = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(pad, pad, pad, pad)
++            background = android.graphics.drawable.GradientDrawable().apply {
++                setColor(getColor(R.color.page))
++                cornerRadius = 24 * dp
++            }
++        }
++        fun label(size: Float) = TextView(this).apply {
++            textSize = size
++            setTextColor(getColor(R.color.ink))
++            isSaveEnabled = false
++            setPadding(0, 0, 0, pad / 2)
++            card.addView(this)
++        }
++        label(21f).text = "Hex+  ·  " + (aiRecovery.job(token)?.action?.name ?: getString(R.string.hexplus_ai_test))
++        status = label(16f)
++        status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
++        fun button(title: String) = Button(this).apply {
++            text = title
++            setTextColor(getColor(R.color.ink))
++            setBackgroundColor(getColor(R.color.sheet))
++            card.addView(this)
++        }
++        applyButton = button("Apply to original text").apply { visibility = View.GONE }
++        retry = button(getString(R.string.hexplus_ai_retry)).apply {
++            visibility = View.GONE
++            setOnClickListener { runModel() }
++        }
++        button(getString(android.R.string.cancel)).setOnClickListener { finish() }
++        val scroll = ScrollView(this).apply {
++            setPadding(pad, pad * 2, pad, pad * 2)
++            addView(card)
++        }
++        setContentView(android.widget.FrameLayout(this).apply {
++            setBackgroundColor(0x77000000)
++            addView(scroll, android.widget.FrameLayout.LayoutParams(
++                resources.displayMetrics.widthPixels.coerceAtMost((540 * dp).toInt()), -2, Gravity.CENTER))
++        })
++        main.postDelayed({ finish() }, 600_000)
++    }
++
++    override fun onWindowFocusChanged(hasFocus: Boolean) {
++        super.onWindowFocusChanged(hasFocus)
++        if (hasFocus && !started && !isFinishing) {
++            started = true
++            runModel()
++        }
++    }
++
++    private fun runModel() {
++        val job = aiRecovery.job(token)
++        retry.visibility = View.GONE
++        status.setText(R.string.hexplus_ai_checking)
++        worker.execute {
++            val lines = mutableListOf<String>()
++            val actions = job?.let { listOf(it.action) } ?: AiAction.entries
++            for (action in actions) {
++                if (Thread.currentThread().isInterrupted) return@execute
++                val sample = if (action == AiAction.QuickFix) "She go to work yesterday."
++                    else "I wanted to ask if you could please send me the project update before the end of the day."
++                val prefix = lines.joinToString("") { it + "\n" } + action.name + " · "
++                fun progress(message: String) = main.post {
++                    if (!isDestroyed && !isFinishing) status.text = prefix + message
++                }
++                progress("Checking on-device AI…")
++                val result = nano.run(action, job?.target?.core ?: sample, job?.language ?: "en") {
++                    progress("Downloading model… Keep this window open. Hex+ will continue automatically.")
++                }
++                val message = when (result) {
++                    is AiResult.Success -> result.text
++                    is AiResult.Unavailable -> "AICore unavailable (${result.reason}). Check for Android AICore updates, connect to Wi-Fi and retry."
++                    AiResult.Downloading -> "Download still pending. Check Wi-Fi and free storage, then retry."
++                    is AiResult.Error -> "Could not complete the request (${result.message ?: "unknown"}). Try again."
++                }
++                lines.add(prefix + message)
++                progress(message)
++                if (job != null && result is AiResult.Success) {
++                    main.post {
++                        if (!isDestroyed && !isFinishing) {
++                            applyButton.visibility = View.VISIBLE
++                            applyButton.setOnClickListener {
++                                aiRecovery.approve(token, result)
++                                approved = true
++                                finish()
++                            }
++                        }
++                    }
++                    return@execute
++                }
++                if (result == AiResult.Downloading) break
++            }
++            main.post { if (!isDestroyed) retry.visibility = View.VISIBLE }
++        }
++    }
++
++    override fun onStop() {
++        super.onStop()
++        if (!isFinishing) finish()
++    }
++
++    override fun onDestroy() {
++        main.removeCallbacksAndMessages(null)
++        if (!approved) aiRecovery.expire(token)
++        worker.shutdownNow()
++        nano.close()
++        super.onDestroy()
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 95f6a15..e4e6c8c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -718,45 +718,47 @@ class HexKeyboard : InputMethodService() {
+     /** Explicit diagnostic uses a constant English sample and never touches the input connection. */
+     internal fun checkAi(cloud: Boolean, report: (String) -> Unit) {
+         if (aiBusy || !aiEligible()) return
++        if (!cloud) { openAiWindow(null); return }
++        if (!feedback.aiGeminiFallback) return
+         val gen = ++aiGeneration
+         aiBusy = true
+-        report(getString(if (cloud) R.string.hexplus_ai_gemini_running else R.string.hexplus_ai_checking))
++        report(getString(R.string.hexplus_ai_gemini_running))
+         view?.toolsChanged()
+         aiWorker.execute {
+-            val lines = mutableListOf<String>()
+-            val actions = if (cloud) listOf(AiAction.QuickFix) else AiAction.entries
+-            for (action in actions) {
+-                if (gen != aiGeneration || privateSession) break
+-                val sample = if (action == AiAction.QuickFix) "She go to work yesterday." else
+-                    "I wanted to ask if you could please send me the project update before the end of the day."
+-                val result = if (cloud) {
+-                    if (!feedback.aiGeminiFallback) break
+-                    GeminiApiFallback.run(action, sample, feedback.aiGeminiApiKey)
+-                } else runCatching { nanoAi.run(action, sample, "en") }.getOrElse { AiResult.Error() }
+-                val status = when (result) {
+-                    is AiResult.Success -> if (result.text == sample) R.string.hexplus_ai_same else R.string.hexplus_ai_ok
+-                    is AiResult.Unavailable -> R.string.hexplus_ai_local_fail
+-                    AiResult.Downloading -> R.string.hexplus_ai_pending
+-                    is AiResult.Error -> when (result.message) {
+-                        GeminiApiFallback.ERROR_AUTH -> R.string.hexplus_ai_gemini_auth
+-                        GeminiApiFallback.ERROR_RATE_LIMIT -> R.string.hexplus_ai_gemini_rate_limit
+-                        GeminiApiFallback.ERROR_REQUEST -> R.string.hexplus_ai_gemini_failed
+-                        else -> R.string.hexplus_ai_retry
+-                    }
+-                }
+-                lines.add((if (cloud) "Gemini API" else action.name) + " · " + getString(status))
+-                val progress = lines.joinToString("\n")
+-                main.post { if (gen == aiGeneration) report(progress) }
+-            }
++            if (gen != aiGeneration || privateSession || !feedback.aiGeminiFallback) return@execute
++            val result = GeminiApiFallback.run(AiAction.QuickFix, "She go to work yesterday.", feedback.aiGeminiApiKey)
+             main.post {
+                 if (gen == aiGeneration) {
+                     aiBusy = false
++                    val status = when {
++                        result is AiResult.Success -> R.string.hexplus_ai_cloud_ready
++                        result == AiResult.Error(GeminiApiFallback.ERROR_AUTH) -> R.string.hexplus_ai_gemini_auth
++                        result == AiResult.Error(GeminiApiFallback.ERROR_RATE_LIMIT) -> R.string.hexplus_ai_gemini_rate_limit
++                        else -> R.string.hexplus_ai_gemini_failed
++                    }
++                    report(getString(status))
+                     view?.toolsChanged()
+                 }
+             }
+         }
+     }
+ 
++    private fun aiField(): AiField? = currentInputEditorInfo?.let {
++        AiField(it.packageName ?: return null, it.fieldId, engine.selectionStart, engine.selectionEnd)
++    }
++
++    private fun openAiWindow(job: AiJob?) {
++        val token = aiRecovery.begin(job)
++        main.postDelayed({ aiRecovery.expire(token) }, 660_000)
++        runCatching {
++            startActivity(Intent(this, AiRewriteActivity::class.java)
++                .putExtra("request", token).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
++        }.onFailure {
++            aiRecovery.expire(token)
++            showAiNote(getString(R.string.hexplus_ai_failed), AI_NOTE_MS)
++        }
++    }
++
+     internal fun runAi(action: AiAction) {
+         if (aiBusy || !PrivateSession.allowsAi(privateSession) || !aiEligible()) return
+         val ic = currentInputConnection ?: return
+@@ -770,12 +772,22 @@ class HexKeyboard : InputMethodService() {
+         val gen = ++aiGeneration
+         aiBusy = true
+         val language = layoutLanguage.layoutCode
++        val field = aiField()
+         showAiProgress(getString(if (action == AiAction.QuickFix) R.string.hexplus_ai_fixing else R.string.hexplus_ai_rewriting))
+         view?.toolsChanged()
+         aiWorker.execute {
+             if (gen != aiGeneration) return@execute
+             val result = runCatching { executeAi(action, target.core, language, gen) }.getOrElse { AiResult.Error() }
+-            main.post { finishAi(gen, action, target, result) }
++            main.post {
++                if (gen != aiGeneration) return@post
++                if (field != null && field == aiField() && aiEligible() && viewing &&
++                    (result is AiResult.Unavailable || result == AiResult.Downloading || result == AiResult.Error("timeout"))) {
++                    aiBusy = false
++                    view?.notice(null)
++                    view?.toolsChanged()
++                    openAiWindow(AiJob(action, target, language, field))
++                } else finishAi(gen, action, target, result)
++            }
+         }
+     }
+ 
+@@ -1134,6 +1146,14 @@ class HexKeyboard : InputMethodService() {
+     }
+     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
+         super.onStartInputView(info, restarting)
++        aiField()?.let { aiRecovery.take(it) }?.let { (job, result) ->
++            val gen = aiGeneration
++            main.post {
++                if (gen == aiGeneration && aiEligible() && job.field == aiField() && !aiBusy) {
++                    finishAi(gen, job.action, job.target, result)
++                }
++            }
++        }
+         matchNavigationBar()
+         expireClips()
+         // A subtype or lab change may have arrived while no view existed: it shows the right one.
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/NanoAi.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/NanoAi.kt
+index 83caa8f..1fdad7d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/NanoAi.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/NanoAi.kt
+@@ -19,7 +19,7 @@ import java.util.concurrent.TimeoutException
+ /** Hex+ › AI Quick Fix & Rewrite: on-device Gemini Nano via ML Kit GenAI Proofreading & Rewriting APIs.
+  * Only ever invoked when the user taps an action in the AI menu; catches all failures so the keyboard never crashes
+  * if AICore rejects an IME or is unavailable on the device. */
+-internal class NanoAi(private val context: Context) {
++internal class NanoAi(private val context: Context, private val foreground: Boolean = false) {
+     private val lock = Any()
+     private var openClose: (() -> Unit)? = null
+     private var inFlight: ListenableFuture<*>? = null
+@@ -67,11 +67,12 @@ internal class NanoAi(private val context: Context) {
+         replaceClient(closer)
+         var keepOpenForDownload = false
+         try {
+-            val status = await(client.checkFeatureStatus(), STATUS_TIMEOUT_SEC) ?: FeatureStatus.UNAVAILABLE
++            val status = readyStatus(client::checkFeatureStatus, onDownloading)
+             when (status) {
+                 FeatureStatus.UNAVAILABLE -> return AiResult.Unavailable("status_unavailable")
+                 FeatureStatus.DOWNLOADING -> return AiResult.Downloading
+                 FeatureStatus.DOWNLOADABLE -> {
++                    if (!foreground) return AiResult.Downloading
+                     onDownloading()
+                     val downloaded = download(client::downloadFeature)
+                     if (downloaded != null) {
+@@ -106,11 +107,12 @@ internal class NanoAi(private val context: Context) {
+         replaceClient(closer)
+         var keepOpenForDownload = false
+         try {
+-            val status = await(client.checkFeatureStatus(), STATUS_TIMEOUT_SEC) ?: FeatureStatus.UNAVAILABLE
++            val status = readyStatus(client::checkFeatureStatus, onDownloading)
+             when (status) {
+                 FeatureStatus.UNAVAILABLE -> return AiResult.Unavailable("status_unavailable")
+                 FeatureStatus.DOWNLOADING -> return AiResult.Downloading
+                 FeatureStatus.DOWNLOADABLE -> {
++                    if (!foreground) return AiResult.Downloading
+                     onDownloading()
+                     val downloaded = download(client::downloadFeature)
+                     if (downloaded != null) {
+@@ -129,6 +131,19 @@ internal class NanoAi(private val context: Context) {
+         }
+     }
+ 
++    private fun readyStatus(check: () -> ListenableFuture<Int>, progress: () -> Unit): Int {
++        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(DOWNLOAD_WAIT_SEC)
++        var status = await(check(), STATUS_TIMEOUT_SEC) ?: FeatureStatus.UNAVAILABLE
++        if (foreground && status == FeatureStatus.DOWNLOADING) {
++            progress()
++            while (status == FeatureStatus.DOWNLOADING && System.nanoTime() < deadline) {
++                Thread.sleep(3000)
++                status = await(check(), STATUS_TIMEOUT_SEC) ?: FeatureStatus.UNAVAILABLE
++            }
++        }
++        return status
++    }
++
+     /** Triggers an on-device model download. Returns null when ready to run inference immediately,
+      * [AiResult.Downloading] if the download is still running past our wait window, or an error/unavailable result. */
+     private fun download(start: (DownloadCallback) -> ListenableFuture<Void>): AiResult? {
+@@ -205,7 +220,7 @@ internal class NanoAi(private val context: Context) {
+ 
+     private companion object {
+         const val STATUS_TIMEOUT_SEC = 10L
+-        const val DOWNLOAD_WAIT_SEC = 20L
++        const val DOWNLOAD_WAIT_SEC = 240L
+         const val INFERENCE_TIMEOUT_SEC = 30L
+     }
+ }
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/AiRecoveryTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/AiRecoveryTest.kt
+new file mode 100644
+index 0000000..0d26217
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/AiRecoveryTest.kt
+@@ -0,0 +1,37 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class AiRecoveryTest {
++    private val field = AiField("editor", 4, 2, 2)
++    private val job = AiJob(AiAction.QuickFix, AiExtraction.Ready("hi", "hi", "", "", false), "en", field)
++    private val answer = AiResult.Success("Hi")
++    private val store = AiRecovery()
++
++    @Test fun approvalIsSingleUse() {
++        val token = store.begin(job)
++        assertNull(store.take(field))
++        store.approve(token, answer)
++        assertEquals(job to answer, store.take(field))
++        assertNull(store.take(field))
++    }
++
++    @Test fun mismatchesDiscardApproval() {
++        for (other in listOf(field.copy(app = "other"), field.copy(id = 9), field.copy(start = 0))) {
++            store.approve(store.begin(job), answer)
++            assertNull(store.take(other))
++            assertNull(store.take(field))
++        }
++    }
++
++    @Test fun staleOrExpiredRequestsCannotApply() {
++        val old = store.begin(job)
++        val new = store.begin(job)
++        store.approve(old, answer)
++        assertNull(store.take(field))
++        store.expire(new)
++        store.approve(new, answer)
++        assertNull(store.take(field))
++    }
++}

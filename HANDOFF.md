@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zzi-ai-foreground — Quick Fix and Rewrite can finish model setup in a visible window and preview the result. Hex menu › AI › Test on-device AI.
 - 2026-12-15, Astra: 99zzh-quiet-speech — Quiet speech adapts to low microphone levels for softer keyboard dictation. Settings › Dictation › Quiet speech.
 - 2026-12-15, Astra: 99zzg-lower-toolbar — Keep the top half for your app with the toolbar below the hinge when space allows. Settings › Keyboard › Toolbar below hinge.
 - 2026-12-15, Astra: 99zzf-scroll-direction — Chat scrolling starts inside the conversation in both directions. Older and Newer also scroll one step. Tabletop › Chat.
