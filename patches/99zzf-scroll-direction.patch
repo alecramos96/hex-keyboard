@@ -1,0 +1,117 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 032f6a4..3af6c73 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Chat scrolling starts inside the conversation in both directions. Older and Newer also scroll one step", "Tabletop › Chat", "Keyboard"),
+             Item("Reveal apps through the keyboard with optional window blur and overlay mode", "Settings › Themes › Liquid glass", "KeyColors"),
+             Item("Starred settings and one-tap Fold essentials are together on the home screen", "Settings › New settings", "NewSettings"),
+             Item("Review dictation in parts. Add more, undo the last chunk and insert the whole draft together", "Settings › Dictation › Review before inserting", "Dictation"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+index 1e9f6b7..55ccba1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+@@ -85,6 +85,8 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+             button.setPadding(dp(14),0,dp(14),0)
+             row.addView(button, LinearLayout.LayoutParams(-2,-1).apply { marginEnd = gap })
+         }
++        tool(R.string.hexplus_older) { scrollPage(true) }
++        tool(R.string.hexplus_newer) { scrollPage(false) }
+         tool(R.string.hexplus_chat_lock) { ime.beginSpeech() }
+         tool(R.string.hexplus_chat_line) { ime.pasteCopied("\n") }
+         tool(R.string.hexplus_chat_list) { insertBlock("• ") }
+@@ -95,6 +97,12 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+             tool(id) { insertBlock(context.getString(id) + ": ") }
+         }
+     }
++    private fun scrollPage(older: Boolean) {
++        if (!TabletopScrollService.ready || !ime.isInputViewShown || !isShown) return
++        val dy = dp(240).toFloat() * if (older) 1 else -1
++        if (!TabletopScrollService.swipe(this,dy))
++            Toast.makeText(context,R.string.hexplus_scroll_failed,Toast.LENGTH_SHORT).show()
++    }
+     private fun insertBlock(block: String) {
+         val before = ime.currentInputConnection?.getTextBeforeCursor(1,0)
+         ime.pasteCopied(if (before.isNullOrEmpty() || before.last() == '\n') block else "\n$block")
+@@ -234,6 +242,8 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+         chatKey.background = plate(if (chat) accent.fill else tone)
+         chatKey.setTextColor(if (chat) accent.ink else ink)
+         chatKey.isSelected = chat
++        val toolRow = tools.getChildAt(0) as LinearLayout
++        for (i in 0..1) toolRow.getChildAt(i).visibility = if (TabletopScrollService.ready) VISIBLE else GONE
+         tools.visibility = if (chat && !active) VISIBLE else GONE
+         words.gravity = if (chat) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER
+         footer.getChildAt(3).contentDescription = context.getString(if (chat) R.string.hexplus_chat_line else R.string.hexplus_desk_enter)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopScrollService.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopScrollService.kt
+index 816613d..d71c0a2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopScrollService.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopScrollService.kt
+@@ -32,7 +32,7 @@ internal class TabletopScrollService : AccessibilityService() {
+             val x = top[0] + (deck.parent as? View ?: deck).width * .58f
+             val line = Path().apply { moveTo(x, travel.from); lineTo(x, travel.to) }
+             val gesture = GestureDescription.Builder().setDisplayId(root.display?.displayId ?: return false)
+-                .addStroke(GestureDescription.StrokeDescription(line,0L,280L)).build()
++                .addStroke(GestureDescription.StrokeDescription(line,0L,190L)).build()
+             return runCatching { service.dispatchGesture(gesture, null, null) }.getOrDefault(false)
+         }
+     }
+@@ -42,11 +42,13 @@ internal data class ScrollStroke(val from: Float, val to: Float) {
+     companion object {
+         fun plan(top: Float, density: Float, delta: Float): ScrollStroke? {
+             if (density <= 0f || top < 240 * density || kotlin.math.abs(delta) < 24 * density) return null
+-            val lo = 78 * density
+-            val hi = top - 84 * density
+-            val middle = (lo + hi) / 2
+-            val half = (delta * 1.4f).coerceIn(-(hi - lo) / 2, (hi - lo) / 2)
+-            return ScrollStroke(middle - half, middle + half)
++            // Both directions start inside the conversation. A drag starting on a fixed header
++            // or composer stays owned by that control even after it crosses the message list.
++            val lo = 64f * density
++            val hi = top - 72f * density
++            val anchor = top * .52f
++            val end = (anchor + delta * 1.85f).coerceIn(lo,hi)
++            return ScrollStroke(anchor, end)
+         }
+     }
+ }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 26cb554..6d0ecd0 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1178,4 +1178,6 @@
+     <string name="hexplus_reveal" translatable="false">Show app behind keyboard</string>
+     <string name="hexplus_overlay" translatable="false">Extend app under keys</string>
+     <string name="hexplus_overlay_detail" translatable="false">For apps that move content above the keyboard. May cover the input field. Turn off to restore normal spacing.</string>
++    <string name="hexplus_older" translatable="false">↑ Older</string>
++    <string name="hexplus_newer" translatable="false">↓ Newer</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+index 70e25e4..f5e2f84 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+@@ -38,9 +38,19 @@ class DeskTest {
+         assertEquals(null, ScrollStroke.plan(400f,2f,120f))
+         assertEquals(null, ScrollStroke.plan(900f,2f,30f))
+         val up = ScrollStroke.plan(900f,2f,-1000f)!!
+-        assertEquals(732f, up.from)
+-        assertEquals(156f, up.to)
+-        assertEquals(ScrollStroke(up.to, up.from), ScrollStroke.plan(900f,2f,1000f))
++        assertEquals(468f, up.from, .1f)
++        assertEquals(128f, up.to)
++        val down = ScrollStroke.plan(900f,2f,1000f)!!
++        assertEquals(up.from, down.from)
++        assertEquals(756f, down.to)
++        // At y=860 the header runs through 270 px and the composer begins around 750 px.
++        for (d in listOf(2f,2.125f,2.25f)) for (dy in listOf(60f,160f,450f,900f)) {
++            val older = ScrollStroke.plan(860f,d,dy)!!
++            val newer = ScrollStroke.plan(860f,d,-dy)!!
++            assertEquals(true,older.from in 271f..749f && older.to > older.from)
++            assertEquals(true,newer.from in 271f..749f && newer.to < newer.from)
++            assertEquals(older.from,newer.from)
++        }
+     }
+     @Test fun appGlassPreservesOldSettingsAndLimitsBlurToThePanel() {
+         assertEquals(Frost(45,12),Frost.decode(4512))
