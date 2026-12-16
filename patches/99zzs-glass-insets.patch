@@ -1,0 +1,71 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/GlassControls.kt b/android/app/src/main/java/ly/anoma/hex/GlassControls.kt
+index 4f716de..56b6c03 100644
+--- a/android/app/src/main/java/ly/anoma/hex/GlassControls.kt
++++ b/android/app/src/main/java/ly/anoma/hex/GlassControls.kt
+@@ -26,11 +26,7 @@ import ly.anoma.hex.keyboard.*
+         }
+         StepSlider(stringResource(R.string.hexplus_reveal), "${draft.reveal}%", draft.reveal,0,90,5,
+             change = { draft = draft.copy(reveal = it) }, done = { draft.save(context,color) })
+-        if (draft.reveal > 0) Toggle("* " + stringResource(R.string.hexplus_overlay), stringResource(R.string.hexplus_overlay_detail),
+-            draft.overlay, noteLines = Int.MAX_VALUE) {
+-            draft = draft.copy(overlay = it)
+-            draft.save(context,color)
+-        }
++        if (draft.reveal > 0) Label(stringResource(R.string.hexplus_overlay_detail), muted = true, size = 13, lines = 4)
+         StepSlider(stringResource(R.string.hexplus_frost_clear), "${draft.clear}%", draft.clear,0,75,5,
+             change = { draft = draft.copy(clear = it) }, done = { draft.save(context,color) })
+         StepSlider(stringResource(R.string.hexplus_frost_blur), "${draft.blur} dp", draft.blur,0,24,2,
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 859d44b..ffa1020 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Glass themes keep the message box above the keyboard, including themes saved with Extend app under keys", "Settings › Keyboard › Glass", "Keyboard"),
+             Item("Smart dictation now defaults to Turbo, downloads it automatically on unmetered networks and retries empty speech results locally", "Settings › Dictation › Automatic Turbo download", "Dictation"),
+             Item("Choose Smart, Precision, Whisper or AI prompt from the keyboard, with Private session available alongside", "Hex menu › Dictation mode", "Dictation"),
+             Item("Download Whisper Large V3 Turbo and choose Precision for offline dictation", "Settings › Dictation › Dictation mode", "Dictation"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index ea6aa70..df31f3a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -991,20 +991,9 @@ class HexKeyboard : InputMethodService() {
+         super.onComputeInsets(outInsets)
+         val keyboard = view ?: return
+         val floating = keyboard.parent?.parent as? FloatingKeys
+-        if (floating == null) {
+-            val glass = keyboard.paints.frost
+-            if (glass.overlay && glass.reveal > 0 && !engine.secure && !privateSession &&
+-                !keyboard.inTabletop && !compactShown && keyboard.height > 0 && keyboard.isShown) {
+-                // Keep the real touch boundary, even when the app receives zero resize insets.
+-                val pos = IntArray(2)
+-                keyboard.getLocationInWindow(pos)
+-                outInsets.touchableInsets = android.inputmethodservice.InputMethodService.Insets.TOUCHABLE_INSETS_REGION
+-                outInsets.touchableRegion.set(pos[0],pos[1],pos[0]+keyboard.width,pos[1]+keyboard.height)
+-                outInsets.contentTopInsets = keyboard.rootView.height
+-                outInsets.visibleTopInsets = keyboard.rootView.height
+-            }
+-            return
+-        }
++        // Glass affects paint only. Keep Android's measured docked IME insets, including for
++        // themes saved when Extend app under keys suppressed the editor's resize request.
++        if (floating == null) return
+         if (!floating.isShown || floating.width == 0) return
+         val panel = floating.panel
+         val position = IntArray(2)
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 41513b4..4667170 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1176,8 +1176,7 @@
+     <string name="hexplus_controls_speech" translatable="false">Voice and review</string>
+     <string name="hexplus_controls_other" translatable="false">Appearance and AI</string>
+     <string name="hexplus_reveal" translatable="false">Show app behind keyboard</string>
+-    <string name="hexplus_overlay" translatable="false">Extend app under keys</string>
+-    <string name="hexplus_overlay_detail" translatable="false">For apps that move content above the keyboard. May cover the input field. Turn off to restore normal spacing.</string>
++    <string name="hexplus_overlay_detail" translatable="false">Glass keeps the typing field above the keyboard. What shows through depends on the app background.</string>
+     <string name="hexplus_older" translatable="false">↑ Older</string>
+     <string name="hexplus_newer" translatable="false">↓ Newer</string>
+     <string name="hexplus_lower_strip" translatable="false">Toolbar below hinge</string>
