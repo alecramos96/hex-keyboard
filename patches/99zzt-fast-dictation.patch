@@ -1,0 +1,324 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/MainActivity.kt b/android/app/src/main/java/ly/anoma/hex/MainActivity.kt
+index e4fa751..6bc9990 100644
+--- a/android/app/src/main/java/ly/anoma/hex/MainActivity.kt
++++ b/android/app/src/main/java/ly/anoma/hex/MainActivity.kt
+@@ -177,6 +177,12 @@ class MainActivity : ComponentActivity() {
+     override fun onResume() {
+         super.onResume(); refresh(); Updates.appOpened(this)
+         // Labs › Pick the English model for this phone acts here, on a Hex screen, never from the keyboard.
++        // Start the smaller English download on a Hex screen only, and honor a previous manual opt-out.
++        if (speech.speechMode == SpeechMode.Smart && speech.spoken == DictationLanguage.English &&
++            !speech.fastEnglishOffByHand && noBackupFilesDir.usableSpace >= 500_000_000L && unmeteredNetwork(this) != null) {
++            if (!speech.fastEnglish) speech.fastEnglish = true
++            if (ModelStore.english.installed(this) == null) ModelStore.english.download(this)
++        }
+         if (speech.autoTurbo && speech.speechMode != SpeechMode.Standard &&
+             ModelStore.turbo.installed(this) == null && noBackupFilesDir.usableSpace >= 1_200_000_000L &&
+             unmeteredNetwork(this) != null) ModelStore.turbo.download(this)
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index ffa1020..ad0a845 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Smart dictation uses fast English first, skips heavy Turbo live previews and falls back automatically if processing runs long", "Settings › Dictation › Dictation mode", "Dictation"),
+             Item("Glass themes keep the message box above the keyboard, including themes saved with Extend app under keys", "Settings › Keyboard › Glass", "Keyboard"),
+             Item("Smart dictation now defaults to Turbo, downloads it automatically on unmetered networks and retries empty speech results locally", "Settings › Dictation › Automatic Turbo download", "Dictation"),
+             Item("Choose Smart, Precision, Whisper or AI prompt from the keyboard, with Private session available alongside", "Hex menu › Dictation mode", "Dictation"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt b/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
+index ccb41f5..d59b80d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
+@@ -148,7 +148,9 @@ internal class MicCapture(
+         @Volatile var previewEnabled = false
+         @Volatile var previewJob = 0L
+         var nextPreview = 24_000
+-        val job = jobs.incrementAndGet()
++        @Volatile var job = jobs.incrementAndGet()
++        @Volatile var slowed = false
++        var deadline: Runnable? = null
+         @Volatile var finish = false
+         @Volatile var cancelled = false
+         /** The keyboard's field went away: its notes aren't shown in the next one. */
+@@ -180,6 +182,8 @@ internal class MicCapture(
+         var stopSoundAt = 0L
+         var failed = false
+     }
++    // A phone that just missed the interactive target should not reload Turbo for every message.
++    @Volatile private var preferFastUntil = 0L
+     private val main = Handler(Looper.getMainLooper())
+     private val recorder = Executors.newSingleThreadExecutor { Thread(it, "Hex dictation") }
+     private val transcriber = Executors.newSingleThreadExecutor { Thread(it, "Hex transcription") }
+@@ -199,14 +203,18 @@ internal class MicCapture(
+      * microphone is opened with, so Android counts it for the app that asked (null: Hex's own). */
+     fun start(options: SpeechOptions, field: Int = 0, end: SpeechEnd? = null, audio: Context? = null) {
+         if (active != null) return
++        val englishAllowed = options.mode == SpeechMode.Smart && !SpeechPreferences(context).fastEnglishOffByHand
+         val routed = if (options.mode == SpeechMode.Smart) options.routed(
+-            ModelStore.english.installed(context) != null, ModelStore.turbo.installed(context) != null
++            englishAllowed && ModelStore.english.installed(context) != null,
++            android.os.SystemClock.elapsedRealtime() >= preferFastUntil && ModelStore.turbo.installed(context) != null
+         ) else options
+         val ticket = Ticket(routed, field, end, audio)
+         DictationSounds.prepare(context)?.let { ticket.sounds = true; ticket.guardMs = it; ticket.startPending = true }
+         ticket.quiet = place == DictationPlace.Keyboard &&
+             (options.mode == SpeechMode.Quiet || options.mode == SpeechMode.Smart || SpeechPreferences(context).quietSpeech)
+-        ticket.previewEnabled = caption != null && captionsEnabled()
++        // Leave the larger model free for the final pass. Running a full Turbo pass every
++        // 1.5 seconds holds the same worker that must finish the actual dictation.
++        ticket.previewEnabled = !routed.turbo && caption != null && captionsEnabled()
+         active = ticket
+         publish(SpeechPhase.Opening)
+         // The model loads while the person speaks, not after they let go.
+@@ -271,6 +279,10 @@ internal class MicCapture(
+         val ticket = active ?: return
+         if (ticket.tickAt == 0L) ticket.tickAt = System.nanoTime()
+         ticket.finish = true
++        if (place == DictationPlace.Keyboard && ticket.deadline == null) {
++            // Also bound waiting for the recorder to release the microphone.
++            armDeadline(ticket, 10_000L)
++        }
+         abortPreview(ticket)
+         publish(SpeechPhase.Transcribing)
+     }
+@@ -283,6 +295,7 @@ internal class MicCapture(
+             // Like the stop sound, only once the start sound has played.
+             if (ticket.sounds && ticket.startSounded) DictationSounds.play(SoundCue.Cancel)
+             ticket.cancelled = true
++            disarm(ticket)
+             abortPreview(ticket)
+             active = null
+             publish(current())
+@@ -303,9 +316,9 @@ internal class MicCapture(
+         // A recording counts once its start sound played, like the stop sound; a transcribing one already sounded both.
+         val discarded = active?.takeIf { it.startSounded } ?: queue.firstOrNull()
+         if (sound && discarded?.sounds == true) DictationSounds.play(SoundCue.Cancel)
+-        active?.let { it.cancelled = true; abortPreview(it) }
++        active?.let { it.cancelled = true; disarm(it); abortPreview(it) }
+         active = null
+-        queue.forEach { it.cancelled = true }
++        queue.forEach { it.cancelled = true; disarm(it) }
+         queue.clear()
+         decoding?.takeIf { it.cancelled }?.let { recognizer.abort(it.job) }
+         publish(SpeechPhase.Idle)
+@@ -313,6 +326,27 @@ internal class MicCapture(
+ 
+     fun close() { cancel(); recorder.shutdownNow(); transcriber.shutdownNow() }
+ 
++    private fun disarm(ticket: Ticket) {
++        ticket.deadline?.let { main.removeCallbacks(it) }
++        ticket.deadline = null
++    }
++
++    private fun armDeadline(ticket: Ticket, delay: Long) {
++        disarm(ticket)
++        val deadline = Runnable {
++            if (ticket.cancelled || ticket.done) return@Runnable
++            ticket.cancelled = true
++            if (active === ticket) active = null
++            queue.remove(ticket)
++            abortPreview(ticket)
++            if (decoding === ticket) recognizer.abort(ticket.job)
++            preferFastUntil = android.os.SystemClock.elapsedRealtime() + SpeechBudget.COOLDOWN
++            drain(if (ticket.left) null else "Dictation timed out. Try again.")
++        }
++        ticket.deadline = deadline
++        main.postDelayed(deadline, delay)
++    }
++
+     private fun current() = when {
+         active != null -> phase.takeIf { it == SpeechPhase.Opening || it == SpeechPhase.Listening } ?: SpeechPhase.Listening
+         queue.isNotEmpty() -> SpeechPhase.Transcribing
+@@ -329,10 +363,15 @@ internal class MicCapture(
+                          written: SpeechOptions? = null, failed: Boolean = false) = main.post {
+         if (active === ticket) active = null
+         if (ticket.cancelled) { publish(current()); return@post }
++        disarm(ticket)
+         ticket.done = true; ticket.note = note; ticket.text = text; ticket.heard = heard; ticket.written = written
+         ticket.failed = failed
+         if (ticket !in queue) queue.addLast(ticket)
+-        var shown: String? = null
++        drain(null)
++    }
++
++    private fun drain(note: String?) {
++        var shown: String? = note
+         while (queue.firstOrNull()?.done == true) {
+             val next = queue.removeFirst()
+             if (!next.left) shown = next.note ?: shown
+@@ -383,16 +422,39 @@ internal class MicCapture(
+         if (active === ticket) active = null
+         if (ticket.cancelled) { publish(current()); return@post }
+         queue.addLast(ticket)
++        if (place == DictationPlace.Keyboard) armDeadline(ticket, SpeechBudget.limit(count))
+         publish(current())
+         transcriber.execute {
+             // Set before the check: cancel() either sees it and stops the decode, or this sees the ticket cancelled.
+             decoding = ticket
+             try {
+                 if (ticket.cancelled) return@execute
+-                var heard = recognizer.decode(pcm, count, ticket.options, ticket.job)
+-                if (!ticket.cancelled && heard.text.isNullOrBlank() && ticket.options.mode == SpeechMode.Smart) {
+-                    val alternate = ticket.options.secondPass(ModelStore.english.installed(context) != null)
+-                    if (alternate != null && !ticket.cancelled) {
++                val optionsAtStart = ticket.options
++                val first = ticket.job
++                val smart = place == DictationPlace.Keyboard && optionsAtStart.mode == SpeechMode.Smart
++                val timeout = Runnable {
++                    if (decoding === ticket && !ticket.cancelled && ticket.job == first) {
++                        ticket.slowed = true
++                        preferFastUntil = android.os.SystemClock.elapsedRealtime() + SpeechBudget.COOLDOWN
++                        recognizer.abort(first)
++                    }
++                }
++                if (smart)
++                    main.postDelayed(timeout, SpeechBudget.firstPass(count))
++                var heard = try {
++                    recognizer.decode(pcm, count, optionsAtStart, first)
++                } catch (e: Exception) {
++                    if (!smart) throw e
++                    Heard(null)
++                } finally {
++                    main.removeCallbacks(timeout)
++                }
++                if (!ticket.cancelled && smart && (ticket.slowed || heard.text.isNullOrBlank())) {
++                    val alternate = optionsAtStart.secondPass(!SpeechPreferences(context).fastEnglishOffByHand && ModelStore.english.installed(context) != null)
++                    if (alternate != null) {
++                        // An abort applies to one job ID. Reusing it aborts the fallback too.
++                        ticket.job = jobs.incrementAndGet()
++                        if (ticket.cancelled) return@execute
+                         heard = recognizer.decode(pcm, count, alternate, ticket.job)
+                     }
+                 }
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+index 54d8591..051ccee 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+@@ -122,7 +122,7 @@ internal fun swipeUnreadableIn(pinned: Spoken?, spoken: DictationLanguage): Stri
+ 
+ internal enum class SpeechMode(val title: String, val detail: String) {
+     Standard("Standard", "Use your usual local speech model and Labs preferences."),
+-    Smart("Smart", "Automatically prefer Turbo for accuracy, boost quiet speech and retry empty results locally. Use installed alternatives when needed."),
++    Smart("Smart", "Fast English with Parakeet, Turbo for other languages and automatic local fallback when processing runs long."),
+     Precision("Precision", "Prefer Whisper Large V3 Turbo for every clip. Translation stays on standard Whisper."),
+     Quiet("Whisper", "Boost soft speech and prefer Turbo. Use close to the microphone in a quiet room."),
+     Prompt("AI prompt", "Prefer Turbo and add English recognition hints for AI tools and coding, alongside your vocabulary.");
+@@ -153,20 +153,21 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
+                                    val candidates: List<DictationLanguage> = emptyList(),
+                                    val turbo: Boolean = false,
+                                    val mode: SpeechMode = SpeechMode.Standard,
+-                                   val technical: Boolean = false) {
++                                   val technical: Boolean = false,
++                                   val bundledOnly: Boolean = false) {
+     /** Choose once before warmup, including for short utterances and live captions. */
+     fun routed(englishReady: Boolean, turboReady: Boolean): SpeechOptions {
+         if (translate || mode != SpeechMode.Smart) return this
+-        val fast = !turboReady && englishReady && spoken == DictationLanguage.English && candidates.size <= 1
+-        return copy(fastEnglish = fast, turbo = turboReady)
++        val english = spoken == DictationLanguage.English && candidates.size <= 1
++        return copy(fastEnglish = english && englishReady, turbo = !english && turboReady)
+     }
+ 
+     fun secondPass(englishReady: Boolean): SpeechOptions? {
+         if (translate || mode != SpeechMode.Smart) return null
+         val useEnglish = !fastEnglish && englishReady && spoken == DictationLanguage.English && candidates.size <= 1
+-        if (!turbo && !fastEnglish && !technical && !useEnglish) return null
++        if (!turbo && !fastEnglish && !technical && !useEnglish && bundledOnly) return null
+         // A single alternate decode, never recursive. Avoid repeating a prompt that produced no text.
+-        return copy(mode = SpeechMode.Standard, technical = false, turbo = false, fastEnglish = useEnglish)
++        return copy(mode = SpeechMode.Standard, technical = false, turbo = false, fastEnglish = useEnglish, bundledOnly = !fastEnglish && !useEnglish)
+     }
+ 
+     /** The languages the standard model may write in, [spoken] first. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/SpeechRouting.kt b/android/app/src/main/java/ly/anoma/hex/speech/SpeechRouting.kt
+index 7d58e45..c6cdf8d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/SpeechRouting.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/SpeechRouting.kt
+@@ -1,5 +1,12 @@
+ package ly.anoma.hex.speech
+ 
++/** 16 kHz mono. Give long messages more time than short replies. */
++internal object SpeechBudget {
++    const val COOLDOWN = 10 * 60 * 1000L
++    fun firstPass(samples: Int) = 4_000L + samples.coerceIn(0, 960_000) / 32
++    fun limit(samples: Int) = 18_000L + samples.coerceIn(0, 960_000) / 8
++}
++
+ /** The model a dictation runs on: today's ([Standard]) or Labs › Faster English dictation's ([English]). */
+ internal enum class Engine { Standard, English }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt b/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt
+index 35b1079..f2eec5d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt
+@@ -145,7 +145,7 @@ internal object SpeechModel {
+         val decoded = transcribe(engineFor(options), pcm, count, { abandoned == job },
+             english = { audio, n -> openEnglish(app) ?: decodeEnglish(app, audio, n, options.recognitionHints, job) },
+             standard = { audio, n -> decodeStandard(app, audio, n, options.languages.joinToString(",") { it.code }, options.translate,
+-                whisperPrompt(options.recognitionHints), job, options.turbo && !options.translate) })
++                whisperPrompt(options.recognitionHints), job, options.turbo && !options.translate, options.bundledOnly) })
+         val ended = System.nanoTime()
+         val started = if (decodeAt != 0L) decodeAt else ended
+         val processor = cpuMs().let { if (it < 0 || decodeCpu < 0) -1L else it - decodeCpu }
+@@ -194,8 +194,15 @@ internal object SpeechModel {
+         return model.index(word) >= 0 && (model.capitals?.percent(word) ?: -1) < 0 && model.spellings?.of(word) == null
+     }
+ 
+-    private fun decodeStandard(app: Context, pcm: ShortArray, count: Int, language: String, translate: Boolean, prompt: String?, job: Long, turbo: Boolean): String? {
+-        val small = load(app, turbo)
++    private fun decodeStandard(app: Context, pcm: ShortArray, count: Int, language: String, translate: Boolean, prompt: String?, job: Long, turbo: Boolean, bundledOnly: Boolean = false): String? {
++        val small = if (bundledOnly) {
++            if (loaded != "" || handle == 0L) {
++                unload()
++                freeEnglish()
++                open(app, null)
++            }
++            false
++        } else load(app, turbo)
+         ensurePool()
+         decodeStarts()
+         // whisper.cpp's timings belong to this decode only once one ran; with no model they are an earlier one's.
+diff --git a/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt b/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt
+index 3999ae8..b85cbc1 100644
+--- a/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt
+@@ -9,8 +9,9 @@ class SpeechModeTest {
+     @Test fun routesByQualityLanguageAndDownloads() {
+         val smart = SpeechMode.Smart.applyTo(base)
+         assertEquals(Engine.English, engineFor(smart.routed(true, false)))
+-        assertTrue(smart.routed(true, true).turbo)
+-        assertTrue(smart.routed(false, true).turbo)
++        assertTrue(smart.routed(true, true).fastEnglish)
++        assertFalse(smart.routed(false, true).turbo)
++        assertTrue(smart.routed(false, true).secondPass(false)!!.bundledOnly)
+         assertFalse(smart.routed(false, false).turbo)
+         val multi = smart.copy(candidates = listOf(DictationLanguage.English, DictationLanguage.Spanish))
+         assertTrue(multi.routed(true, true).turbo)
+@@ -18,13 +19,23 @@ class SpeechModeTest {
+         assertTrue(SpeechMode.Quiet.applyTo(base).turbo)
+     }
+ 
++    @Test fun timeoutsAllowAnIndependentFallbackForShortAndLongSpeech() {
++        assertEquals(4500L, SpeechBudget.firstPass(16000))
++        assertEquals(20000L, SpeechBudget.limit(16000))
++        assertEquals(34000L, SpeechBudget.firstPass(960000))
++        assertEquals(138000L, SpeechBudget.limit(Int.MAX_VALUE))
++        val slow = SpeechMode.Smart.applyTo(base).routed(false, true)
++        assertFalse(slow.secondPass(false)!!.turbo)
++        assertNull(slow.secondPass(false)!!.secondPass(true))
++    }
++
+     @Test fun automaticRetryIsLocalAndRunsAtMostOnce() {
+         val smart = SpeechMode.Smart.applyTo(base.copy(technical = true)).routed(true, true)
+-        assertTrue(smart.turbo)
++        assertTrue(smart.fastEnglish)
+         assertTrue("Claude" in smart.recognitionHints)
+         val retry = smart.secondPass(true)!!
+         assertFalse(retry.turbo)
+-        assertEquals(Engine.English, engineFor(retry))
++        assertEquals(Engine.Standard, engineFor(retry))
+         assertNull(retry.secondPass(true))
+         assertNull(smart.copy(translate = true).secondPass(true))
+         assertFalse(smart.copy(spoken = DictationLanguage.Spanish).secondPass(true)!!.fastEnglish)
