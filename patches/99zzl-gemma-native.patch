@@ -1,0 +1,68 @@
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 5447f25..5755b83 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -160,6 +160,12 @@ android {
+     // Labs › Diagnostics' speed-test clip ships only where the page does.
+     sourceSets["debug"].assets.srcDir("src/diagnostics/assets")
+     sourceSets["preview"].assets.srcDir("src/diagnostics/assets")
++    // Local Gemma runs on CPU only.
++    packaging.jniLibs.excludes += setOf(
++        "**/libLiteRtClGlAccelerator.so",
++        "**/x86_64/libLiteRt.so",
++        "**/x86_64/liblitertlm_jni.so",
++    )
+     packaging.resources.excludes += "DebugProbesKt.bin"
+     buildFeatures { compose = true; buildConfig = true }
+     // TypingModel.asset maps each typing file through openFd, which fails on a compressed asset (TypingAssetsTest).
+@@ -217,7 +223,7 @@ val verifyTypingModels by tasks.registering {
+ tasks.named("preBuild").configure { dependsOn(prepareSpeechModel, prepareDictationSounds, verifyInter, verifyTypingModels) }
+ // Every native library the APK ships, Hex's own and AndroidX's prebuilt ones, gets the check Hex's get when they are built
+ // (src/main/cpp/check-imports.cmake): no call that starts, replaces or traces a process or loads a shared object, and
+-// nothing exported but JNI entry points.
++// nothing exported but JNI entry points. Two pinned LiteRT binaries have a narrower per-symbol policy below.
+ tasks.matching { it.name.matches(Regex("merge(Debug|Release|Preview)NativeLibs")) }.configureEach {
+     val script = file("src/main/cpp/check-imports.cmake")
+     val cmake = android.sdkDirectory.resolve("cmake/3.22.1/bin/cmake")
+diff --git a/android/app/src/main/cpp/check-imports.cmake b/android/app/src/main/cpp/check-imports.cmake
+index e3ef62c..e5cab18 100644
+--- a/android/app/src/main/cpp/check-imports.cmake
++++ b/android/app/src/main/cpp/check-imports.cmake
+@@ -1,7 +1,27 @@
+ # Fails the build if a native library imports a call that starts, replaces or traces a process, or loads a shared
+ # object, or exports anything but JNI entry points.
++# Google's CPU runtime uses dlopen/prctl and exports its C API and linker sections.
++# Accept only the exact arm64 binaries from litertlm-android 0.12.0, even on upgrades.
++set(litert FALSE)
++get_filename_component(filename "${LIB}" NAME)
++if(filename STREQUAL "libLiteRt.so" OR filename STREQUAL "liblitertlm_jni.so")
++    file(SHA256 "${LIB}" digest)
++    if(filename STREQUAL "libLiteRt.so")
++        set(expected "011134b7559289f0ce4789e89bb7cf9adf51b9a2e342acf8b41a799767f25650")
++    else()
++        set(expected "51130bd4f5bc1778e0a5948deb0252c5b408b6be89e1e969d7cd5fb8758032d7")
++    endif()
++    if(NOT digest STREQUAL expected)
++        message(FATAL_ERROR "Unrecognized LiteRT binary: ${LIB}")
++    endif()
++    set(litert TRUE)
++endif()
++
+ execute_process(COMMAND "${NM}" -D --undefined-only "${LIB}" OUTPUT_VARIABLE imports COMMAND_ERROR_IS_FATAL ANY)
+ foreach(name fork execlp execve prctl dlopen system)
++    if(litert AND (name STREQUAL "prctl" OR name STREQUAL "dlopen"))
++        continue()
++    endif()
+     if(imports MATCHES " U ${name}(@|\n)")
+         message(FATAL_ERROR "${LIB} imports ${name}")
+     endif()
+@@ -10,6 +30,9 @@ execute_process(COMMAND "${NM}" -D --defined-only "${LIB}" OUTPUT_VARIABLE expor
+ string(REGEX REPLACE "\n$" "" exports "${exports}")
+ string(REPLACE "\n" ";" exports "${exports}")
+ foreach(line IN LISTS exports)
++    if(litert AND line MATCHES " (LiteRt|__start_|__stop_)[A-Za-z0-9_]+(@|$)")
++        continue()
++    endif()
+     if(NOT line MATCHES " (Java_[A-Za-z0-9_]+|JNI_OnLoad|JNI_OnUnload)(@|$)")
+         message(FATAL_ERROR "${LIB} exports more than JNI entry points: ${line}")
+     endif()
