@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zzo-dictation-restarts — Gemma handles restarted phrases and rejects changes to common English negatives. Settings › Dictation › Gemma dictation review.
 - 2026-12-15, Astra: 99zzn-gemma-dictation — Review likely dictation mistakes with offline Gemma and choose which version to insert. Settings › Dictation › Gemma dictation review.
 - 2026-12-15, Astra: 99zzm-expanded-tabletop — Tabletop opens expanded again. Collapse to the voice bar and tap Expand to return. Settings › Keyboard › Laptop mode.
 - 2026-12-15, Astra: 99zzl-gemma-native — Package CPU-only LiteRT with SHA-256 pins and scoped symbol checks for its two native libraries. Fixes Gemma and tabletop builds.
