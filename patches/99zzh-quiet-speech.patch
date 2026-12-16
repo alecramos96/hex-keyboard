@@ -1,0 +1,227 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 166bd07..45c0a51 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -586,6 +586,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 spokenPunctuation) { speech.spokenPunctuation = it }
+                             Rule(); Toggle(stringResource(R.string.dictation_end_with_period), stringResource(R.string.dictation_end_with_period_detail),
+                                 endWithPeriod) { speech.endWithPeriod = it }
++                            Rule(); Toggle("* " + stringResource(R.string.hexplus_quiet_speech), stringResource(R.string.hexplus_quiet_speech_detail),
++                                speech.quietSpeech, noteLines = Int.MAX_VALUE) { speech.quietSpeech = it }
+                             // Hex+ › Review before inserting dictation: opt-in confirmation with Insert, Retry and Discard.
+                             Rule(); Toggle("* " + stringResource(R.string.hexplus_dictation_review), stringResource(R.string.hexplus_dictation_review_detail),
+                                 reviewDictation) { speech.reviewBeforeInsert = it }
+diff --git a/android/app/src/main/java/ly/anoma/hex/NewSettings.kt b/android/app/src/main/java/ly/anoma/hex/NewSettings.kt
+index 490af10..a596dba 100644
+--- a/android/app/src/main/java/ly/anoma/hex/NewSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/NewSettings.kt
+@@ -22,6 +22,7 @@ private data class SwitchRow(val group: Int, val title: Int, val detail: Int, va
+             SwitchRow(R.string.hexplus_controls_screen, R.string.hexplus_floating_keys, R.string.hexplus_floating_keys_detail, typing.floatingKeys, false) { typing.floatingKeys = it },
+             SwitchRow(R.string.hexplus_controls_speech, R.string.hexplus_voice_mode_button, R.string.hexplus_voice_mode_button_detail, typing.voiceModeButton, true) { typing.voiceModeButton = it },
+             SwitchRow(R.string.hexplus_controls_speech, R.string.hexplus_remember_voice, R.string.hexplus_remember_voice_detail, typing.rememberVoice, true) { typing.rememberVoice = it },
++            SwitchRow(R.string.hexplus_controls_speech, R.string.hexplus_quiet_speech, R.string.hexplus_quiet_speech_detail, speech.quietSpeech, false) { speech.quietSpeech = it },
+             SwitchRow(R.string.hexplus_controls_speech, R.string.hexplus_dictation_review, R.string.hexplus_dictation_review_detail, speech.reviewBeforeInsert, false) { speech.reviewBeforeInsert = it },
+             SwitchRow(R.string.hexplus_controls_speech, R.string.hexplus_dictation_animation, R.string.hexplus_dictation_animation_detail, speech.hexDictationAnimation, true) { speech.hexDictationAnimation = it },
+             SwitchRow(R.string.hexplus_controls_speech, R.string.hexplus_voice_island, R.string.hexplus_voice_island_detail, typing.voiceIsland, false) { typing.voiceIsland = it },
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index be2e9ce..1ed19fb 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Quiet speech adapts to low microphone levels for softer keyboard dictation", "Settings › Dictation › Quiet speech", "Dictation"),
+             Item("Keep the top half for your app with the toolbar below the hinge when space allows", "Settings › Keyboard › Toolbar below hinge", "Keyboard"),
+             Item("Chat scrolling starts inside the conversation in both directions. Older and Newer also scroll one step", "Tabletop › Chat", "Keyboard"),
+             Item("Reveal apps through the keyboard with optional window blur and overlay mode", "Settings › Themes › Liquid glass", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt b/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
+index 58e9efc..187c86e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
+@@ -144,6 +144,7 @@ internal class MicCapture(
+     private val speaking: () -> Unit = {},
+ ) {
+     private class Ticket(@Volatile var options: SpeechOptions, val field: Int, val end: SpeechEnd?, val audio: Context?) {
++        var quiet = false
+         @Volatile var previewEnabled = false
+         @Volatile var previewJob = 0L
+         var nextPreview = 24_000
+@@ -200,6 +201,7 @@ internal class MicCapture(
+         if (active != null) return
+         val ticket = Ticket(options, field, end, audio)
+         DictationSounds.prepare(context)?.let { ticket.sounds = true; ticket.guardMs = it; ticket.startPending = true }
++        ticket.quiet = place == DictationPlace.Keyboard && SpeechPreferences(context).quietSpeech
+         ticket.previewEnabled = caption != null && captionsEnabled()
+         active = ticket
+         publish(SpeechPhase.Opening)
+@@ -245,6 +247,7 @@ internal class MicCapture(
+         transcriber.execute {
+             try {
+                 if (ticket.cancelled || ticket.finish || options !== ticket.options) return@execute
++                if (ticket.quiet) QuietSpeech.boost(clip,clip.size)
+                 val words = recognizer.decode(clip, clip.size, options, job).text?.trim().orEmpty()
+                 if (words.isNotEmpty()) main.post {
+                     if (active === ticket && !ticket.cancelled && !ticket.finish && !ticket.left &&
+@@ -409,6 +412,7 @@ internal class MicCapture(
+     private fun record(ticket: Ticket) {
+         if (ticket.cancelled) return
+         val rate = 16_000
++        val soft = if (ticket.quiet) QuietSpeech() else null
+         val block = rate / 25
+         val minBuffer = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+         check(minBuffer > 0)
+@@ -492,10 +496,11 @@ internal class MicCapture(
+                 var energy = 0.0
+                 for (i in count until count + n) energy += pcm[i].toDouble() * pcm[i]
+                 val rms = sqrt(energy / n) / 32768.0
+-                if (rms > .004) voiced += n
+-                edges.block(count, n, rms > .004)
++                val voice = soft?.voiced(rms) ?: (rms > .004)
++                if (voice) voiced += n
++                edges.block(count, n, voice)
+                 count += n
+-                if (rms > .004 && ticket.previewEnabled) preview(ticket, pcm, count)
++                if (voice && ticket.previewEnabled && (soft == null || edges.first >= 0)) preview(ticket, pcm, count)
+                 val end = ticket.end
+                 if (end != null) {
+                     if (!spoke && edges.first >= 0) {
+@@ -508,7 +513,7 @@ internal class MicCapture(
+                 val now = SystemClock.elapsedRealtime()
+                 if (now - lastUpdate >= 75) {
+                     lastUpdate = now
+-                    main.post { if (active === ticket && phase == SpeechPhase.Listening) meter(rms.toFloat()) }
++                    main.post { if (active === ticket && phase == SpeechPhase.Listening) meter(if (soft == null) rms.toFloat() else (rms * 4).coerceAtMost(1.0).toFloat()) }
+                 }
+             }
+         } finally {
+@@ -537,7 +542,7 @@ internal class MicCapture(
+             complete(ticket, MIC_MUTED_NOTE, failed = true)
+             return
+         }
+-        if (voiced < rate / 10 || count < rate / 4) {
++        if (voiced < rate / 10 || count < rate / 4 || (soft != null && edges.first < 0)) {
+             complete(ticket, "No speech heard")
+             return
+         }
+@@ -547,6 +552,7 @@ internal class MicCapture(
+         val padded = maxOf(kept, rate + rate / 10)
+         val trimmed = ShortArray(padded)
+         pcm.copyInto(trimmed, 0, span.first, span.last + 1)
++        if (soft != null) QuietSpeech.boost(trimmed, kept)
+         transcribe(ticket, trimmed, padded, if (count == pcm.size) "Stopped at 1 minute" else null)
+     }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/QuietSpeech.kt b/android/app/src/main/java/ly/anoma/hex/speech/QuietSpeech.kt
+new file mode 100644
+index 0000000..0803c00
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/speech/QuietSpeech.kt
+@@ -0,0 +1,41 @@
++package ly.anoma.hex.speech
++
++import kotlin.math.abs
++import kotlin.math.roundToInt
++import kotlin.math.sqrt
++
++/** Per-recording estimate of the quiet end of the last 1.6 seconds of 40 ms blocks. */
++internal class QuietSpeech {
++    private val recent = DoubleArray(40)
++    private val sorted = DoubleArray(recent.size)
++    private var count = 0
++
++    fun voiced(rms: Double): Boolean {
++        if (rms <= 0.0) return false // Ignore the intentionally muted start cue.
++        recent[count++ % recent.size] = rms
++        val n = minOf(count,recent.size)
++        recent.copyInto(sorted,0,0,n)
++        java.util.Arrays.sort(sorted,0,n)
++        val noise = sorted[(n - 1) / 5]
++        val threshold = (noise * 1.65).coerceIn(.0008,.004)
++        return rms > threshold
++    }
++
++    companion object {
++        /** One gain for the whole utterance, preserving relative levels and leaving peak headroom. */
++        fun boost(pcm: ShortArray, kept: Int) {
++            if (kept <= 0) return
++            var peak = 0
++            var energy = 0.0
++            for (i in 0 until kept) {
++                val value = pcm[i].toInt()
++                peak = maxOf(peak,abs(value))
++                energy += value.toDouble() * value
++            }
++            if (peak == 0) return
++            val gain = minOf(8.0, 28000.0 / peak, 1000.0 / sqrt(energy / kept))
++            if (gain <= 1.0) return
++            for (i in 0 until kept) pcm[i] = (pcm[i] * gain).roundToInt().toShort()
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+index 0bece4b..b0389f0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+@@ -220,6 +220,10 @@ internal class SpeechPreferences(private val context: Context) {
+     var endWithPeriod: Boolean
+         get() = prefs.getBoolean("endWithPeriod", true)
+         set(value) { prefs.edit().putBoolean("endWithPeriod", value).apply() }
++    var quietSpeech: Boolean
++        get() = prefs.getBoolean("hexPlusQuietSpeech",false)
++        set(value) { prefs.edit().putBoolean("hexPlusQuietSpeech",value).apply() }
++
+     /** Hex+ › Review before inserting dictation: show Insert, Retry and Discard before committing transcript. Off by default. */
+     var reviewBeforeInsert: Boolean
+         get() = prefs.getBoolean("hexPlusReviewDictation", false)
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index ce1c727..a5e99a8 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1182,4 +1182,6 @@
+     <string name="hexplus_newer" translatable="false">↓ Newer</string>
+     <string name="hexplus_lower_strip" translatable="false">Toolbar below hinge</string>
+     <string name="hexplus_lower_strip_detail" translatable="false">Give the app the full top half in tabletop mode. If there is too little room below the hinge, the toolbar moves back above it.</string>
++    <string name="hexplus_quiet_speech" translatable="false">Quiet speech</string>
++    <string name="hexplus_quiet_speech_detail" translatable="false">Experimental. Detect softer speech and boost quiet recordings locally. Try close to the mic in a quiet room. Background voices may also be picked up.</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/speech/QuietSpeechTest.kt b/android/app/src/test/java/ly/anoma/hex/speech/QuietSpeechTest.kt
+new file mode 100644
+index 0000000..03f5901
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/speech/QuietSpeechTest.kt
+@@ -0,0 +1,34 @@
++package ly.anoma.hex.speech
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class QuietSpeechTest {
++    @Test fun acceptsSoftBurstsAfterRoomNoiseAndKeepsEdges() {
++        val quiet = QuietSpeech()
++        val edges = SpeechEdges()
++        val blocks = List(10) { .0004 } + List(6) { .0018 } + List(12) { .0004 }
++        blocks.forEachIndexed { i, energy -> edges.block(i*640,640,quiet.voiced(energy)) }
++        assertEquals(6400,edges.first)
++        assertEquals(10240,edges.last)
++    }
++    @Test fun steadyLowNoiseAndMutedStartAreNotSpeech() {
++        val quiet = QuietSpeech()
++        repeat(8) { assertFalse(quiet.voiced(0.0)) }
++        repeat(80) { assertFalse(quiet.voiced(.0015)) }
++        assertTrue(quiet.voiced(.018))
++    }
++    @Test fun limitsGainAndNeverAmplifiesClippingOrPadding() {
++        val low = shortArrayOf(0, 80,-80,0,11)
++        QuietSpeech.boost(low,4)
++        assertArrayEquals(shortArrayOf(0,640,-640,0,11),low)
++        val loud = shortArrayOf(Short.MIN_VALUE,Short.MAX_VALUE,0)
++        val copy = loud.copyOf()
++        QuietSpeech.boost(loud,3)
++        assertArrayEquals(copy,loud)
++        val spikes = ShortArray(6400)
++        spikes[0] = -6000
++        QuietSpeech.boost(spikes,spikes.size)
++        assertEquals(-28000,spikes[0].toInt())
++    }
++}
