@@ -1,0 +1,392 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/GlassControls.kt b/android/app/src/main/java/ly/anoma/hex/GlassControls.kt
+index 56b6c03..d307aab 100644
+--- a/android/app/src/main/java/ly/anoma/hex/GlassControls.kt
++++ b/android/app/src/main/java/ly/anoma/hex/GlassControls.kt
+@@ -1,28 +1,53 @@
+ package ly.anoma.hex
+ 
+ import androidx.compose.runtime.*
++import androidx.compose.foundation.background
++import androidx.compose.foundation.selection.selectable
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.res.colorResource
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.foundation.layout.*
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.platform.LocalContext
+-import androidx.compose.ui.platform.LocalConfiguration
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.viewinterop.AndroidView
+ import ly.anoma.hex.keyboard.*
+ 
+-@Composable internal fun GlassControls(color: KeyColor) {
++@Composable internal fun GlassControls(color: KeyColor, night: Boolean) {
+     val context = LocalContext.current
+-    val night = DayNightColors.night(LocalConfiguration.current.uiMode)
+     var open by remember { mutableStateOf(false) }
+     var draft by remember(color) { mutableStateOf(Frost.read(context,color)) }
+     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+         Action("* " + stringResource(R.string.hexplus_frost) + " · " + stringResource(color.label)) { open = !open }
+         if (!open) return@Column
+         Label(stringResource(R.string.hexplus_frost_detail), muted = true, size = 13, lines = 5)
+-        key(color,night,draft) {
+-            AndroidView(modifier = Modifier.fillMaxWidth().height(176.dp), factory = {
+-                tryoutBoard(it, color, night, false, draft) {}
+-            })
++        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
++            for ((title, value) in listOf(R.string.hexplus_glass_duo to Frost.Duo,
++                    R.string.hexplus_glass_crystal to Frost.Crystal, R.string.hexplus_glass_satin to Frost.Satin)) {
++                val selected = draft.copy(overlay = false) == value
++                Box(Modifier.weight(1f).clip(RoundedCornerShape(22.dp))
++                    .background(colorResource(if (selected) R.color.ink else R.color.modifier))
++                    .selectable(selected, role = Role.RadioButton) { draft = value; value.save(context, color) }
++                    .heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
++                    Label(stringResource(title), size = 14, weight = FontWeight.SemiBold, inverted = selected)
++                }
++            }
++        }
++        // The preview uses sample colors so transparency remains visible even on a plain settings page.
++        val backdrop = if (night) listOf(Color(0xFF16383B), Color(0xFF31768F), Color(0xFF312452), Color(0xFF84568B))
++            else listOf(Color(0xFF81C4D6), Color(0xFFE0F6FF), Color(0xFFBCB4ED), Color(0xFFE695A7))
++        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(backdrop))) {
++            key(color, night, draft.enabled) {
++                AndroidView(modifier = Modifier.fillMaxWidth().height(176.dp), factory = {
++                    tryoutBoard(it, color, night, false, draft) {}
++                }, update = { it.preview(draft) })
++            }
+         }
+         StepSlider(stringResource(R.string.hexplus_reveal), "${draft.reveal}%", draft.reveal,0,90,5,
+             change = { draft = draft.copy(reveal = it) }, done = { draft.save(context,color) })
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 3ff5f12..b08883e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -1456,7 +1456,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             ThemeSlot(stringResource(R.string.hexplus_themes_dark_slot), pickedDark, stringResource(pickedDark.label),
+                                 keyColorsDark, Modifier.weight(1f)) { keyColorsDark = true }
+                         }
+-                        GlassControls(if (dayNight && keyColorsDark) pickedDark else pickedLight)
++                        GlassControls(if (dayNight && keyColorsDark) pickedDark else pickedLight,
++                            if (dayNight) keyColorsDark else nightMode)
+                         ThemeStudio()
+                         val groups = KeyColor.entries.groupBy {
+                             when {
+diff --git a/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt b/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt
+index d5bb707..164a68e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt
++++ b/android/app/src/main/java/ly/anoma/hex/ThemeTryout.kt
+@@ -65,7 +65,21 @@ import kotlin.math.roundToInt
+     Label(text, size = 14, mod = Modifier.clickable(role = Role.Button, onClick = click).padding(12.dp))
+ }
+ 
+-internal fun tryoutBoard(base: Context, color: KeyColor, dark: Boolean, split: Boolean, frost: Frost = Frost.read(base, color), type: (String) -> Unit): View {
++/** Keep the key views, typefaces and touch state while a glass slider moves. */
++internal class TryoutBoard(context: Context, private val paints: KeyPaints) : LinearLayout(context) {
++    private var shown = paints.frost
++    val tintKeys = ArrayList<(Frost) -> Unit>()
++
++    fun preview(next: Frost) {
++        if (next == shown) return
++        if (next.clear != shown.clear) tintKeys.forEach { it(next) }
++        if (next.reveal != shown.reveal || next.blur != shown.blur)
++            background = paints.backplate(context, IndustrialThemes.boardDrawable(context, paints.boardPattern), next)
++        shown = next
++    }
++}
++
++internal fun tryoutBoard(base: Context, color: KeyColor, dark: Boolean, split: Boolean, frost: Frost = Frost.read(base, color), type: (String) -> Unit): TryoutBoard {
+     val context = base.createConfigurationContext(Configuration(base.resources.configuration).apply {
+         uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+             (if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
+@@ -74,7 +88,7 @@ internal fun tryoutBoard(base: Context, color: KeyColor, dark: Boolean, split: B
+     val caps = KeyCaps(context, paints, 47f, { false })
+     val refined = ly.anoma.hex.typing.TypingPreferences(base).spacingFor(color)
+     val gap = ((if (refined) 2f else 2.67f) * context.resources.displayMetrics.density).roundToInt()
+-    val board = LinearLayout(context).apply {
++    val board = TryoutBoard(context, paints).apply {
+         orientation = LinearLayout.VERTICAL
+         background = paints.backplate(context, IndustrialThemes.boardDrawable(context, paints.boardPattern))
+     }
+@@ -102,6 +116,9 @@ internal fun tryoutBoard(base: Context, color: KeyColor, dark: Boolean, split: B
+                     for (letter in letters) letter.label?.let { it.text = if (upper) it.text.toString().uppercase() else it.text.toString().lowercase() }
+                 } else type(if (upper) ch.uppercase() else ch.toString())
+             }
++            if (frost.enabled) board.tintKeys.add { next ->
++                cap.fill(fill, role?.pressed ?: paints.pressed, frost = next)
++            }
+             if (ch.isLetter()) letters.add(cap)
+             cap.setPadding(gap, gap, gap, gap * 2)
+             if (role != null) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 0bd472c..b309c7e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Try Duo, Crystal or Satin with independent key and background transparency, softer lighting and a live preview", "Settings › Themes › Liquid glass", "KeyColors"),
+             Item("Symbols follow rounded key edges and transparent keys add contrast around the letters", "Keyboard › Rounded and glass themes"),
+             Item("Voice mode keeps your style pinned and highlights the active app profile. The timer stops when recording ends", "Voice mode › Toolbar and recording controls"),
+             Item("Highlight text to copy, quote, format code, make a list or change case without leaving the keyboard", "Keyboard › Toolbar › Select text and swipe"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/Frost.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/Frost.kt
+index 4c009f0..f23e3d1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/Frost.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/Frost.kt
+@@ -15,13 +15,17 @@ internal data class Frost(val clear: Int = 0, val blur: Int = 0, val reveal: Int
+         if (reveal == 0 || height <= 0 || windowHeight <= 0 || windowHeight > height + 2 * density) 0
+         else (blur * density).roundToInt()
+     fun tint(fill: Int, letter: Boolean): Int {
+-        val opacity = (100 - maxOf(clear, reveal / 2).coerceIn(0, if (letter) 75 else 40)) / 100f
++        // Backdrop visibility and cap transparency are independent. Keep action colors stronger.
++        val opacity = (100 - clear.coerceIn(0, if (letter) 75 else 40)) / 100f
+         return (fill and 0xFFFFFF) or (((fill ushr 24) * opacity).roundToInt() shl 24)
+     }
+     fun save(context: Context, color: KeyColor) {
+         context.getSharedPreferences("typing",0).edit().putInt(PREFIX + color.key, encoded()).apply()
+     }
+     companion object {
++        val Duo = Frost(clear = 50, blur = 16, reveal = 60)
++        val Crystal = Frost(clear = 65, blur = 8, reveal = 80)
++        val Satin = Frost(clear = 30, blur = 22, reveal = 35)
+         const val PREFIX = "hexPlusFrost."
+         fun read(context: Context, color: KeyColor): Frost {
+             val code = context.getSharedPreferences("typing",0).getInt(PREFIX + color.key,0)
+@@ -34,17 +38,24 @@ internal data class Frost(val clear: Int = 0, val blur: Int = 0, val reveal: Int
+     }
+ }
+ 
+-internal fun KeyPaints.backplate(context: Context, board: Drawable?): Drawable {
++internal fun KeyPaints.backplate(context: Context, board: Drawable?, frost: Frost = this.frost): Drawable {
+     val base = board ?: ColorDrawable(background)
+     if (!frost.enabled) return base
+-    return FrostPlate(base, hexAccent.fill, context.resources.displayMetrics.density * frost.blur, frost.plateAlpha)
++    return FrostPlate(base, hexAccent.fill, frost, context.resources.displayMetrics.density)
+ }
+ 
+ /** Record only keyboard artwork. The editor, key labels and suggestions never enter this layer. */
+-private class FrostPlate(private val base: Drawable, accent: Int, radius: Float, private val opacity: Int) : DrawableWrapper(base), GlyphGlow {
+-    private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
+-    private val color = (accent and 0xFFFFFF) or 0x55000000
+-    private val node = if (radius > 0) RenderNode("Theme artwork").apply {
++private class FrostPlate(private val base: Drawable, accent: Int, private val frost: Frost, density: Float) : DrawableWrapper(base), GlyphGlow {
++    private val plateOpacity = frost.plateAlpha
++    @Deprecated("Deprecated in Java")
++    override fun getOpacity() = PixelFormat.TRANSLUCENT
++    private val light = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val cool = androidx.core.graphics.ColorUtils.blendARGB(accent, 0xFF72DFFF.toInt(), .64f)
++    private val warm = androidx.core.graphics.ColorUtils.blendARGB(accent, 0xFFBF99FF.toInt(), .68f)
++    // A solid base needs no offscreen blur. Feather the two pools of light directly.
++    private val node = if (base !is ColorDrawable && frost.blur > 0) RenderNode("Theme artwork").apply {
++        val radius = density * frost.blur
+         setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
+     } else null
+     private var dirty = true
+@@ -59,17 +70,29 @@ private class FrostPlate(private val base: Drawable, accent: Int, radius: Float,
+         dirty = true
+         if (bounds.isEmpty) return
+         node?.setPosition(0,0,bounds.width(),bounds.height())
+-        glow.shader = LinearGradient(0f,0f,bounds.width().toFloat(),bounds.height().toFloat(),
+-            intArrayOf(0,color,0,0x22FFFFFF,0,color,0),floatArrayOf(0f,.19f,.36f,.42f,.49f,.82f,1f),Shader.TileMode.CLAMP)
++        val spread = frost.blur / 24f
++        val radius = maxOf(bounds.width(), bounds.height()) * (.42f + .40f * spread)
++        fun pool(x: Float, y: Float, color: Int) = RadialGradient(
++            bounds.left + x * bounds.width(), bounds.top + y * bounds.height(), radius,
++            (color and 0xFFFFFF) or (0x38 shl 24), color and 0xFFFFFF, Shader.TileMode.CLAMP)
++        light.shader = pool(.08f, .04f, cool)
++        shade.shader = pool(.94f, .88f, warm)
+     }
+     private fun artwork(canvas: Canvas) {
+-        val checkpoint = if (opacity < 255) canvas.saveLayerAlpha(null, opacity) else -1
+-        base.draw(canvas)
+-        canvas.drawRect(bounds,glow)
+-        if (checkpoint >= 0) canvas.restoreToCount(checkpoint)
++        if (plateOpacity == 255) base.draw(canvas)
++        else {
++            val checkpoint = canvas.saveLayerAlpha(null, plateOpacity)
++            base.draw(canvas)
++            canvas.restoreToCount(checkpoint)
++        }
+     }
+     override fun draw(canvas: Canvas) {
+         if (bounds.isEmpty) return
++        drawBase(canvas)
++        canvas.drawRect(bounds, light)
++        canvas.drawRect(bounds, shade)
++    }
++    private fun drawBase(canvas: Canvas) {
+         val layer = node
+         if (layer == null || !canvas.isHardwareAccelerated) { artwork(canvas); return }
+         if (dirty || !layer.hasDisplayList()) {
+@@ -80,3 +103,37 @@ private class FrostPlate(private val base: Drawable, accent: Int, radius: Float,
+         canvas.drawRenderNode(layer)
+     }
+ }
++
++/** Directional reflections are cached at layout time. No animation loop or sampling of app pixels. */
++internal class GlassCap(base: Drawable, private val corner: Float, density: Float, down: Boolean) : DrawableWrapper(base) {
++    private val rect = RectF()
++    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        style = Paint.Style.STROKE
++        strokeWidth = maxOf(1f, density * .82f)
++    }
++    private val sheen = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val pressed = down
++
++    override fun onBoundsChange(bounds: Rect) {
++        super.onBoundsChange(bounds)
++        if (bounds.isEmpty) return
++        rect.set(bounds)
++        rect.inset(edge.strokeWidth / 2, edge.strokeWidth / 2)
++        edge.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
++            intArrayOf(0xD9FFFFFF.toInt(), 0x50FFFFFF, 0x19000000, 0x28FFFFFF, 0x91FFFFFF.toInt()),
++            floatArrayOf(0f, .27f, .58f, .76f, 1f), Shader.TileMode.CLAMP)
++        sheen.shader = LinearGradient(0f, rect.top, 0f, rect.bottom,
++            intArrayOf(0x3AFFFFFF, 0x0AFFFFFF, 0x00FFFFFF, 0x10000000, 0x15FFFFFF),
++            floatArrayOf(0f, .15f, .44f, .88f, 1f), Shader.TileMode.CLAMP)
++        edge.alpha = if (pressed) 100 else 215
++        sheen.alpha = if (pressed) 60 else 200
++    }
++
++    override fun draw(canvas: Canvas) {
++        super.draw(canvas)
++        if (rect.isEmpty) return
++        val r = (corner - edge.strokeWidth / 2).coerceIn(0f, minOf(rect.width(), rect.height()) / 2)
++        canvas.drawRoundRect(rect, r, r, sheen)
++        canvas.drawRoundRect(rect, r, r, edge)
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index 4398187..5ded6cd 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -35,7 +35,8 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+                       private val vibrationPercent: () -> Int?, private val cornerDp: Float = KeyboardMetrics.CORNER,
+                       private val subtleHaptics: () -> Boolean = { false },
+                       click: () -> Unit) : FrameLayout(context) {
+-    private val glassFace = paints.glassFace || paints.frost.enabled
++    private val glassFace = paints.glassFace
++    private val faceRadius = (cornerDp * paints.cornerScale).let { if (paints.frost.enabled) maxOf(11f, it) else it }
+     private val slop = ViewConfiguration.get(context).scaledTouchSlop
+     var label: TextView? = null
+     /** The label's size in dp at Gboard's letter keycap; the drawn size follows this key's keycap ([KeyLabels]). */
+@@ -77,9 +78,10 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+         pressed: Int = paints.pressed,
+         stroke: Int? = paints.keyStroke,
+         enterVisual: EnterVisual = EnterVisual.None,
++        frost: Frost = paints.frost,
+     ) {
+         val density = resources.displayMetrics.density
+-        val effectiveCornerDp = cornerDp * paints.cornerScale
++        val effectiveCornerDp = faceRadius
+         val effectiveCornerPx = effectiveCornerDp * density
+         val strokePx = maxOf(1, density.roundToInt())
+         val pressedStroke = paints.pressedStroke ?: stroke
+@@ -91,7 +93,11 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+         fun decorate(d: android.graphics.drawable.Drawable): android.graphics.drawable.Drawable =
+             if (enterVisual != EnterVisual.None) IndustrialThemes.decorateEnterDrawable(d, enterVisual, effectiveCornerPx, density) else d
+         face.background = StateListDrawable().apply {
+-            if (paints.travelDp > 0f || glassFace) {
++            if (frost.enabled) {
++                fun lens(c: Int, down: Boolean) = decorate(GlassCap(shape(c, null), effectiveCornerPx, density, down))
++                addState(intArrayOf(android.R.attr.state_pressed), lens(pressed, true))
++                addState(intArrayOf(), lens(frost.tint(fill, fill == paints.key), false))
++            } else if (paints.travelDp > 0f || glassFace) {
+                 fun raised(c: Int, rim: Int?, down: Boolean) = GradientDrawable(
+                     GradientDrawable.Orientation.TOP_BOTTOM,
+                     intArrayOf(
+@@ -102,10 +108,9 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+                     android.graphics.drawable.LayerDrawable(arrayOf(shape(
+                         when {
+                             down -> c
+-                            paints.frost.enabled -> paints.frost.tint(c, c == paints.key)
+                             glassFace -> (c and 0xFFFFFF) or (minOf(214, c ushr 24) shl 24)
+                             else -> c
+-                        }, rim ?: if (paints.frost.enabled) 0x55FFFFFF else null), bevel)).apply {
++                        }, rim), bevel)).apply {
+                         setPaddingMode(android.graphics.drawable.LayerDrawable.PADDING_MODE_STACK)
+                     }
+                 }
+@@ -253,7 +258,7 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+         val shown = hint?.takeIf { it.visibility == VISIBLE }
+         val sizes = KeyLabels.sizes(width.toFloat(), height.toFloat(), resources.displayMetrics.density, labelBase, labelSize,
+             label?.let { shape(it, it.text?.toString().orEmpty()) }, shown?.let { shape(it, it.text?.toString().orEmpty()) },
+-            cornerDp * paints.cornerScale * resources.displayMetrics.density)
++            faceRadius * resources.displayMetrics.density)
+         if (label != null && label.textSize != sizes.label) label.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizes.label)
+         shown?.let { h ->
+             if (h.textSize != sizes.hint) h.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizes.hint)
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index fce0494..6c129c5 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -998,7 +998,7 @@
+     <string name="hexplus_dictation_style_studio_trace_detail" translatable="false">A scrolling studio waveform with fine peak markers</string>
+     <string name="hexplus_dictation_style_liquid_lens" translatable="false">Liquid Lens</string>
+     <string name="hexplus_dictation_style_liquid_lens_detail" translatable="false">A floating glass lens sends ripples across the stage</string>
+-    <string name="hexplus_glass_motion" translatable="false">Liquid glass</string>
++    <string name="hexplus_glass_motion" translatable="false">Glass motion</string>
+     <string name="hexplus_glass_motion_detail" translatable="false">Reflective caps, pressure-sensitive light ripples and soft layout transitions</string>
+     <string name="hexplus_key_color_ionclear" translatable="false">Ion Clear</string>
+     <string name="hexplus_key_color_ionclear_detail" translatable="false">Clear crystal over silver circuit traces</string>
+@@ -1137,9 +1137,9 @@
+     <string name="hexplus_work_review_body" translatable="false">Review this for errors, assumptions, and missing evidence. Prioritize concrete fixes.\n\nMaterial: </string>
+     <string name="hexplus_frost" translatable="false">Liquid glass</string>
+     <string name="hexplus_frost_clear" translatable="false">Key transparency</string>
+-    <string name="hexplus_frost_blur" translatable="false">Backdrop blur</string>
++    <string name="hexplus_frost_blur" translatable="false">Glass softness</string>
+     <string name="hexplus_frost_reset" translatable="false">Restore theme</string>
+-    <string name="hexplus_frost_detail" translatable="false">Reveal the app below the keyboard. Android may disable window blur. Preview shows the theme over this page.</string>
++    <string name="hexplus_frost_detail" translatable="false">Try Duo for a soft two-tone glow, Crystal for more clarity or Satin for stronger contrast. The preview uses a sample background.</string>
+     <string name="hexplus_ai_test" translatable="false">Test on-device AI</string>
+     <string name="hexplus_ai_test_detail" translatable="false">Sample only · may download models</string>
+     <string name="hexplus_ai_checking" translatable="false">Testing on-device AI…</string>
+@@ -1175,8 +1175,8 @@
+     <string name="hexplus_controls_screen" translatable="false">Fold and layout</string>
+     <string name="hexplus_controls_speech" translatable="false">Voice and review</string>
+     <string name="hexplus_controls_other" translatable="false">Appearance and AI</string>
+-    <string name="hexplus_reveal" translatable="false">Show app behind keyboard</string>
+-    <string name="hexplus_overlay_detail" translatable="false">Glass keeps the typing field above the keyboard. What shows through depends on the app background.</string>
++    <string name="hexplus_reveal" translatable="false">Background transparency</string>
++    <string name="hexplus_overlay_detail" translatable="false">The typing field stays above the keys. Blur softens the theme. App visibility and window blur depend on Android and the app.</string>
+     <string name="hexplus_older" translatable="false">↑ Older</string>
+     <string name="hexplus_newer" translatable="false">↓ Newer</string>
+     <string name="hexplus_lower_strip" translatable="false">Toolbar below hinge</string>
+@@ -1200,4 +1200,7 @@
+     <string name="hexplus_format_lower" translatable="false">Lowercase</string>
+     <string name="hexplus_format_retry" translatable="false">Could not format this selection. Try selecting a shorter passage.</string>
+     <string name="hexplus_voice_opening" translatable="false">Starting mic…</string>
++    <string name="hexplus_glass_duo" translatable="false">Duo</string>
++    <string name="hexplus_glass_crystal" translatable="false">Crystal</string>
++    <string name="hexplus_glass_satin" translatable="false">Satin</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+index 61bb831..1ee3b6f 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+@@ -29,6 +29,18 @@ class DeskTest {
+         assertEquals(true, ToolbarMetrics.showStyleName(255,5,36,75))
+         assertEquals(true, ToolbarMetrics.showStyleName(300,5,36,92))
+     }
++    @Test fun glassPresetsRoundTripAndSlidersAreIndependent() {
++        val key = 0xFF334455.toInt()
++        for (preset in listOf(Frost.Duo, Frost.Crystal, Frost.Satin)) {
++            assertEquals(preset, Frost.decode(preset.encoded()))
++            assertEquals(preset.tint(key, true), preset.copy(reveal = 90, blur = 0).tint(key, true))
++            assertEquals(preset.plateAlpha, preset.copy(clear = 0, blur = 0).plateAlpha)
++            assertEquals(key, preset.copy(clear = 0).tint(key, true))
++            assertEquals(0, preset.windowRadius(500, 1900, 2f))
++        }
++        assertEquals(true, Frost.Crystal.plateAlpha < Frost.Duo.plateAlpha)
++        assertEquals(true, Frost.Duo.plateAlpha < Frost.Satin.plateAlpha)
++    }
+     @Test fun translucentSurfacesPreserveActionContrastAndRgb() {
+         assertEquals(0x40123456, Frost(75,12).tint(0xff123456.toInt(),true))
+         assertEquals(0x99123456.toInt(), Frost(75,12).tint(0xff123456.toInt(),false))
