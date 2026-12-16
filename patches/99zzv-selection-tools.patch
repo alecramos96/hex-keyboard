@@ -1,0 +1,274 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 37357f4..0bcabf6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Highlight text to copy, quote, format code, make a list or change case without leaving the keyboard", "Keyboard › Toolbar › Select text and swipe"),
+             Item("Swipe the toolbar for more shortcuts. Voice stays in reach on the cover screen and the style chip adapts to fit", "Keyboard › Toolbar"),
+         )),
+         Day("December 15, 2026", listOf(
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index df31f3a..50b479a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -273,6 +273,32 @@ class HexKeyboard : InputMethodService() {
+         runCatching { ic.finishComposingText() }
+         if (ic.performContextMenuAction(id)) engine.pasted()
+     }
++    internal fun formatSelection(format: SelectionTools.Format) {
++        if (!previewAllowed || capture.phase != SpeechPhase.Idle) return
++        val start = engine.selectionStart
++        val end = engine.selectionEnd
++        if (!SelectionTools.selected(start, end)) return
++        val ic = currentInputConnection ?: return
++        val length = kotlin.math.abs(start - end)
++        val ok = runCatching {
++            if (length > 8192) return@runCatching false
++            val original = ic.getSelectedText(0)?.toString()
++            val next = SelectionTools.transform(original, length, format) ?: return@runCatching false
++            if (next == original) return
++            undoBoundary(true)
++            ic.beginBatchEdit()
++            try {
++                ic.finishComposingText()
++                currentInputConnection === ic && previewAllowed &&
++                    ic.getSelectedText(0)?.toString() == original && ic.commitText(next, 1)
++            } finally {
++                runCatching { ic.endBatchEdit() }
++            }
++        }.getOrDefault(false)
++        if (ok) engine.pasted()
++        else android.widget.Toast.makeText(this, R.string.hexplus_format_retry, android.widget.Toast.LENGTH_SHORT).show()
++    }
++
+     internal fun showsEditTool(): Boolean = feedback.editTool && !engine.secure
+     /** Hex+ › Emoji shortcodes: up to [limit] emoji for the word after a colon, or none until the index is read. */
+     internal fun shortcodes(query: String, limit: Int): List<String> {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 147a990..a0ebe6f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -393,7 +393,9 @@ internal class KeyboardEngine(
+             }
+             refreshCaps()
+             // The strip's Undo tool follows the autocorrection still being right before the cursor.
+-            if (feedback.keyboardTools && undo != null) surface?.toolsChanged()
++            if (feedback.keyboardTools && (undo != null ||
++                SelectionTools.selected(oldSelStart, oldSelEnd) != SelectionTools.selected(newSelStart, newSelEnd)
++            )) surface?.toolsChanged()
+         }
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SelectionTools.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SelectionTools.kt
+new file mode 100644
+index 0000000..54fd004
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SelectionTools.kt
+@@ -0,0 +1,41 @@
++package ly.anoma.hex.keyboard
++
++/** Selection bounds are UTF-16 offsets, including when the handles are dragged backwards. */
++internal object SelectionTools {
++    fun selected(start: Int, end: Int) = start >= 0 && end >= 0 && start != end
++
++    fun available(start: Int, end: Int, secure: Boolean, privateSession: Boolean, busy: Boolean) =
++        !secure && !privateSession && !busy && selected(start, end)
++
++    enum class Format { Quote, Code, Bullets, Upper, Lower }
++
++    /** Never replace a partial selection returned by a limiting editor. Preserve blank lines and CRLF. */
++    fun transform(input: String?, length: Int, format: Format): String? {
++        if (length !in 1..8192 || input == null || input.length != length || input.isBlank()) return null
++        return when (format) {
++            Format.Upper -> input.uppercase()
++            Format.Lower -> input.lowercase()
++            Format.Code -> {
++                val longest = Regex("`+").findAll(input).maxOfOrNull { it.value.length } ?: 0
++                if ('\n' in input || '\r' in input || longest > 0) {
++                    val fence = "`".repeat(maxOf(3, longest + 1))
++                    val end = if (input.endsWith('\n')) "" else "\n"
++                    "$fence\n$input$end$fence"
++                } else "`$input`"
++            }
++            Format.Quote, Format.Bullets -> {
++                val prefix = if (format == Format.Quote) "> " else "• "
++                val lines = input.split('\n')
++                val remove = lines.all { it.isBlank() || it.startsWith(prefix) }
++                lines.joinToString("\n") { line ->
++                    when {
++                        line.isBlank() -> line
++                        remove -> line.removePrefix(prefix)
++                        line.startsWith(prefix) -> line
++                        else -> prefix + line
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index f29d820..b6ef3d4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -156,6 +156,45 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             }
+         }
+     }
++    // Build only on first selection. Never read editor text to decide what to display.
++    private var selectionScroll: HorizontalScrollView? = null
++    private fun selectionRow() = HorizontalScrollView(context).apply {
++        isHorizontalScrollBarEnabled = false
++        isHorizontalFadingEdgeEnabled = true
++        setFadingEdgeLength(dp(12))
++        overScrollMode = OVER_SCROLL_NEVER
++        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
++        fun chip(label: Int, action: () -> Unit) {
++            val primary = row.childCount == 0
++            val button = TextView(context).apply {
++                setText(label)
++                useInter(600)
++                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
++                setTextColor(if (primary) hexAccent.ink else ink)
++                gravity = Gravity.CENTER
++                setPadding(dp(13), 0, dp(13), 0)
++                isFocusable = true
++                maxLines = 1
++                background = pillPressable(if (primary) hexAccent.fill else stripTonal, pill / 2f)
++                setOnClickListener {
++                    host.flushRollover()
++                    if (ime.previewAllowed && idle && !choosing &&
++                        SelectionTools.selected(ime.engine.selectionStart, ime.engine.selectionEnd)) action()
++                }
++            }
++            row.addView(button, LinearLayout.LayoutParams(-2, -1).apply { if (!primary) marginStart = dp(5) })
++        }
++        chip(R.string.hexplus_edit_copy) { ime.editAction(android.R.id.copy) }
++        chip(R.string.hexplus_format_quote) { ime.formatSelection(SelectionTools.Format.Quote) }
++        chip(R.string.hexplus_format_code) { ime.formatSelection(SelectionTools.Format.Code) }
++        chip(R.string.hexplus_format_bullets) { ime.formatSelection(SelectionTools.Format.Bullets) }
++        chip(R.string.hexplus_format_upper) { ime.formatSelection(SelectionTools.Format.Upper) }
++        chip(R.string.hexplus_format_lower) { ime.formatSelection(SelectionTools.Format.Lower) }
++        chip(R.string.hexplus_edit_cut) { ime.editAction(android.R.id.cut) }
++        chip(R.string.hexplus_edit_paste) { ime.editAction(android.R.id.paste) }
++        addView(row, FrameLayout.LayoutParams(-2, -1))
++    }
++
+     private val toolsRow = object : FrameLayout(context) {
+         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+             measureToolsPill(MeasureSpec.getSize(widthMeasureSpec), toolsGroup)
+@@ -853,14 +892,18 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         val chips = idle && !choosing && !reviewActive && !spoken && !noted && !undo &&
+             (inlineChips.childCount > 0 || inlinePinned.childCount > 0)
+         val literalActive = idle && !choosing && !reviewActive && !chips && !undo && !noted && ime.engine.literalNextWord
+-        val line = idle && !choosing && !reviewActive && !chips && !undo && !noted && !literalActive && offered.any { it != null }
++        val selecting = ime.feedback.keyboardTools && SelectionTools.available(
++            ime.engine.selectionStart, ime.engine.selectionEnd, ime.engine.secure, ime.privateSession,
++            compact || !idle || choosing || reviewActive || spoken || noted || undo || chips || literalActive
++        )
++        val line = !selecting && idle && !choosing && !reviewActive && !chips && !undo && !noted && !literalActive && offered.any { it != null }
+         val swap = !splitStrip && line && ime.feedback.toolsBetweenWords && ime.feedback.keyboardTools && !ime.engine.secure && !compact
+         val pinned = swap && toolsPinned
+         val show = line && !pinned
+         val customHint = hint != holdHint && hint != privateHint
+         val busy = !idle || choosing || reviewActive || literalActive || show || chips || undo || noted || customHint
+         val allowClipPreview = PrivateSession.allowsClipboardPreview(ime.privateSession)
+-        val queueNext = if (allowClipPreview && idle && !choosing && !reviewActive && !literalActive && !chips && !undo && !noted && !show && !pinned && !ime.engine.secure)
++        val queueNext = if (!selecting && allowClipPreview && idle && !choosing && !reviewActive && !literalActive && !chips && !undo && !noted && !show && !pinned && !ime.engine.secure)
+             ime.pasteQueue.peek() else null
+         showQueue(queueNext)
+         val toolsBusy = reviewActive || SplitStripLayout.toolsBusy(splitStrip, idle, choosing, show || literalActive, chips, undo, noted, customHint)
+@@ -868,7 +911,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         if (show) copy?.let { ClipboardHistory.offered(it.copiedAt) }
+         // Hex+ › Smart clipboard: a fresh copy holding a one-time code is offered even with Offer what I just copied off.
+         val fresh = JustCopied.offer(enabled = (ime.feedback.offerCopied || ime.feedback.smartClipboard) && allowClipPreview,
+-            history = ime.feedback.clipboardHistory, tools = ime.feedback.keyboardTools, busy = busy || queueNext != null,
++            history = ime.feedback.clipboardHistory, tools = ime.feedback.keyboardTools, busy = busy || selecting || queueNext != null,
+             secure = { ime.engine.secure }, fresh = { ClipboardHistory.fresh(context)?.takeIf { chipPaste(it.text) != null } })
+         showCopy(fresh)
+         val tools = if (reviewActive || (!splitStrip && (fresh != null || queueNext != null || literalActive))) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
+@@ -953,7 +996,20 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             stripTools = tools,
+         )
+         syncSplitExtras(splitExtras, literalActive)
+-        val hasAnyTools = tools.isNotEmpty() || splitExtras.isNotEmpty()
++        if (selecting && selectionScroll == null) {
++            selectionScroll = selectionRow().also {
++                toolsRow.addView(it, LayoutParams(-1, pill, Gravity.CENTER_VERTICAL).apply {
++                    marginStart = dp(4)
++                    marginEnd = dp(4)
++                })
++            }
++        }
++        selectionScroll?.let {
++            if (!selecting && it.visibility == VISIBLE) it.scrollTo(0, 0)
++            it.visibility = if (selecting) VISIBLE else GONE
++        }
++        toolsScroll.visibility = if (selecting) GONE else VISIBLE
++        val hasAnyTools = selecting || tools.isNotEmpty() || splitExtras.isNotEmpty()
+         toolsRow.visibility = if (hasAnyTools) VISIBLE else GONE
+         toolEmoji.visibility = if (StripTool.Emoji in tools) VISIBLE else GONE
+         toolGif.visibility = if (StripTool.Gif in tools) VISIBLE else GONE
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 4667170..f39422a 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1193,4 +1193,10 @@
+     <string name="hexplus_gemma_same" translatable="false">Original · No suggested changes</string>
+     <string name="hexplus_gemma_fail" translatable="false">Original · No safe suggestion available</string>
+     <string name="hexplus_speech_modes" translatable="false">Dictation mode</string>
++    <string name="hexplus_format_quote" translatable="false">Quote</string>
++    <string name="hexplus_format_code" translatable="false">Code</string>
++    <string name="hexplus_format_bullets" translatable="false">Bullets</string>
++    <string name="hexplus_format_upper" translatable="false">Uppercase</string>
++    <string name="hexplus_format_lower" translatable="false">Lowercase</string>
++    <string name="hexplus_format_retry" translatable="false">Could not format this selection. Try selecting a shorter passage.</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/SelectionToolsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/SelectionToolsTest.kt
+new file mode 100644
+index 0000000..8242d02
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/SelectionToolsTest.kt
+@@ -0,0 +1,40 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.*
++import org.junit.Test
++import ly.anoma.hex.keyboard.SelectionTools.Format
++
++class SelectionToolsTest {
++    private fun apply(text: String, format: Format) = SelectionTools.transform(text, text.length, format)
++
++    @Test fun reversedSelectionsAreAllowedButSensitiveOrBusyFieldsAreNot() {
++        assertTrue(SelectionTools.available(8, 1, false, false, false))
++        assertFalse(SelectionTools.available(1, 1, false, false, false))
++        assertFalse(SelectionTools.available(-1, 8, false, false, false))
++        assertFalse(SelectionTools.available(1, 8, true, false, false))
++        assertFalse(SelectionTools.available(1, 8, false, true, false))
++        assertFalse(SelectionTools.available(1, 8, false, false, true))
++    }
++
++    @Test fun onlyCompleteBoundedSelectionsAreChanged() {
++        assertNull(SelectionTools.transform(null, 8, Format.Code))
++        assertNull(SelectionTools.transform("part", 8, Format.Quote))
++        assertNull(apply("x".repeat(8193), Format.Lower))
++        assertNull(apply(" \n", Format.Bullets))
++        assertEquals("STRASSE 🎉", apply("straße 🎉", Format.Upper))
++        assertEquals("café", apply("CAFÉ", Format.Lower))
++    }
++
++    @Test fun listsAndQuotesPreserveBlankLinesAndToggleOff() {
++        val text = "one\r\n\r\ntwo\n"
++        assertEquals("> one\r\n\r\n> two\n", apply(text, Format.Quote))
++        assertEquals(text, apply(apply(text, Format.Quote)!!, Format.Quote))
++        assertEquals("• one\n• two", apply("• one\ntwo", Format.Bullets))
++        assertEquals("one\ntwo", apply("• one\n• two", Format.Bullets))
++    }
++
++    @Test fun codeUsesLongerFencesAroundEmbeddedMarkdown() {
++        assertEquals("`val x`", apply("val x", Format.Code))
++        assertEquals("````\n```\nx\n```\n````", apply("```\nx\n```", Format.Code))
++    }
++}

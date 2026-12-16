@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-16, Astra: 99zzv-selection-tools — Highlight text to copy, quote, format code, make a list or change case without leaving the keyboard. Keyboard › Toolbar › Select text and swipe.
 - 2026-12-16, Astra: 99zzu-adaptive-toolbar — Swipe the toolbar for more shortcuts. Voice stays in reach on the cover screen and the style chip adapts to fit. Keyboard › Toolbar.
 - 2026-12-15, Astra: 99zzt-fast-dictation — Smart dictation uses fast English first, skips heavy Turbo live previews and falls back automatically if processing runs long. Settings › Dictation › Dictation mode.
 - 2026-12-15, Astra: 99zzs-glass-insets — Glass themes keep the message box above the keyboard, including themes saved with Extend app under keys. Settings › Keyboard › Glass.
