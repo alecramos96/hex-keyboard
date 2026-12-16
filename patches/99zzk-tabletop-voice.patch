@@ -1,0 +1,291 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 5becea8..22388fa 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Laptop mode opens with the compact voice bar. Expand for a transcript and trackpad, then collapse to see more chat", "Settings › Keyboard › Laptop mode", "Keyboard"),
+             Item("Download Gemma 4 E2B for offline Quick Fix and Rewrite without an API key", "Hex menu › AI › Local model", "Keyboard"),
+             Item("Quick Fix and Rewrite can finish model setup in a visible window and preview the result", "Hex menu › AI › Test on-device AI", "Keyboard"),
+             Item("Quiet speech adapts to low microphone levels for softer keyboard dictation", "Settings › Dictation › Quiet speech", "Dictation"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 8fff2b6..7783098 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -85,9 +85,52 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     private var emojiAboveFold = false
+     private val placeTabletop = Runnable { placeTabletop() }
+     // Hex+ › Laptop mode (declared before init, which uses it): Hold to talk below the fold while the phone sits half open like a laptop.
+-    private val laptop = LaptopPad(context, ime, paints.stripInk, paints.stripQuiet, paints.hexAccent, paints.background) {
+-        laptopDismissed = true; updateLaptop(false)
++    private val laptop = LaptopPad(context, ime, paints.stripInk, paints.stripQuiet, paints.hexAccent, paints.background,
++        collapse = { setDeskExpanded(false) }) {
++        dismissDesk()
+     }.apply { visibility = GONE }
++    private var deskExpanded = false
++    private var deskVoice: VoiceBarView? = null
++    private fun setDeskExpanded(expanded: Boolean) {
++        if (!laptopPosture || phase != SpeechPhase.Idle) return
++        deskExpanded = expanded
++        placeTabletop()
++    }
++
++    private fun dismissDesk() {
++        laptopDismissed = true
++        updateLaptop(laptopPosture)
++        placeTabletop()
++    }
++
++    private fun showDeskVoice() {
++        if (deskVoice?.visibility == VISIBLE) return
++        laptop.visibility = GONE
++        keys.visibility = GONE
++        strip.visibility = GONE
++        actionRow.setSuppressed(true)
++        val voice = deskVoice ?: VoiceBarView(context, ime::toggleSpeech, { ime.cancelSpeech() },
++            collapsed = true, paints = paints, ime = ime, showKeyboard = ::dismissDesk,
++            expandDesk = { setDeskExpanded(true) }, showEmoji = { dismissDesk(); openEmoji() }).also {
++            deskVoice = it
++            addView(it, indexOfChild(keys), LayoutParams(-1, -2))
++        }
++        voice.visibility = VISIBLE
++        voice.refreshPhotoKey()
++        voice.refreshEnter(ime.currentInputEditorInfo)
++        voice.status(phase, "")
++    }
++
++    private fun hideDeskVoice() {
++        val voice = deskVoice ?: return
++        if (voice.visibility != VISIBLE) return
++        voice.status(SpeechPhase.Idle, "")
++        voice.visibility = GONE
++        strip.visibility = VISIBLE
++        actionRow.setSuppressed(false)
++        if (menu.visibility != VISIBLE && reviewPanel.visibility != VISIBLE) keys.visibility = VISIBLE
++    }
++
+     private var laptopDismissed = false
+     val inTabletop get() = laptopPosture
+     private var laptopPosture = false
+@@ -236,6 +279,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     override fun shown(slots: List<Suggestion?>) = strip.suggestions(slots)
+     override fun undoDictation(shown: Boolean) = strip.undo(shown)
+     override fun toolsChanged() {
++        deskVoice?.takeIf { it.visibility == VISIBLE }?.refreshProfile()
+         strip.update()
+         actionRow.update()
+     }
+@@ -454,6 +498,14 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         val room = TabletopPosture.roomBelow(active, contentBottom, margin)
+         val desk = ime.feedback.laptopMode && !laptopDismissed && !ime.engine.secure &&
+             menu.visibility != VISIBLE && reviewPanel.visibility != VISIBLE
++        if (desk && !deskExpanded && !keys.emojiOpen && !keys.gifOpen) {
++            // Wrap the actual voice controls and remove the hinge spacer from the IME height.
++            report(TabletopReport(hinge = raw, angle = sensorAngle, placement = TabletopPlacement.Normal,
++                error = windowError, enabled = enabled))
++            setTabletop(0, room)
++            applyGap()
++            return
++        }
+         if (ime.feedback.lowerStrip && !keys.emojiOpen && !keys.gifOpen &&
+             TabletopPosture.lowerHeight(room, stripHeight, keysHeight, (220 * resources.displayMetrics.density).roundToInt(), desk) != null) {
+             report(TabletopReport(hinge = raw, angle = sensorAngle, placement = TabletopPlacement.Normal,
+@@ -505,13 +557,20 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     }
+     private fun updateLaptop(tabletop: Boolean) {
+         if (compact) return
+-        if (!tabletop) laptopDismissed = false
++        if (!tabletop) { laptopDismissed = false; deskExpanded = false }
+         laptopPosture = tabletop
+         val want = tabletop && ime.feedback.laptopMode && !laptopDismissed && !ime.engine.secure
+-        if (want) {
++        if (want && !deskExpanded && menu.visibility != VISIBLE && reviewPanel.visibility != VISIBLE &&
++            !keys.emojiOpen && !keys.gifOpen) {
++            showDeskVoice()
++            return
++        }
++        hideDeskVoice()
++        if (want && !keys.emojiOpen && !keys.gifOpen) {
+             if (menu.visibility == VISIBLE || reviewPanel.visibility == VISIBLE || laptop.visibility == VISIBLE) return
+             laptop.layoutParams = (laptop.layoutParams as LayoutParams).apply { height = keys.menuHeight }
+             keys.visibility = GONE; laptop.visibility = VISIBLE
++            laptop.status(phase, "")
+             applyGap()
+         } else if (laptop.visibility == VISIBLE) {
+             laptop.visibility = GONE
+@@ -522,7 +581,9 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     }
+     /** Hex+ › Laptop mode: a finished dictation's words, shown large. */
+     fun draftChanged() { if (laptop.visibility == VISIBLE) laptop.draftChanged() }
+-    fun laptopSaid(text: String) { if (laptop.visibility == VISIBLE) laptop.said(text) }
++    fun laptopSaid(text: String) {
++        if (laptop.visibility == VISIBLE || deskVoice?.visibility == VISIBLE) laptop.said(text)
++    }
+     private fun setTabletop(gap: Int, room: Int?) {
+         if (gap == gapPx && room == emojiRoom) return
+         // A posture change under the emoji/GIF panel: back to the keys, which fit the new place.
+@@ -582,6 +643,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         closeEmoji()
+         closeGif()
+         if (!compact) {
++            hideDeskVoice()
+             resizeMenu()
+             if (laptop.visibility == VISIBLE) {
+                 laptop.visibility = GONE
+@@ -662,7 +724,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun openMenu() {
+         closeWheel()
+ 
+-        if (laptop.visibility == VISIBLE && !strip.recording) {
++        if ((deskVoice?.visibility == VISIBLE || laptop.visibility == VISIBLE) && !strip.recording) {
+             laptopDismissed = true
+             updateLaptop(laptopPosture)
+         }
+@@ -734,6 +796,11 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         strip.setSplitStageVisible(keys.splitStageVisible)
+         strip.status(phase, hint, menu.visibility == VISIBLE, note)
+         if (laptop.visibility == VISIBLE) laptop.status(phase, hint)
++        deskVoice?.takeIf { it.visibility == VISIBLE }?.apply {
++            refreshEnter(ime.currentInputEditorInfo)
++            refreshPhotoKey()
++            status(phase, if (note) hint else "", note)
++        }
+         if (idle) (background as? GlyphGlow)?.level(0f)
+         keys.setDictationPhase(phase)
+         // Keep the snapshotted paste language visible until this dictation has finished.
+@@ -770,6 +837,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun refreshPhotoKey() = keys.refreshPhotoKey()
+     fun caption(text: String) {
+         if (laptop.visibility == VISIBLE) laptop.live(text)
++        deskVoice?.takeIf { it.visibility == VISIBLE }?.caption(text)
+         strip.caption(text)
+         keys.caption(text)
+     }
+@@ -777,6 +845,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun setLevel(value: Float) {
+         if (ime.feedback.glyphLights) (background as? GlyphGlow)?.level(value)
+         if (laptop.visibility == VISIBLE) laptop.level(value)
++        deskVoice?.takeIf { it.visibility == VISIBLE }?.setLevel(value)
+         strip.setLevel(value)
+         keys.setDictationLevel(value)
+     }
+@@ -784,6 +853,8 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun cancelGestures() { strip.cancelGestures(); keys.cancelGestures() }
+     /** The editor went away: the next one starts on the letters. */
+     fun reset() {
++        deskExpanded = false
++        laptopDismissed = false
+         closeWheel()
+          laptop.clearPreview(); heldAt = null; hideDictationReview(); closeMenu(); closeEmoji(); closeGif() }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+index 55ccba1..c3d1e73 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/LaptopPad.kt
+@@ -14,7 +14,7 @@ import kotlin.math.roundToInt
+ /** The lower tabletop surface borrows spare height below the hinge. It never keeps a transcript across editors. */
+ @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
+ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private val ink: Int, private val quiet: Int,
+-    private val accent: AccentColors, private val bg: Int, private val showKeys: () -> Unit) : LinearLayout(context) {
++    private val accent: AccentColors, private val bg: Int, private val collapse: () -> Unit, private val showKeys: () -> Unit) : LinearLayout(context) {
+     private fun dp(n: Int) = (resources.displayMetrics.density * n).roundToInt()
+     private val gap = dp(6)
+     private val wide = resources.configuration.screenWidthDp >= 560
+@@ -136,6 +136,9 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+     init {
+         orientation = VERTICAL
+         setPadding(gap,gap,gap,gap)
++        header.cell(action(R.string.hexplus_collapse_desk, if (wide) context.getString(R.string.hexplus_collapse_desk) else "⌄") {
++            if (!active) collapse()
++        }, if (wide) 84 else 44)
+         header.cell(state,0,1f)
+         header.cell(chatKey,64)
+         header.cell(timer,60)
+@@ -238,6 +241,7 @@ internal class LaptopPad(context: Context, private val ime: HexKeyboard, private
+     }
+     private fun refresh() {
+         if (!ime.previewAllowed) chat = false
++        header.getChildAt(0).visibility = if (active) GONE else VISIBLE
+         chatKey.visibility = if (ime.previewAllowed && !active) VISIBLE else GONE
+         chatKey.background = plate(if (chat) accent.fill else tone)
+         chatKey.setTextColor(if (chat) accent.ink else ink)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index 0f42f64..645308d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -40,6 +40,8 @@ internal class VoiceBarView(
+     private val paints: KeyPaints? = null,
+     private val ime: HexKeyboard? = null,
+     private val showKeyboard: () -> Unit = cancel,
++    private val expandDesk: (() -> Unit)? = null,
++    private val showEmoji: (() -> Unit)? = null,
+ ) : LinearLayout(context) {
+     private val density = resources.displayMetrics.density
+     private fun dp(value: Int) = (value * density).roundToInt()
+@@ -95,7 +97,8 @@ internal class VoiceBarView(
+         setPadding(dp(12), dp(12), dp(12), dp(14))
+ 
+         // Respect navigation bar and cutout insets; re-measure when insets arrive mid-pass so bottom keys are never cut off.
+-        setOnApplyWindowInsetsListener { _, insets ->
++        // Embedded tabletop bars already sit inside KeyboardView's system insets.
++        if (expandDesk == null) setOnApplyWindowInsetsListener { _, insets ->
+             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+             val left = dp(12) + bars.left
+             val right = dp(12) + bars.right
+@@ -165,7 +168,24 @@ internal class VoiceBarView(
+             FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL),
+         )
+         if (ime == null) chipScroll.visibility = GONE
+-        idleContainer.addView(chipScroll, LayoutParams(LayoutParams.MATCH_PARENT, dp(CHIP_HEIGHT_DP)))
++        if (expandDesk == null) idleContainer.addView(chipScroll, LayoutParams(-1, dp(CHIP_HEIGHT_DP)))
++        else {
++            // Keep Expand pinned while profiles scroll, including narrow split-screen windows.
++            val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
++            row.addView(chipScroll, LayoutParams(0, dp(CHIP_HEIGHT_DP), 1f))
++            row.addView(TextView(context).apply {
++                setText(R.string.hexplus_expand_desk)
++                setTextColor(paints?.hexAccent?.ink ?: BAR_INK)
++                background = roundedPressable(paints?.hexAccent?.fill ?: BAR_FILL, paints?.hexAccent?.pressed ?: BAR_PRESSED, px(18f))
++                setPadding(dp(16), 0, dp(16), 0)
++                gravity = Gravity.CENTER
++                useInter(600)
++                textSize = 14f
++                isFocusable = true
++                setOnClickListener { expandDesk.invoke() }
++            }, LayoutParams(-2, dp(44)).apply { marginStart = dp(8) })
++            idleContainer.addView(row, LayoutParams(-1, -2))
++        }
+ 
+         // Bottom row: Globe, Keyboard, wide light dictation bar, Backspace, Enter.
+         bottomRow.apply {
+@@ -199,7 +219,7 @@ internal class VoiceBarView(
+         // Hex+ › Emoji in voice mode: back to the keys with the emoji panel open.
+         emojiKey = squareKey(R.drawable.ic_emoji, R.string.keyboard_emoji) {
+             playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Layout)
+-            ime?.emojiFromVoice()
++            if (showEmoji != null) showEmoji.invoke() else ime?.emojiFromVoice()
+         }.apply { visibility = if (collapsed && ime != null) VISIBLE else GONE }
+         val dictateBar = FrameLayout(context).apply {
+             isFocusable = true
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index a5e99a8..fe4ccfa 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -694,7 +694,7 @@
+     <string name="hexplus_key_color_nothing_mono_detail" translatable="false">Pure black, white outlines, dot-matrix letters and one red dot</string>
+     <string name="hexplus_key_color_nothing_red_detail" translatable="false">Dark with a red Return and red Glyph lights</string>
+     <string name="hexplus_laptop_mode" translatable="false">Laptop mode</string>
+-    <string name="hexplus_laptop_mode_detail" translatable="false">Fold the phone halfway and stand it like a laptop: a big Hold to talk button below the fold, with your words large above it. Pinch to make them bigger</string>
++    <string name="hexplus_laptop_mode_detail" translatable="false">Start with the regular voice bar below the hinge. Expand for a larger transcript and trackpad, or collapse for more chat space.</string>
+     <string name="hexplus_laptop_ready" translatable="false">Hold the button and talk</string>
+     <string name="hexplus_laptop_hold" translatable="false">Hold to talk</string>
+     <string name="hexplus_laptop_listening" translatable="false">Listening…</string>
+@@ -1184,4 +1184,6 @@
+     <string name="hexplus_lower_strip_detail" translatable="false">Give the app the full top half in tabletop mode. If there is too little room below the hinge, the toolbar moves back above it.</string>
+     <string name="hexplus_quiet_speech" translatable="false">Quiet speech</string>
+     <string name="hexplus_quiet_speech_detail" translatable="false">Experimental. Detect softer speech and boost quiet recordings locally. Try close to the mic in a quiet room. Background voices may also be picked up.</string>
++    <string name="hexplus_expand_desk" translatable="false">Expand</string>
++    <string name="hexplus_collapse_desk" translatable="false">Collapse</string>
+ </resources>
