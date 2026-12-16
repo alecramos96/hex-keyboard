@@ -1,0 +1,390 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 0bcabf6..364bd9b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Voice mode keeps your style pinned and highlights the active app profile. The timer stops when recording ends", "Voice mode › Toolbar and recording controls"),
+             Item("Highlight text to copy, quote, format code, make a list or change case without leaving the keyboard", "Keyboard › Toolbar › Select text and swipe"),
+             Item("Swipe the toolbar for more shortcuts. Voice stays in reach on the cover screen and the style chip adapts to fit", "Keyboard › Toolbar"),
+         )),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index 44244b2..a8cf56c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -27,11 +27,7 @@ import ly.anoma.hex.speech.SpeechPhase
+ import ly.anoma.hex.useInter
+ import kotlin.math.roundToInt
+ 
+-/** Hex+ › Voice mode redesign: compact dark rounded-top voice panel.
+- * Idle: scrollable row of app profile chips (active chip outlined) above a bottom row of Globe, Keyboard, a wide
+- * light dictation bar with a waveform glyph, Backspace (sharing [DeleteKeyController] with the main keyboard) and Enter.
+- * Recording: a round dark X (cancel), a full-width live waveform of thin white bars driven by mic level, and a round
+- * white check button (stop and insert). Respects navigation bar insets and works folded, unfolded and split. */
++/** Voice controls shared by the cover, unfolded screen and collapsed tabletop panel. */
+ internal class VoiceBarView(
+     context: Context,
+     private val tap: () -> Unit,
+@@ -62,6 +58,8 @@ internal class VoiceBarView(
+     private val chipViews = LinkedHashMap<ProfileKind, LinearLayout>()
+     private val styleChip = LinearLayout(context)
+     private val styleLabel = TextView(context)
++    private val expandKey = if (expandDesk != null) TextView(context) else null
++    private var revealProfile = true
+     private val bottomRow = LinearLayout(context)
+     private lateinit var globeKey: FrameLayout
+     private lateinit var keyboardKey: FrameLayout
+@@ -139,6 +137,8 @@ internal class VoiceBarView(
+             isHorizontalScrollBarEnabled = false
+             overScrollMode = OVER_SCROLL_NEVER
+             isFillViewport = true
++            isHorizontalFadingEdgeEnabled = true
++            setFadingEdgeLength(dp(10))
+         }
+         chipRow.apply {
+             orientation = HORIZONTAL
+@@ -149,16 +149,15 @@ internal class VoiceBarView(
+             gravity = Gravity.CENTER_VERTICAL; isFocusable = true; setPadding(dp(13), 0, dp(13), 0)
+             styleLabel.apply { useInter(600); setTextColor((paints?.ink ?: CHIP_INK)); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f); includeFontPadding = false; maxLines = 1 }
+             addView(styleLabel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+-            background = chipBackground(true)
++            background = roundedPressable(paints?.stripWell ?: CHIP_ACTIVE_FILL, paints?.pressed ?: CHIP_PRESSED, px(18f))
+             styleLabel.text = "✎ " + (ime?.styleName() ?: "")
+             setOnClickListener { playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Typing); ime?.cycleStyle() }
+         }
+-        if (ime != null) chipRow.addView(styleChip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(CHIP_HEIGHT_DP)).apply { marginEnd = dp(8) })
+         for ((index, kind) in VoiceModeMath.chipOrder.withIndex()) {
+             val chip = buildProfileChip(kind)
+             chipViews[kind] = chip
+             chipRow.addView(chip, LayoutParams(LayoutParams.WRAP_CONTENT, dp(CHIP_HEIGHT_DP)).apply {
+-                if (index > 0) marginStart = dp(8)
++                if (index > 0) marginStart = dp(5)
+             })
+         }
+         // START gravity prevents HorizontalScrollView from placing overflowing chips at negative X (clipping the left chip);
+@@ -167,23 +166,24 @@ internal class VoiceBarView(
+             chipRow,
+             FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL),
+         )
+-        if (ime == null) chipScroll.visibility = GONE
+-        if (expandDesk == null) idleContainer.addView(chipScroll, LayoutParams(-1, dp(CHIP_HEIGHT_DP)))
+-        else {
+-            // Keep Expand pinned while profiles scroll, including narrow split-screen windows.
++        if (ime != null) {
+             val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
++            row.addView(styleChip, LayoutParams(-2, dp(CHIP_HEIGHT_DP)).apply { marginEnd = dp(8) })
+             row.addView(chipScroll, LayoutParams(0, dp(CHIP_HEIGHT_DP), 1f))
+-            row.addView(TextView(context).apply {
+-                setText(R.string.hexplus_expand_desk)
+-                setTextColor(paints?.hexAccent?.ink ?: BAR_INK)
+-                background = roundedPressable(paints?.hexAccent?.fill ?: BAR_FILL, paints?.hexAccent?.pressed ?: BAR_PRESSED, px(18f))
+-                setPadding(dp(16), 0, dp(16), 0)
+-                gravity = Gravity.CENTER
+-                useInter(600)
+-                textSize = 14f
+-                isFocusable = true
+-                setOnClickListener { expandDesk.invoke() }
+-            }, LayoutParams(-2, dp(44)).apply { marginStart = dp(8) })
++            expandKey?.let { expand ->
++                expand.apply {
++                    setText(R.string.hexplus_expand_desk)
++                    setTextColor(paints?.stripInk ?: CHIP_INK)
++                    background = roundedPressable(paints?.stripWell ?: CHIP_FILL, paints?.pressed ?: CHIP_PRESSED, px(20f))
++                    setPadding(dp(13), 0, dp(13), 0)
++                    gravity = Gravity.CENTER
++                    useInter(600)
++                    setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
++                    isFocusable = true
++                    setOnClickListener { expandDesk?.invoke() }
++                }
++                row.addView(expand, LayoutParams(-2, dp(44)).apply { marginStart = dp(8) })
++            }
+             idleContainer.addView(row, LayoutParams(-1, -2))
+         }
+ 
+@@ -224,23 +224,23 @@ internal class VoiceBarView(
+         val dictateBar = FrameLayout(context).apply {
+             isFocusable = true
+             contentDescription = context.getString(R.string.hexplus_voice_tap_to_talk)
+-            addView(dictateLabel.apply {
+-                text = context.getString(R.string.hexplus_voice_talk_now)
++            val content = LinearLayout(context).apply {
++                gravity = Gravity.CENTER
++                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
++            }
++            content.addView(dictateIcon.apply {
++                setImageResource(R.drawable.ic_waveform)
++                imageTintList = ColorStateList.valueOf(paints?.hexAccent?.ink ?: BAR_INK)
++            }, LinearLayout.LayoutParams(dp(24), dp(24)))
++            content.addView(dictateLabel.apply {
++                setText(R.string.hexplus_voice_talk_now)
+                 useInter(650)
+                 textSize = 15f
+                 maxLines = 1
+-                gravity = Gravity.CENTER
+                 setTextColor(paints?.hexAccent?.ink ?: BAR_INK)
+-                visibility = GONE
+-            }, FrameLayout.LayoutParams(-1,-1))
+-            background = roundedPressable((paints?.hexAccent?.fill ?: BAR_FILL), (paints?.hexAccent?.pressed ?: BAR_PRESSED), px(14f))
+-            addView(
+-                dictateIcon.apply {
+-                    setImageResource(R.drawable.ic_waveform)
+-                    imageTintList = ColorStateList.valueOf((paints?.hexAccent?.ink ?: BAR_INK))
+-                },
+-                FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER),
+-            )
++            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
++            background = roundedPressable(paints?.hexAccent?.fill ?: BAR_FILL, paints?.hexAccent?.pressed ?: BAR_PRESSED, px(24f))
++            addView(content, FrameLayout.LayoutParams(-1, -1))
+             setOnClickListener {
+                 playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Typing)
+                 tap()
+@@ -352,7 +352,10 @@ internal class VoiceBarView(
+             maxLines = 1
+             ellipsize = TextUtils.TruncateAt.END
+         }
+-        clock.setTextColor(paints?.stripQuiet ?: NOTE_INK)
++        clock.setTextColor(paints?.stripInk ?: NOTE_INK)
++        clock.typeface = android.graphics.Typeface.MONOSPACE
++        clock.background = roundedPressable(paints?.stripTonal ?: CHIP_FILL, paints?.stripTonal ?: CHIP_FILL, px(14f))
++        clock.setPadding(dp(10), dp(3), dp(10), dp(3))
+         recordingHeader.addView(sessionLabel,LayoutParams(-2,-2))
+         recordingHeader.addView(clock,LayoutParams(-2,-2).apply { marginStart = dp(10) })
+         body.addView(recordingHeader,LayoutParams(-1,dp(CHIP_HEIGHT_DP)))
+@@ -372,9 +375,14 @@ internal class VoiceBarView(
+         val active = phase != SpeechPhase.Idle
+         val transcribing = phase == SpeechPhase.Transcribing
+         if (starting) { clock.base = SystemClock.elapsedRealtime(); clock.start() }
+-        if (!active) clock.stop()
++        if (!active || transcribing) clock.stop()
+         recordingHeader.visibility = if (active) VISIBLE else GONE
+-        sessionLabel.text = context.getString(if (transcribing) R.string.hexplus_voice_working else R.string.hexplus_voice_header)
++        sessionLabel.setText(when (phase) {
++            SpeechPhase.Opening -> R.string.hexplus_voice_opening
++            SpeechPhase.Transcribing -> R.string.hexplus_voice_working
++            else -> R.string.hexplus_voice_header
++        })
++        waveform.contentDescription = sessionLabel.text
+         doneKey.isEnabled = !transcribing
+         idleContainer.visibility = if (active) GONE else VISIBLE
+         recordingContainer.visibility = if (active) VISIBLE else GONE
+@@ -392,9 +400,6 @@ internal class VoiceBarView(
+             refreshProfile()
+         }
+         waveform.setPhase(phase)
+-        waveform.contentDescription = context.getString(
+-            if (transcribing) R.string.keyboard_transcribing else R.string.keyboard_recording,
+-        )
+         checkIcon.visibility = if (transcribing) GONE else VISIBLE
+         spinner.visibility = if (transcribing) VISIBLE else GONE
+         doneKey.contentDescription = context.getString(
+@@ -457,25 +462,36 @@ internal class VoiceBarView(
+         }
+     }
+ 
+-    /** Syncs the profile chip outlines with the current app's active [ProfileKind]. */
++    /** Syncs the profile chip colors with the current app's active [ProfileKind]. */
+     fun refreshProfile() {
+         val active = ime?.activeProfileKind ?: return
+-        styleLabel.text = "✎ " + ime.styleName()
++        val style = "✎ " + ime.styleName()
++        if (styleLabel.text != style) {
++            styleLabel.text = style
++            revealProfile = true
++        }
++        styleChip.contentDescription = context.getString(R.string.hexplus_style_switch) + " · " + ime.styleName()
+         for ((kind, chip) in chipViews) {
+             val selected = kind == active
++            if (chip.background != null && chip.isSelected == selected) continue
+             chip.background = chipBackground(selected)
+             chip.isSelected = selected
++            val ink = if (selected) paints?.hexAccent?.ink ?: BAR_INK else paints?.ink ?: CHIP_INK
++            (chip.getChildAt(0) as ImageView).imageTintList = ColorStateList.valueOf(ink)
++            (chip.getChildAt(1) as TextView).setTextColor(ink)
++            revealProfile = true
+         }
+-        val activeChip = chipViews[active] ?: return
+-        chipScroll.post {
+-            val viewW = chipScroll.width
+-            if (viewW <= 0) return@post
+-            val left = activeChip.left
+-            val right = activeChip.right
+-            val scrollX = chipScroll.scrollX
+-            if (left < scrollX) chipScroll.smoothScrollTo(left, 0)
+-            else if (right > scrollX + viewW) chipScroll.smoothScrollTo(right - viewW, 0)
+-        }
++        if (revealProfile) requestLayout()
++    }
++
++    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
++        super.onLayout(changed, l, t, r, b)
++        if ((!changed && !revealProfile) || idleContainer.visibility != VISIBLE) return
++        val chip = chipViews[ime?.activeProfileKind ?: return] ?: return
++        val width = chipScroll.width
++        if (width <= 0) return
++        revealProfile = false
++        chipScroll.scrollTo((chip.left + chip.right - width) / 2, 0)
+     }
+ 
+     /** Syncs the idle Enter key icon and TalkBack label with the active editor's IME action. */
+@@ -504,6 +520,13 @@ internal class VoiceBarView(
+         enterKey.contentDescription = context.getString(descRes)
+     }
+ 
++    private val profileLabelWidth by lazy {
++        chipViews.values.sumOf {
++            val label = it.getChildAt(1) as TextView
++            dp(50) + kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt()
++        }
++    }
++
+     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+         val available = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+         val controls = arrayOf(globeKey, keyboardKey, emojiKey, photoKey, deleteKey, enterKey)
+@@ -517,9 +540,20 @@ internal class VoiceBarView(
+             lp.marginStart = if (i == 0 || child === deleteKey) 0 else gap
+             lp.marginEnd = if (lp.weight > 0f && ime != null) gap else 0
+         }
+-        val showText = available - count * (keyWidth + gap) >= dp(170)
++        val talkWidth = available - count * (keyWidth + gap)
++        val showText = VoiceModeMath.showTalkLabel(talkWidth, dictateLabel.paint.measureText(dictateLabel.text.toString()), dp(52))
+         dictateLabel.visibility = if (showText) VISIBLE else GONE
+-        dictateIcon.visibility = if (showText) GONE else VISIBLE
++        val fixed = dp(34) + styleLabel.paint.measureText(styleLabel.text.toString()).roundToInt() +
++            (expandKey?.let { dp(34) + it.paint.measureText(it.text.toString()).roundToInt() } ?: 0)
++        val allLabels = VoiceModeMath.labelProfiles(available, fixed, profileLabelWidth)
++        for (chip in chipViews.values) {
++            val label = chip.getChildAt(1)
++            val visible = if (allLabels || chip.isSelected) VISIBLE else GONE
++            if (label.visibility != visible) {
++                label.visibility = visible
++                revealProfile = true
++            }
++        }
+         super.onMeasure(widthMeasureSpec,heightMeasureSpec)
+     }
+ 
+@@ -541,12 +575,14 @@ internal class VoiceBarView(
+ 
+     private fun buildProfileChip(kind: ProfileKind): LinearLayout = LinearLayout(context).apply {
+         orientation = HORIZONTAL
+-        gravity = Gravity.CENTER_VERTICAL
+         isFocusable = true
+-        setPadding(dp(11), 0, dp(13), 0)
++        contentDescription = context.getString(kind.label)
++        tooltipText = contentDescription
++        minimumWidth = dp(40)
++        gravity = Gravity.CENTER
++        setPadding(dp(11), 0, dp(11), 0)
+         val iconView = ImageView(context).apply {
+             setImageResource(profileIconRes(kind))
+-            imageTintList = ColorStateList.valueOf(VoiceModeMath.chipIconTint(kind))
+         }
+         val labelView = TextView(context).apply {
+             text = context.getString(kind.label)
+@@ -600,20 +636,9 @@ internal class VoiceBarView(
+         else audio?.playSoundEffect(soundEffect)
+     }
+ 
+-    private fun chipBackground(selected: Boolean): StateListDrawable {
+-        val stroke = if (selected) maxOf(1, px(1.5f).roundToInt()) else 0
+-        val fill = if (selected) (paints?.key ?: CHIP_ACTIVE_FILL) else (paints?.modifier ?: CHIP_FILL)
+-        val radius = px(17f)
+-        fun pill(color: Int) = GradientDrawable().apply {
+-            setColor(color)
+-            cornerRadius = radius
+-            if (stroke > 0) setStroke(stroke, (paints?.hexAccent?.fill ?: CHIP_OUTLINE))
+-        }
+-        return StateListDrawable().apply {
+-            addState(intArrayOf(android.R.attr.state_pressed), pill((paints?.pressed ?: CHIP_PRESSED)))
+-            addState(intArrayOf(), pill(fill))
+-        }
+-    }
++    private fun chipBackground(selected: Boolean): StateListDrawable =
++        if (selected) roundedPressable(paints?.hexAccent?.fill ?: BAR_FILL, paints?.hexAccent?.pressed ?: BAR_PRESSED, px(20f))
++        else roundedPressable(paints?.key ?: CHIP_FILL, paints?.pressed ?: CHIP_PRESSED, px(20f))
+ 
+     private fun roundedPressable(fill: Int, pressed: Int, radius: Float) = StateListDrawable().apply {
+         addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { setColor(pressed); cornerRadius = radius })
+@@ -630,7 +655,6 @@ internal class VoiceBarView(
+         private const val CHIP_FILL = 0xFF232327.toInt()
+         private const val CHIP_ACTIVE_FILL = 0xFF2C2C32.toInt()
+         private const val CHIP_PRESSED = 0xFF36363D.toInt()
+-        private const val CHIP_OUTLINE = 0xFFFFFFFF.toInt()
+         private const val CHIP_INK = 0xFFF2F2F5.toInt()
+         private const val NOTE_INK = 0xFFB8B8C0.toInt()
+         private const val KEY_FILL = 0xFF26262A.toInt()
+@@ -645,7 +669,7 @@ internal class VoiceBarView(
+         private const val CHECK_PRESSED = 0xFFDCDCE2.toInt()
+         private const val CHECK_INK = 0xFF141416.toInt()
+         private const val WAVE_WHITE = 0xFFFFFFFF.toInt()
+-        private const val CHIP_HEIGHT_DP = 34
++        private const val CHIP_HEIGHT_DP = 38
+         private const val KEY_WIDTH_DP = 46
+         private const val KEY_WIDTH_COMPACT_DP = 42
+         private const val KEY_HEIGHT_DP = 48
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt
+index 27a6be0..53cc1a7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceModeMath.kt
+@@ -27,7 +27,11 @@ internal object VoiceModeMath {
+         ProfileKind.Browser,
+     )
+ 
+-    /** Number of vertical white bars that fit inside [widthDp] at the reference pitch. */
++    /** Reserve room for the pinned style and optional tabletop control before expanding profile names. */
++    fun labelProfiles(available: Int, fixed: Int, labels: Int) = available - fixed >= labels
++
++    fun showTalkLabel(width: Int, text: Float, paddingAndIcon: Int) = width >= text + paddingAndIcon
++
+     fun controlWidth(available: Int, count: Int, gap: Int, reserve: Int, maximum: Int): Int =
+         if (count <= 0) 0 else ((available - reserve) / count - gap).coerceIn(0, maximum)
+ 
+@@ -78,16 +82,6 @@ internal object VoiceModeMath {
+         return levels[idx].coerceIn(0f, 1f)
+     }
+ 
+-    /** Accent tint for each profile chip icon on the dark voice panel. */
+-    fun chipIconTint(kind: ProfileKind): Int = when (kind) {
+-        ProfileKind.None -> 0xFFA0A0A8.toInt()
+-        ProfileKind.Email -> 0xFF4DA3FF.toInt()
+-        ProfileKind.Messaging -> 0xFF4DA3FF.toInt()
+-        ProfileKind.Work -> 0xFFFFB74D.toInt()
+-        ProfileKind.Coding -> 0xFF66BB6A.toInt()
+-        ProfileKind.Browser -> 0xFF64B5F6.toInt()
+-    }
+-
+     /** True when the editor's [inputType] is a standard text field (not number/phone/date pad or TYPE_NULL). */
+     fun acceptsText(inputType: Int): Boolean = (inputType and TYPE_MASK_CLASS) == TYPE_CLASS_TEXT
+ 
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index f39422a..fce0494 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1199,4 +1199,5 @@
+     <string name="hexplus_format_upper" translatable="false">Uppercase</string>
+     <string name="hexplus_format_lower" translatable="false">Lowercase</string>
+     <string name="hexplus_format_retry" translatable="false">Could not format this selection. Try selecting a shorter passage.</string>
++    <string name="hexplus_voice_opening" translatable="false">Starting mic…</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceModeMathTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceModeMathTest.kt
+index 29856d7..21ddac1 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceModeMathTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/VoiceModeMathTest.kt
+@@ -7,6 +7,14 @@ import org.junit.Test
+ 
+ 
+ class VoiceModeMathTest {
++    @Test fun voiceControlsRespectTheWindowAndFontSize() {
++        assertFalse(VoiceModeMath.labelProfiles(340, 108, 540))
++        assertTrue(VoiceModeMath.labelProfiles(648, 108, 540))
++        assertFalse(VoiceModeMath.labelProfiles(700, 108 + 100, 540))
++        assertTrue(VoiceModeMath.showTalkLabel(148, 96f, 52))
++        assertFalse(VoiceModeMath.showTalkLabel(148, 152f, 52))
++    }
++
+     @Test fun explicitChoiceSurvivesTemporaryFieldsAndOverridesStartup() {
+         assertFalse(VoiceModeMath.restoreVoice(false, true, true))
+         assertTrue(VoiceModeMath.restoreVoice(null, true, false))
