@@ -1,0 +1,115 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 45d595c..a1e48b7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("The center console fits shorter landscape keyboards and supports two-thumb selection across both arrows", "Keyboard › Split", "Keyboard"),
+             Item("Check on-device AI and optional Gemini with sample text before editing your drafts", "Hex menu › AI Quick Fix and Rewrite", "Keyboard"),
+             Item("Tune transparency and blur per theme with a live keyboard preview", "Settings › Themes › Liquid glass", "KeyColors"),
+             Item("The split toolbar fits a full style name or a tinted pencil button. Hold to read the style", "Keyboard › Split", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
+index 6ddccc6..2c0347a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SplitDictationStage.kt
+@@ -23,8 +23,8 @@ import kotlin.math.roundToInt
+ 
+ /** Hex+ › Split dictation stage: pure geometry, visibility and button sizing for the split keyboard's centre gap. */
+ internal object SplitDictationStageLayout {
+-    /** Four 52dp controls with gutters, two rows around the 56dp microphone. */
+-    fun expanded(widthDp: Float, heightDp: Float) = widthDp >= 224f && heightDp >= 166f
++    /** Four 48dp controls with gutters, two rows around the 56dp microphone. */
++    fun expanded(widthDp: Float, heightDp: Float) = widthDp >= 214f && heightDp >= 154f
+ 
+     /** Minimum raw split gap width in dp required to show the dictation stage. */
+     const val MIN_GAP_DP = 96f
+@@ -244,11 +244,22 @@ internal class SplitDictationStageView(
+                     start = e.x
+                     moved = false
+                     v.isPressed = true
+-                    slide = ime.engine.cursorSlide()
++                    slide = null
++                }
++                MotionEvent.ACTION_POINTER_DOWN -> {
++                    moved = true
++                    if (slide == null) slide = ime.engine.cursorSlide()
++                    slide?.setSelecting(true)
++                }
++                MotionEvent.ACTION_POINTER_UP -> {
++                    if (e.actionIndex == 0) slide = null
++                    else slide?.setSelecting(false)
+                 }
+-                MotionEvent.ACTION_POINTER_DOWN -> { moved = true; slide?.setSelecting(true) }
+                 MotionEvent.ACTION_MOVE -> {
+-                    if (kotlin.math.abs(e.x - start) > slop) moved = true
++                    if (!moved && kotlin.math.abs(e.x - start) > slop) {
++                        moved = true
++                        slide = ime.engine.cursorSlide()
++                    }
+                     if (moved) slide?.moveTo(((e.x - start) / dp(9)).toInt())
+                 }
+                 MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
+@@ -265,7 +276,7 @@ internal class SplitDictationStageView(
+ 
+     private fun updateConsole() {
+         val show = ime.feedback.foldConsole && phase == SpeechPhase.Idle && !ime.engine.secure &&
+-            !ime.privateSession && measuredWidth >= dp(100) && measuredHeight >= dp(160)
++            !ime.privateSession && measuredWidth >= dp(100) && measuredHeight >= dp(154)
+         if (!show && page != 0 && (ime.engine.secure || ime.privateSession)) displayPage(0)
+         val expanded = show && SplitDictationStageLayout.expanded(measuredWidth / density, measuredHeight / density)
+         console.forEach { it.visibility = if (show && !expanded) VISIBLE else GONE }
+@@ -282,6 +293,10 @@ internal class SplitDictationStageView(
+ 
+     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+         val w = MeasureSpec.getSize(widthMeasureSpec)
++        val h = MeasureSpec.getSize(heightMeasureSpec)
++        val vertical = ((h - dp(218)) / 2).coerceAtLeast(0)
++        (tabs.layoutParams as LayoutParams).topMargin = vertical
++        (actions.layoutParams as LayoutParams).bottomMargin = vertical
+         val inset = ((w - dp(288)) / 2).coerceAtLeast(0)
+         tabs.setPadding(inset + dp(3), dp(3), inset + dp(3), dp(3))
+         actions.setPadding(inset, 0, inset, 0)
+@@ -328,6 +343,8 @@ internal class SplitDictationStageView(
+         isClickable = true
+         clipChildren = true
+         layoutDirection = View.LAYOUT_DIRECTION_LTR
++        // A second thumb over the opposite arrow extends the same drag.
++        isMotionEventSplittingEnabled = false
+ 
+         idleFace.isDuplicateParentStateEnabled = true
+         idleFace.background = circlePressable(paints.stripTonal, paints.stripPressed, paints.keyStroke)
+@@ -366,7 +383,7 @@ internal class SplitDictationStageView(
+         addView(stageCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+ 
+         addView(tabs, LayoutParams(-1,dp(44),Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+-        addView(actions, LayoutParams(-1,dp(46),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
++        addView(actions, LayoutParams(-1,dp(44),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+         for ((index, label) in listOf(R.string.hexplus_console_edit,R.string.hexplus_work_ai,R.string.hexplus_fold_write,R.string.hexplus_fold_media).withIndex()) {
+             tabs.slot(chip(label) { displayPage(index) })
+         }
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+index 8d4595c..a2c72b6 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+@@ -4,8 +4,17 @@ import org.junit.Test
+ 
+ class DeskTest {
+     @Test fun splitConsoleKeepsMicAndTouchTargetsClear() {
+-        assertEquals(false, SplitDictationStageLayout.expanded(223f,240f))
+-        assertEquals(false, SplitDictationStageLayout.expanded(320f,165f))
++        assertEquals(false, SplitDictationStageLayout.expanded(213f,240f))
++        assertEquals(false, SplitDictationStageLayout.expanded(320f,153f))
++        assertEquals(true, SplitDictationStageLayout.expanded(214f,154f))
++        for (density in listOf(2f,2.125f,2.25f)) {
++            for ((width, height) in listOf(1929 to 520, 2000 to 380)) {
++                val metrics = SplitDictationStageLayout.measure(true,width,height,width-(560*density).toInt(),
++                    4*density,0,0,density,false,false,false)
++                assertEquals(true, SplitDictationStageLayout.expanded(metrics.slotWidthPx/density,metrics.slotHeightPx/density))
++                assertEquals(true, metrics.slotHeightPx >= metrics.buttonSizePx + 88*density)
++            }
++        }
+         assertEquals(true, SplitDictationStageLayout.expanded(224f,166f))
+         assertEquals(true, SplitDictationStageLayout.expanded(300f,210f))
+     }

@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zz-landscape-console — The center console fits shorter landscape keyboards and supports two-thumb selection across both arrows. Keyboard › Split.
 - 2026-12-15, Astra: 99zy-ai-check — Check on-device AI and optional Gemini with sample text before editing your drafts. Hex menu › AI Quick Fix and Rewrite.
 - 2026-12-15, Astra: 99zx-glass-controls — Tune transparency and blur per theme with a live keyboard preview. Settings › Themes › Liquid glass.
 - 2026-12-15, Astra: 99zw-style-fit — The split toolbar fits a full style name or a tinted pencil button. Hold to read the style. Keyboard › Split.
