@@ -1,0 +1,173 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index ad0a845..37357f4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -8,6 +8,9 @@ internal object WhatsNew {
+     data class Day(val date: String, val items: List<Item>)
+ 
+     val days = listOf(
++        Day("December 16, 2026", listOf(
++            Item("Swipe the toolbar for more shortcuts. Voice stays in reach on the cover screen and the style chip adapts to fit", "Keyboard › Toolbar"),
++        )),
+         Day("December 15, 2026", listOf(
+             Item("Smart dictation uses fast English first, skips heavy Turbo live previews and falls back automatically if processing runs long", "Settings › Dictation › Dictation mode", "Dictation"),
+             Item("Glass themes keep the message box above the keyboard, including themes saved with Extend app under keys", "Settings › Keyboard › Glass", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 56fa868..f29d820 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -112,7 +112,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private var renderedSplitExtras: List<ActionRowItem> = emptyList()
+     private var fullStyle = ""
+     private fun fitStyle(group: LinearLayout, width: Int) {
+-        if (!splitStrip || toolStyle.parent !== group || toolStyle.visibility != VISIBLE) return
++        if (toolStyle.parent !== group || toolStyle.visibility != VISIBLE) return
+         var count = 0
+         for (i in 0 until group.childCount) {
+             val v = group.getChildAt(i)
+@@ -138,11 +138,11 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                 styleWidth = child.measuredWidth
+             } else visible++
+         }
+-        val inset = if (splitStrip) dp(8) else 0
++        val inset = dp(8)
+         @Suppress("NAME_SHADOWING") val available = (available - styleWidth - inset).coerceAtLeast(0)
+         if (visible > 0 && available > 0) {
+             val desiredPx = dp(ToolbarMetrics.buttonWidthDp(available / density, visible))
+-            val minTarget = dp(if (splitStrip) ToolbarMetrics.TARGET_COMPACT_DP else 28)
++            val minTarget = dp(ToolbarMetrics.TARGET_COMPACT_DP)
+             val maxFitPx = ((available - group.paddingLeft - group.paddingRight) / visible).coerceAtLeast(minTarget)
+             val targetPx = minOf(desiredPx, maxFitPx)
+             for (i in 0 until group.childCount) {
+@@ -208,11 +208,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         isFocusable = true
+         addView(toolStyleText, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT, Gravity.CENTER))
+         setPadding(dp(10), 0, dp(10), 0)
+-        if (splitStrip) {
+-            minimumWidth = dp(ToolbarMetrics.TARGET_COMPACT_DP)
+-            background = InsetDrawable(shape(androidx.core.graphics.ColorUtils.blendARGB(stripTonal, hexAccent.fill, .17f), pill/2f, null),
+-                0, dp(3), 0, dp(3))
+-        }
++        minimumWidth = dp(ToolbarMetrics.TARGET_COMPACT_DP)
++        val tint = androidx.core.graphics.ColorUtils.blendARGB(stripTonal, hexAccent.fill, .17f)
++        background = InsetDrawable(pillPressable(tint, pill / 2f), 0, dp(3), 0, dp(3))
+         setOnClickListener { host.flushRollover(); ime.cycleStyle() }
+     }
+     private val staticToolButtons = listOf(toolEmoji, toolGif, toolPhoto, toolPaste, toolClipboard, toolEdit, toolSnippets, toolLiteral, toolSettings, toolUndo, toolRedo, toolVoice)
+@@ -394,39 +392,35 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         inlineArea.addView(inlinePinned, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+         inlineArea.visibility = GONE
+         idleRow.addView(inlineArea, LinearLayout.LayoutParams(0, -1, 1f))
+-        val groupInsetY = ((2 * centre - pill) / 2).coerceAtLeast(0)
+         toolsGroup.apply {
+             orientation = LinearLayout.HORIZONTAL
+             gravity = Gravity.CENTER_VERTICAL
+             setPadding(dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0, dp(ToolbarMetrics.CONTAINER_PADDING_DP), 0)
+-            if (!splitStrip) {
+-                background = InsetDrawable(shape(stripTonal, pill / 2f, host.paints.keyStroke), 0, groupInsetY, 0, groupInsetY)
+-            }
+         }
+         staticToolButtons.forEach {
+             toolsGroup.addView(it, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MAX_DP), -1))
+         }
+         toolsGroup.addView(toolStyle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+-        if (splitStrip) {
+-            // Hex+ › Keep the toolbar pill's rounded ends and outline intact when icons scroll inside the split half.
+-            fun stylePillScroll(scroll: HorizontalScrollView) {
+-                scroll.background = shape(stripTonal, pill / 2f, host.paints.keyStroke)
+-                host.paints.keyStroke?.let { stroke ->
+-                    scroll.foreground = GradientDrawable().apply {
+-                        cornerRadius = pill / 2f
+-                        setStroke(maxOf(1, dp(1)), stroke)
+-                    }
++        // Hex+ › Keep the toolbar pill's rounded ends and outline intact when icons scroll on either screen.
++        fun stylePillScroll(scroll: HorizontalScrollView) {
++            scroll.background = shape(stripTonal, pill / 2f, host.paints.keyStroke)
++            host.paints.keyStroke?.let { stroke ->
++                scroll.foreground = GradientDrawable().apply {
++                    cornerRadius = pill / 2f
++                    setStroke(maxOf(1, dp(1)), stroke)
+                 }
+-                scroll.clipToOutline = true
+-                scroll.isHorizontalFadingEdgeEnabled = true
+-                scroll.setFadingEdgeLength(dp(10))
+             }
+-            stylePillScroll(toolsScroll)
+-            toolsScroll.addView(toolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1))
+-            toolsRow.addView(toolsScroll, LayoutParams(LayoutParams.WRAP_CONTENT, pill, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+-                marginStart = dp(ToolbarMetrics.CONTAINER_PADDING_DP)
+-                marginEnd = dp(4)
+-            })
++            scroll.clipToOutline = true
++            scroll.isHorizontalFadingEdgeEnabled = true
++            scroll.setFadingEdgeLength(dp(10))
++        }
++        stylePillScroll(toolsScroll)
++        toolsScroll.addView(toolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1))
++        toolsRow.addView(toolsScroll, LayoutParams(LayoutParams.WRAP_CONTENT, pill, Gravity.START or Gravity.CENTER_VERTICAL).apply {
++            marginStart = dp(ToolbarMetrics.CONTAINER_PADDING_DP)
++            marginEnd = dp(4)
++        })
++        if (splitStrip) {
+             rightToolsGroup.apply {
+                 orientation = LinearLayout.HORIZONTAL
+                 gravity = Gravity.CENTER_VERTICAL
+@@ -440,10 +434,6 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             })
+             rightToolsRow.visibility = GONE
+             suggestionsHost.addView(rightToolsRow, LinearLayout.LayoutParams(0, -1, 1f))
+-        } else {
+-            toolsRow.addView(toolsGroup, LayoutParams(LayoutParams.WRAP_CONTENT, -1, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+-                marginStart = dp(ToolbarMetrics.CONTAINER_PADDING_DP)
+-            })
+         }
+         toolsRow.visibility = GONE
+         toolsHost.addView(toolsRow, LinearLayout.LayoutParams(0, -1, 1f))
+@@ -555,6 +545,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         toolsHost.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         aiKey.visibility = GONE
+         toolsHost.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
++        // Keep voice outside the scrolling tools on a single strip.
++        voiceKey.background = InsetDrawable(pillPressable(
++            androidx.core.graphics.ColorUtils.blendARGB(stripTonal, hexAccent.fill, .16f), pill / 2f
++        ), dp(3), ((2 * centre - pill) / 2).coerceAtLeast(0), dp(3), ((2 * centre - pill) / 2).coerceAtLeast(0))
+         voiceKey.visibility = GONE
+         toolsHost.addView(voiceKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         menuKey.apply {
+@@ -881,7 +875,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             busy = toolsBusy, secure = { ime.engine.secure },
+             emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection || ime.canUndoEdit },
+             canRedo = { ime.canRedoEdit },
+-            voice = { !compact && ime.feedback.voiceModeButton },
++            voice = { splitStrip && !compact && ime.feedback.voiceModeButton },
+             photo = { !compact && ime.showsPhotoTool() },
+             edit = { !compact && ime.showsEditTool() },
+             gif = { !compact && ime.showsGifTool() },
+@@ -1023,7 +1017,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         menuKey.visibility = if (compact || reviewActive) GONE else VISIBLE
+         menuKey.text = context.getString(when {
+             choosing -> R.string.keyboard_menu_done
+-            show || shared || chips || (splitStrip && hasAnyTools) -> R.string.keyboard_menu_more
++            show || shared || chips || hasAnyTools -> R.string.keyboard_menu_more
+             else -> R.string.keyboard_menu_open
+         })
+         menuKey.contentDescription = context.getString(if (choosing) R.string.keyboard_menu_done else R.string.keyboard_menu)
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/ToolbarMetricsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/ToolbarMetricsTest.kt
+index 250d22f..2c81ba5 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/ToolbarMetricsTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/ToolbarMetricsTest.kt
+@@ -5,6 +5,14 @@ import org.junit.Assert.assertTrue
+ import org.junit.Test
+ 
+ class ToolbarMetricsTest {
++    @Test
++    fun crowdedCoverStripScrollsWithoutShrinkingOrClippingTheStyleName() {
++        assertEquals(36, ToolbarMetrics.buttonWidthDp(186f, 9))
++        assertEquals(false, ToolbarMetrics.showStyleName(186, 9, 36, 80))
++        assertEquals(false, ToolbarMetrics.showStyleName(259, 5, 36, 80))
++        assertEquals(true, ToolbarMetrics.showStyleName(260, 5, 36, 80))
++    }
++
+     @Test
+     fun iconsAreTwentyDpAndWideStripsUseFullFortyEightDpTargets() {
+         assertEquals(20, ToolbarMetrics.ICON_DP)
