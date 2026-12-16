@@ -1,0 +1,56 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 22388fa..420b325 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Tabletop opens expanded again. Collapse to the voice bar and tap Expand to return", "Settings › Keyboard › Laptop mode", "Keyboard"),
+             Item("Laptop mode opens with the compact voice bar. Expand for a transcript and trackpad, then collapse to see more chat", "Settings › Keyboard › Laptop mode", "Keyboard"),
+             Item("Download Gemma 4 E2B for offline Quick Fix and Rewrite without an API key", "Hex menu › AI › Local model", "Keyboard"),
+             Item("Quick Fix and Rewrite can finish model setup in a visible window and preview the result", "Hex menu › AI › Test on-device AI", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 7783098..8a95935 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -89,7 +89,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         collapse = { setDeskExpanded(false) }) {
+         dismissDesk()
+     }.apply { visibility = GONE }
+-    private var deskExpanded = false
++    private var deskExpanded = true
+     private var deskVoice: VoiceBarView? = null
+     private fun setDeskExpanded(expanded: Boolean) {
+         if (!laptopPosture || phase != SpeechPhase.Idle) return
+@@ -557,7 +557,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     }
+     private fun updateLaptop(tabletop: Boolean) {
+         if (compact) return
+-        if (!tabletop) { laptopDismissed = false; deskExpanded = false }
++        if (!tabletop) { laptopDismissed = false; deskExpanded = true }
+         laptopPosture = tabletop
+         val want = tabletop && ime.feedback.laptopMode && !laptopDismissed && !ime.engine.secure
+         if (want && !deskExpanded && menu.visibility != VISIBLE && reviewPanel.visibility != VISIBLE &&
+@@ -853,7 +853,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     fun cancelGestures() { strip.cancelGestures(); keys.cancelGestures() }
+     /** The editor went away: the next one starts on the letters. */
+     fun reset() {
+-        deskExpanded = false
++        deskExpanded = true
+         laptopDismissed = false
+         closeWheel()
+          laptop.clearPreview(); heldAt = null; hideDictationReview(); closeMenu(); closeEmoji(); closeGif() }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index fe4ccfa..7fb4bab 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -694,7 +694,7 @@
+     <string name="hexplus_key_color_nothing_mono_detail" translatable="false">Pure black, white outlines, dot-matrix letters and one red dot</string>
+     <string name="hexplus_key_color_nothing_red_detail" translatable="false">Dark with a red Return and red Glyph lights</string>
+     <string name="hexplus_laptop_mode" translatable="false">Laptop mode</string>
+-    <string name="hexplus_laptop_mode_detail" translatable="false">Start with the regular voice bar below the hinge. Expand for a larger transcript and trackpad, or collapse for more chat space.</string>
++    <string name="hexplus_laptop_mode_detail" translatable="false">Start with the full transcript and trackpad. Collapse to the voice bar for more chat space, then tap Expand to return.</string>
+     <string name="hexplus_laptop_ready" translatable="false">Hold the button and talk</string>
+     <string name="hexplus_laptop_hold" translatable="false">Hold to talk</string>
+     <string name="hexplus_laptop_listening" translatable="false">Listening…</string>

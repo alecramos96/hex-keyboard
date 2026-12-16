@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zzm-expanded-tabletop — Tabletop opens expanded again. Collapse to the voice bar and tap Expand to return. Settings › Keyboard › Laptop mode.
 - 2026-12-15, Astra: 99zzl-gemma-native — Package CPU-only LiteRT with SHA-256 pins and scoped symbol checks for its two native libraries. Fixes Gemma and tabletop builds.
 - 2026-12-15, Astra: 99zzk-tabletop-voice — Laptop mode opens with the compact voice bar. Expand for a transcript and trackpad, then collapse to see more chat. Settings › Keyboard › Laptop mode.
 - 2026-12-15, Astra: 99zzj-local-gemma — Download Gemma 4 E2B for offline Quick Fix and Rewrite without an API key. Hex menu › AI › Local model.
