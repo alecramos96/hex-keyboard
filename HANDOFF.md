@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-15, Astra: 99zzq-local-modes — Choose Smart, Precision, Whisper or AI prompt from the keyboard, with Private session available alongside. Hex menu › Dictation mode.
 - 2026-12-15, Astra: 99zzp-whisper-turbo — Download Whisper Large V3 Turbo and choose Precision for offline dictation. Settings › Dictation › Dictation mode.
 - 2026-12-15, Astra: 99zzo-dictation-restarts — Gemma handles restarted phrases and rejects changes to common English negatives. Settings › Dictation › Gemma dictation review.
 - 2026-12-15, Astra: 99zzn-gemma-dictation — Review likely dictation mistakes with offline Gemma and choose which version to insert. Settings › Dictation › Gemma dictation review.

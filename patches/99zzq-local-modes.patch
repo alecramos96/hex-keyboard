@@ -1,0 +1,215 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 72505da..fab2026 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -581,9 +581,17 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                             val turbo = ModelStore.turbo
+                             val status = turbo.state.collectAsState().value
+                             val mode = remember(revision) { speech.speechMode }
+-                            Entry("* Dictation mode", mode.detail, mode.title, {
+-                                speech.speechMode = SpeechMode.entries[(mode.ordinal + 1) % SpeechMode.entries.size]
++                            var choosingMode by remember { mutableStateOf(false) }
++                            Entry("* " + stringResource(R.string.hexplus_speech_modes), mode.detail, mode.title, {
++                                choosingMode = !choosingMode
+                             }, noteLines = Int.MAX_VALUE)
++                            if (choosingMode) for (choice in SpeechMode.entries) {
++                                Rule()
++                                Entry(choice.title, choice.detail, if (mode == choice) "✓" else "", {
++                                    speech.speechMode = choice
++                                    choosingMode = false
++                                }, noteLines = Int.MAX_VALUE)
++                            }
+                             Rule()
+                             val hint = if (status == ModelStore.State.Ready) "Stored on this device" else
+                                 "574 MB · Wi-Fi first. Standard Whisper takes over if Turbo is missing or memory is low."
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 549167e..76dfb7e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 15, 2026", listOf(
++            Item("Choose Smart, Precision, Whisper or AI prompt from the keyboard, with Private session available alongside", "Hex menu › Dictation mode", "Dictation"),
+             Item("Download Whisper Large V3 Turbo and choose Precision for offline dictation", "Settings › Dictation › Dictation mode", "Dictation"),
+             Item("Gemma handles restarted phrases and rejects changes to common English negatives", "Settings › Dictation › Gemma dictation review", "Dictation"),
+             Item("Review likely dictation mistakes with offline Gemma and choose which version to insert", "Settings › Dictation › Gemma dictation review", "Dictation"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index f9beb80..22b2333 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -34,6 +34,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+         NextDictation(R.string.keyboard_menu_next_dictation), Feedback(R.string.keyboard_menu_feedback),
+         Accents(R.string.keyboard_menu_accents), Clipboard(R.string.keyboard_menu_clipboard),
+         CropScreenshot(R.string.hexplus_crop_title),
++        SpeechModes(R.string.hexplus_speech_modes),
+         Ai(R.string.hexplus_ai_title), Layout(R.string.hexplus_layout_menu),
+         Snippets(R.string.hexplus_snippets),
+         AppProfile(R.string.hexplus_app_profile_menu),
+@@ -141,6 +142,10 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                 row(s(R.string.hexplus_private_session), onOff(ime.privateSession)) {
+                     ime.setPrivateSession(!ime.privateSession); home()
+                 }
++                if (!ime.engine.secure) row(s(R.string.hexplus_speech_modes), ime.preferences.speechMode.title) {
++                    direct = false
++                    show(Page.SpeechModes)
++                }
+                 // Labs › Keyboard › Clipboard history; never in a password field or Private session.
+                 if (ime.feedback.clipboardHistory && !ime.engine.secure && PrivateSession.allowsClipboardPreview(ime.privateSession))
+                     row(s(R.string.keyboard_menu_clipboard), s(R.string.keyboard_menu_arrow)) { clipboardPage(direct = false) }
+@@ -226,6 +231,18 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+             Page.Accents -> Unit
+             Page.Clipboard -> clipboard.fill()
+             Page.CropScreenshot -> fillCropScreenshot()
++            Page.SpeechModes -> {
++                for (mode in ly.anoma.hex.speech.SpeechMode.entries) {
++                    row(mode.title, if (ime.preferences.speechMode == mode) chosen else "") {
++                        ime.preferences.speechMode = mode
++                        home()
++                    }
++                }
++                row(s(R.string.hexplus_private_session), onOff(ime.privateSession)) {
++                    ime.setPrivateSession(!ime.privateSession)
++                    show(Page.SpeechModes)
++                }
++            }
+             Page.Ai -> {
+                 val report = TextView(context).apply {
+                     setTextColor(inkColor)
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt b/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
+index 187c86e..d6aec8e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
+@@ -201,7 +201,8 @@ internal class MicCapture(
+         if (active != null) return
+         val ticket = Ticket(options, field, end, audio)
+         DictationSounds.prepare(context)?.let { ticket.sounds = true; ticket.guardMs = it; ticket.startPending = true }
+-        ticket.quiet = place == DictationPlace.Keyboard && SpeechPreferences(context).quietSpeech
++        ticket.quiet = place == DictationPlace.Keyboard &&
++            (options.mode == SpeechMode.Quiet || SpeechPreferences(context).quietSpeech)
+         ticket.previewEnabled = caption != null && captionsEnabled()
+         active = ticket
+         publish(SpeechPhase.Opening)
+@@ -385,6 +386,10 @@ internal class MicCapture(
+             decoding = ticket
+             try {
+                 if (ticket.cancelled) return@execute
++                if (ticket.options.mode == SpeechMode.Smart) {
++                    ticket.options = ticket.options.routed(count, ModelStore.english.installed(context) != null,
++                        ModelStore.turbo.installed(context) != null)
++                }
+                 val heard = recognizer.decode(pcm, count, ticket.options, ticket.job)
+                 ticket.spent = recognizer.spent(ticket.job)
+                 if (ticket.cancelled) return@execute
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+index a0c9a10..5517b7a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+@@ -122,10 +122,15 @@ internal fun swipeUnreadableIn(pinned: Spoken?, spoken: DictationLanguage): Stri
+ 
+ internal enum class SpeechMode(val title: String, val detail: String) {
+     Standard("Standard", "Use your usual local speech model and Labs preferences."),
+-    Precision("Precision", "Use Whisper Large V3 Turbo for keyboard dictation. Slower on long clips. Translation stays on standard Whisper.");
++    Smart("Smart", "Prefer installed Parakeet for short English clips and Turbo for longer or multilingual speech. Falls back to standard Whisper."),
++    Precision("Precision", "Prefer Whisper Large V3 Turbo for every clip. Translation stays on standard Whisper."),
++    Quiet("Whisper", "Boost soft speech and prefer Turbo. Use close to the microphone in a quiet room."),
++    Prompt("AI prompt", "Prefer Turbo and add English recognition hints for AI tools and coding, alongside your vocabulary.");
+ 
+-    fun applyTo(options: SpeechOptions) = if (this == Precision && !options.translate)
+-        options.copy(turbo = true, fastEnglish = false) else options
++    fun applyTo(options: SpeechOptions): SpeechOptions {
++        if (options.translate || this == Standard) return options
++        return options.copy(mode = this, turbo = this != Smart, fastEnglish = this == Smart)
++    }
+ }
+ 
+ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguage, val clean: Boolean, val translate: Boolean,
+@@ -146,7 +151,16 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
+                                    /** Labs › Automatic listens for the language's candidates, [spoken] first: empty unless
+                                     * Automatic is chosen with the lab on. One candidate decodes as the lab off does. */
+                                    val candidates: List<DictationLanguage> = emptyList(),
+-                                   val turbo: Boolean = false) {
++                                   val turbo: Boolean = false,
++                                   val mode: SpeechMode = SpeechMode.Standard) {
++    /** Use the trimmed speech duration. Never select an English-only engine for a language choice. */
++    fun routed(samples: Int, englishReady: Boolean, turboReady: Boolean): SpeechOptions {
++        if (translate || mode != SpeechMode.Smart) return this
++        val fast = englishReady && spoken == DictationLanguage.English && candidates.size <= 1 &&
++            (samples <= 8 * 16000 || !turboReady)
++        return copy(fastEnglish = fast, turbo = !fast && turboReady)
++    }
++
+     /** The languages the standard model may write in, [spoken] first. */
+     val languages get() = candidates.ifEmpty { listOf(spoken) }
+     /** These options once the decode chose [heard] among [candidates]: the text is formatted and inserted in it, and it
+@@ -154,7 +168,12 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
+     fun writtenIn(heard: DictationLanguage) = copy(spoken = heard, translate = translate && heard == DictationLanguage.Spanish)
+     /** Whisper's prompt and Parakeet's vocabulary. A translated dictation gets only the custom terms, and off
+      * the lab's hints are the terms exactly as they always were. */
+-    val recognitionHints get() = if (!learnFixes || translate) vocabulary else hints
++    val recognitionHints: List<String> get() {
++        val own = if (!learnFixes || translate) vocabulary else hints
++        if (mode != SpeechMode.Prompt || translate || spoken != DictationLanguage.English || candidates.size > 1) return own
++        return (own + listOf("Claude", "OpenBot", "Grok", "ChatGPT", "Gemma", "GitHub", "T3 Code",
++            "Kotlin", "API", "JSON", "pull request", "Gradle", "Hex+")).distinctBy { it.lowercase() }
++    }
+ }
+ 
+ /** The recognizers' hints: the custom terms alone unless the lab is on and the dictation isn't translated,
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt b/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt
+index 03bc0c5..35b1079 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt
+@@ -43,7 +43,9 @@ internal class LocalSpeech(private val app: Context) : Recognizer {
+     }
+     override fun abort(job: Long) = SpeechModel.abort(job)
+     override fun spent(job: Long) = SpeechModel.spent(job)
+-    override fun timed(times: DictationTimes, options: SpeechOptions) = ModelChoiceStore(app).dictated(times, options)
++    override fun timed(times: DictationTimes, options: SpeechOptions) {
++        if (options.mode == SpeechMode.Standard) ModelChoiceStore(app).dictated(times, options)
++    }
+ 
+     private fun lowMemoryNoteDue(): Boolean {
+         val prefs = app.getSharedPreferences("speech", Context.MODE_PRIVATE)
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index e3ec2ce..41513b4 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1193,4 +1193,5 @@
+     <string name="hexplus_gemma_original" translatable="false">Gemma preview · Show original</string>
+     <string name="hexplus_gemma_same" translatable="false">Original · No suggested changes</string>
+     <string name="hexplus_gemma_fail" translatable="false">Original · No safe suggestion available</string>
++    <string name="hexplus_speech_modes" translatable="false">Dictation mode</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt b/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt
+index 5da55b6..fcdc0a7 100644
+--- a/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt
+@@ -6,6 +6,27 @@ import org.junit.Test
+ class SpeechModeTest {
+     private val base = SpeechOptions(Style.Casual, DictationLanguage.English, true, false, fastEnglish = true)
+ 
++    @Test fun routesBySpeechLengthLanguageAndDownloads() {
++        val smart = SpeechMode.Smart.applyTo(base)
++        assertEquals(Engine.English, engineFor(smart.routed(128000, true, true)))
++        assertTrue(smart.routed(128001, true, true).turbo)
++        assertTrue(smart.routed(20000, false, true).turbo)
++        assertFalse(smart.routed(20000, false, false).turbo)
++        val multi = smart.copy(candidates = listOf(DictationLanguage.English, DictationLanguage.Spanish))
++        assertTrue(multi.routed(8000, true, true).turbo)
++        assertEquals(Engine.Standard, engineFor(multi.routed(8000, true, false)))
++        assertTrue(SpeechMode.Quiet.applyTo(base).turbo)
++    }
++
++    @Test fun promptKeepsOwnTermsFirstAndDoesNotForceSpellings() {
++        val prompt = SpeechMode.Prompt.applyTo(base.copy(vocabulary = listOf("MyApp", "GROK")))
++        assertEquals("MyApp", prompt.recognitionHints.first())
++        assertEquals(1, prompt.recognitionHints.count { it.equals("grok", true) })
++        assertTrue("Claude" in prompt.recognitionHints)
++        assertFalse("Claude" in prompt.vocabulary)
++        assertEquals(prompt.vocabulary, prompt.copy(translate = true).recognitionHints)
++    }
++
+     @Test fun precisionOverridesFastEnglishAndLeavesTranslationAlone() {
+         val precision = SpeechMode.Precision.applyTo(base)
+         assertTrue(precision.turbo)
