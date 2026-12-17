@@ -1,0 +1,144 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 89f16c1..26c4e73 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Switching from tabletop voice mode to the keyboard now opens the full non-split keyboard and restores Split when unfolded flat", "Settings › Keyboard › Tabletop posture", "Keyboard"),
+             Item("Smart dictation is accurate again: English uses punctuated Whisper so ums and \"no wait\" corrections clean up, and Turbo runs about four times faster", "Settings › Dictation › Dictation mode", "Dictation"),
+             Item("Rift pairs a violet chassis with luminous cyan seams and deep raised caps", "Settings › Themes", "KeyColors"),
+             Item("Foundry adds machined silver, dark graphite and a striped yellow return", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 50b479a..193de3d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -187,7 +187,22 @@ class HexKeyboard : InputMethodService() {
+     internal val screenSlot get() = (if (wideScreen) "Inner" else "Cover") +
+         (if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) "Land" else "Portrait")
+     internal val activeUnfoldedWidth: UnfoldedWidth
+-        get() = if (feedback.floatingKeys) UnfoldedWidth.Full else AppProfiles.resolveLayout(activePackage, feedback.appProfiles, feedback.profileWidth(screenSlot) ?: feedback.unfoldedWidth)
++        get() {
++            if (feedback.floatingKeys) return UnfoldedWidth.Full
++            val preferred = AppProfiles.resolveLayout(activePackage, feedback.appProfiles, feedback.profileWidth(screenSlot) ?: feedback.unfoldedWidth)
++            return TabletopPosture.unfoldedWidth(preferred, tabletopActive)
++        }
++    /** Hex+ › Tabletop posture: whether the Fold is currently half-opened like a laptop, and whether the user switched from tabletop voice to keys. */
++    internal var tabletopActive: Boolean = false
++        private set
++    internal var tabletopDismissed: Boolean = false
++    internal fun tabletopPostureChanged(tabletop: Boolean) {
++        if (tabletopActive == tabletop) return
++        tabletopActive = tabletop
++        if (!tabletop) tabletopDismissed = false
++        val old = view ?: return
++        if (old.unfolded != activeUnfoldedWidth) main.post { relayout() }
++    }
+     /** Hex+ › Per-screen keyboard height for the active display, respecting any per-app override. */
+     internal val profileHeight: KeyboardHeight
+         get() = AppProfiles.resolveHeight(activePackage, feedback.appProfiles, feedback.profileHeight(screenSlot) ?: feedback.heightFor(wideScreen))
+@@ -969,7 +984,7 @@ class HexKeyboard : InputMethodService() {
+     override fun onConfigurationChanged(newConfig: Configuration) {
+         super.onConfigurationChanged(newConfig)
+         // Hex+ › Tabletop posture's smaller keys were for the inner screen's crease, not the other screen.
+-        if (view?.wide != wideScreen) tabletopHeight = null
++        if (view?.wide != wideScreen) { tabletopHeight = null; tabletopActive = false; tabletopDismissed = false }
+         // A keyboard attached or folded away, Android's "Show on-screen keyboard" changed, display folded/unfolded,
+         // or wallpaper/night mode updated a Dynamic color palette: rebuild before matching the navigation bar.
+         if (bar != null) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index bc443fa..5abdcf1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -98,9 +98,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     }
+ 
+     private fun dismissDesk() {
+-        laptopDismissed = true
++        ime.tabletopDismissed = true
+         updateLaptop(laptopPosture)
+         placeTabletop()
++        if (unfoldedChoice != ime.activeUnfoldedWidth) post { ime.relayout() }
+     }
+ 
+     private fun showDeskVoice() {
+@@ -131,7 +132,6 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         if (menu.visibility != VISIBLE && reviewPanel.visibility != VISIBLE) keys.visibility = VISIBLE
+     }
+ 
+-    private var laptopDismissed = false
+     val inTabletop get() = laptopPosture
+     private var laptopPosture = false
+ 
+@@ -499,7 +499,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         val keysHeight = keys.menuHeight
+         val stripHeight = if (keys.emojiOpen || keys.gifOpen) emojiStrip else strip.stripHeight + actionRow.currentHeight
+         val room = TabletopPosture.roomBelow(active, contentBottom, margin)
+-        val desk = ime.feedback.laptopMode && !laptopDismissed && !ime.engine.secure &&
++        val desk = ime.feedback.laptopMode && !ime.tabletopDismissed && !ime.engine.secure &&
+             menu.visibility != VISIBLE && reviewPanel.visibility != VISIBLE
+         if (desk && !deskExpanded && !keys.emojiOpen && !keys.gifOpen) {
+             // Wrap the actual voice controls and remove the hinge spacer from the IME height.
+@@ -560,9 +560,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     }
+     private fun updateLaptop(tabletop: Boolean) {
+         if (compact) return
+-        if (!tabletop) { laptopDismissed = false; deskExpanded = true }
++        if (!tabletop) { ime.tabletopDismissed = false; deskExpanded = true }
+         laptopPosture = tabletop
+-        val want = tabletop && ime.feedback.laptopMode && !laptopDismissed && !ime.engine.secure
++        ime.tabletopPostureChanged(tabletop)
++        val want = tabletop && ime.feedback.laptopMode && !ime.tabletopDismissed && !ime.engine.secure
+         if (want && !deskExpanded && menu.visibility != VISIBLE && reviewPanel.visibility != VISIBLE &&
+             !keys.emojiOpen && !keys.gifOpen) {
+             showDeskVoice()
+@@ -732,7 +733,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         closeWheel()
+ 
+         if ((deskVoice?.visibility == VISIBLE || laptop.visibility == VISIBLE) && !strip.recording) {
+-            laptopDismissed = true
++            ime.tabletopDismissed = true
+             updateLaptop(laptopPosture)
+         }
+         if (compact || strip.recording) return
+@@ -861,7 +862,6 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+     /** The editor went away: the next one starts on the letters. */
+     fun reset() {
+         deskExpanded = true
+-        laptopDismissed = false
+         closeWheel()
+          laptop.clearPreview(); heldAt = null; hideDictationReview(); closeMenu(); closeEmoji(); closeGif() }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+index bcf0918..3833929 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+@@ -203,4 +203,8 @@ internal object TabletopPosture {
+         return KeyboardHeight.entries.lastOrNull { it.share <= share && fixed + rows * it.share / share <= cap }
+             ?: KeyboardHeight.entries.first()
+     }
++
++    /** Hex+ › Tabletop posture: switch Split layout to Full while half-opened like a laptop, restoring Split when flat. */
++    fun unfoldedWidth(preferred: ly.anoma.hex.typing.UnfoldedWidth, tabletop: Boolean): ly.anoma.hex.typing.UnfoldedWidth =
++        if (tabletop && preferred == ly.anoma.hex.typing.UnfoldedWidth.Split) ly.anoma.hex.typing.UnfoldedWidth.Full else preferred
+ }
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/TabletopPostureTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/TabletopPostureTest.kt
+index ec6886f..29da50c 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/TabletopPostureTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/TabletopPostureTest.kt
+@@ -18,6 +18,14 @@ class TabletopPostureTest {
+         assertEquals(TabletopPlacement.Normal, place(null))
+     }
+ 
++    @Test
++    fun tabletopSwitchesSplitToFullAndRestoresWhenFlat() {
++        assertEquals(ly.anoma.hex.typing.UnfoldedWidth.Full, TabletopPosture.unfoldedWidth(ly.anoma.hex.typing.UnfoldedWidth.Split, tabletop = true))
++        assertEquals(ly.anoma.hex.typing.UnfoldedWidth.Split, TabletopPosture.unfoldedWidth(ly.anoma.hex.typing.UnfoldedWidth.Split, tabletop = false))
++        assertEquals(ly.anoma.hex.typing.UnfoldedWidth.Left, TabletopPosture.unfoldedWidth(ly.anoma.hex.typing.UnfoldedWidth.Left, tabletop = true))
++        assertEquals(ly.anoma.hex.typing.UnfoldedWidth.Full, TabletopPosture.unfoldedWidth(ly.anoma.hex.typing.UnfoldedWidth.Full, tabletop = true))
++    }
++
+     @Test
+     fun flatIsNormal() {
+         assertEquals(TabletopPlacement.Normal, place(line.copy(halfOpened = false)))
