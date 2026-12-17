@@ -1,0 +1,339 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/SwipeTrailSettings.kt b/android/app/src/main/java/ly/anoma/hex/SwipeTrailSettings.kt
+index d718acb..f402504 100644
+--- a/android/app/src/main/java/ly/anoma/hex/SwipeTrailSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/SwipeTrailSettings.kt
+@@ -57,6 +57,11 @@ internal val SwipeTrailStyle.label get() = when (this) {
+     SwipeTrailStyle.Comet -> R.string.hexplus_swipe_trail_comet
+     SwipeTrailStyle.Glow -> R.string.hexplus_swipe_trail_glow
+     SwipeTrailStyle.Dotted -> R.string.hexplus_swipe_trail_dotted
++    SwipeTrailStyle.Helix -> R.string.hexplus_swipe_trail_helix
++    SwipeTrailStyle.Voltage -> R.string.hexplus_swipe_trail_voltage
++    SwipeTrailStyle.Stardust -> R.string.hexplus_swipe_trail_stardust
++    SwipeTrailStyle.Sonar -> R.string.hexplus_swipe_trail_sonar
++    SwipeTrailStyle.Equalizer -> R.string.hexplus_swipe_trail_equalizer
+ }
+ private val SwipeTrailStyle.detail get() = when (this) {
+     SwipeTrailStyle.Solid -> R.string.hexplus_swipe_trail_solid_detail
+@@ -64,6 +69,11 @@ private val SwipeTrailStyle.detail get() = when (this) {
+     SwipeTrailStyle.Comet -> R.string.hexplus_swipe_trail_comet_detail
+     SwipeTrailStyle.Glow -> R.string.hexplus_swipe_trail_glow_detail
+     SwipeTrailStyle.Dotted -> R.string.hexplus_swipe_trail_dotted_detail
++    SwipeTrailStyle.Helix -> R.string.hexplus_swipe_trail_helix_detail
++    SwipeTrailStyle.Voltage -> R.string.hexplus_swipe_trail_voltage_detail
++    SwipeTrailStyle.Stardust -> R.string.hexplus_swipe_trail_stardust_detail
++    SwipeTrailStyle.Sonar -> R.string.hexplus_swipe_trail_sonar_detail
++    SwipeTrailStyle.Equalizer -> R.string.hexplus_swipe_trail_equalizer_detail
+ }
+ 
+ /** Hex+ › Settings › Keyboard › Look › Swipe trail: a live preview swiping a word over a small keyboard, then the trail's
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 3c74006..d73c512 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Five animated swipe trails — Helix, Voltage, Stardust, Sonar and Equalizer", "Settings › Keyboard › Swipe trail", "SwipeTrail"),
+             Item("Fixed the folded cursor dial and editing pad in fields that ignore arrow keys", "Keyboard › Toolbar"),
+             Item("One cursor dial on Detent, Emberline and Retro deck. Slide sideways by character, up or down by word, or tap for editing tools", "Keyboard › Toolbar"),
+             Item("Search in Everything Launcher opens an exact app name or the first alphabetical prefix match", "Everything Launcher › App search"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeEffects.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeEffects.kt
+new file mode 100644
+index 0000000..b0225a2
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeEffects.kt
+@@ -0,0 +1,180 @@
++package ly.anoma.hex.keyboard
++
++import android.graphics.Canvas
++import android.graphics.Paint
++import android.graphics.Path
++import kotlin.math.ceil
++import kotlin.math.cos
++import kotlin.math.hypot
++import kotlin.math.sin
++
++/** Equal distances from the finger, independent of touch event frequency. Reuse the buffers
++ * and increase spacing for very long gestures so drawing stays bounded on unfolded screens. */
++internal class TrailSamples {
++    companion object {
++        const val LIMIT = 144
++        fun phase(now: Long, animated: Boolean) = if (animated) (now % 2400L) / 2400f else 0f
++    }
++
++    val x = FloatArray(LIMIT + 1)
++    val y = FloatArray(LIMIT + 1)
++    var spacing = 0f
++        private set
++
++    fun sample(xs: FloatArray, ys: FloatArray, first: Int, count: Int, pitch: Float): Int {
++        if (count - first < 2) return 0
++        var length = 0f
++        for (i in first + 1 until count) length += hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
++        if (length < 0.5f) return 0
++        val n = ceil(length / pitch).toInt().coerceIn(1, LIMIT)
++        spacing = maxOf(pitch, length / LIMIT)
++        x[0] = xs[count - 1]
++        y[0] = ys[count - 1]
++        var index = 1
++        var covered = 0f
++        for (i in count - 1 downTo first + 1) {
++            val dx = xs[i - 1] - xs[i]
++            val dy = ys[i - 1] - ys[i]
++            val span = hypot(dx, dy)
++            if (span == 0f) continue
++            while (index < n && index * spacing <= covered + span) {
++                val fraction = (index * spacing - covered) / span
++                x[index] = xs[i] + dx * fraction
++                y[index] = ys[i] + dy * fraction
++                index++
++            }
++            covered += span
++        }
++        x[index] = xs[first]
++        y[index] = ys[first]
++        return index
++    }
++}
++
++internal class SwipeEffects(private val ink: Int, private val accent: Int, private val density: Float) {
++    private val samples = TrailSamples()
++    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        style = Paint.Style.STROKE
++        strokeCap = Paint.Cap.ROUND
++    }
++    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val star = Path()
++
++    private fun line(c: Canvas, x: Float, y: Float, endX: Float, endY: Float, w: Float, color: Int) {
++        stroke.color = color
++        stroke.strokeWidth = maxOf(1f, w)
++        c.drawLine(x, y, endX, endY, stroke)
++    }
++
++    private fun sparkle(c: Canvas, x: Float, y: Float, r: Float, color: Int) {
++        star.rewind()
++        for (i in 0..7) {
++            val radius = if (i % 2 == 0) r else r * .27f
++            val a = i * .7853982f
++            val px = x + radius * cos(a)
++            val py = y + radius * sin(a)
++            if (i == 0) star.moveTo(px, py) else star.lineTo(px, py)
++        }
++        star.close()
++        fill.color = color
++        c.drawPath(star, fill)
++    }
++
++    fun draw(c: Canvas, look: SwipeTrailLook, xs: FloatArray, ys: FloatArray,
++             first: Int, count: Int, w: Float, phase: Float, fade: Float) {
++        val style = look.style
++        val pitch = when (style) {
++            SwipeTrailStyle.Helix -> maxOf(3f * density, w * .5f)
++            SwipeTrailStyle.Voltage -> maxOf(6f * density, w)
++            SwipeTrailStyle.Equalizer -> maxOf(4f * density, w * .85f)
++            else -> maxOf(6f * density, w * 1.2f)
++        }
++        val n = samples.sample(xs, ys, first, count, pitch)
++        if (n == 0) return
++        val x = samples.x
++        val y = samples.y
++        val clock = phase * 6.2831855f
++        var lastX = 0f
++        var lastY = 0f
++        for (i in 0..n) {
++            val t = 1f - i.toFloat() / n
++            val a = maxOf(0, i - 1)
++            val b = minOf(n, i + 1)
++            val dx = x[b] - x[a]
++            val dy = y[b] - y[a]
++            val norm = hypot(dx, dy).coerceAtLeast(.01f)
++            val nx = -dy / norm
++            val ny = dx / norm
++            val color = SwipeTrailMath.scaled(SwipeTrailMath.colorAt(look, t, ink, accent),
++                fade * SwipeTrailMath.alphaAt(style, t))
++            val light = SwipeTrailMath.lighter(color, .48f)
++            val distance = i * samples.spacing
++            when (style) {
++                SwipeTrailStyle.Helix -> {
++                    val angle = distance / (1.6f * w) - clock * 3
++                    val offset = sin(angle) * w * minOf(1f, i / 3f)
++                    val ox = nx * offset
++                    val oy = ny * offset
++                    if (i > 0) {
++                        val front = .5f + .5f * cos(angle)
++                        line(c, x[a]+lastX, y[a]+lastY, x[i]+ox, y[i]+oy, w*(.23f+.25f*front), light)
++                        line(c, x[a]-lastX, y[a]-lastY, x[i]-ox, y[i]-oy, w*(.48f-.25f*front), color)
++                    }
++                    lastX = ox
++                    lastY = oy
++                }
++                SwipeTrailStyle.Voltage -> {
++                    // Smooth deterministic jitter keeps each fork coherent between frames.
++                    val jitter = if (i == 0) 0f else w * (.65f*sin(2.37f*i + 6*clock) + .4f*cos(4.1f*i - 9*clock))
++                    val px = x[i] + nx*jitter
++                    val py = y[i] + ny*jitter
++                    if (i > 0) {
++                        line(c, lastX, lastY, px, py, w, SwipeTrailMath.scaled(color, .23f))
++                        line(c, lastX, lastY, px, py, w*.32f, color)
++                        line(c, lastX, lastY, px, py, w*.12f, light)
++                        if (i % 7 == 3) {
++                            val fork = if (i % 2 == 0) w else -w
++                            val fx = px + (nx-ny)*fork
++                            val fy = py + (ny+nx)*fork
++                            line(c, px, py, fx, fy, w*.2f, color)
++                            line(c, fx, fy, fx+nx*fork, fy+ny*fork, w*.1f, light)
++                        }
++                    }
++                    lastX = px
++                    lastY = py
++                }
++                SwipeTrailStyle.Stardust -> {
++                    if (i > 0) line(c, x[a], y[a], x[i], y[i], w*.18f, color)
++                    val pulse = .5f + .5f*sin(clock*4 + i*2.4f)
++                    val drift = w*(1f-t)*2.6f*sin(i*5f + clock)
++                    val px = x[i]+nx*drift
++                    val py = y[i]+ny*drift
++                    if (i % 3 == 0) sparkle(c, px, py, w*(.36f+.65f*pulse), color)
++                    else {
++                        fill.color = light
++                        c.drawCircle(px, py, w*(.09f+.17f*pulse), fill)
++                    }
++                }
++                SwipeTrailStyle.Sonar -> {
++                    if (i > 0) line(c, x[a], y[a], x[i], y[i], w*.19f, color)
++                    if (i % 4 == 0) {
++                        val u = (phase*3f + i*.1875f) % 1f
++                        stroke.color = SwipeTrailMath.scaled(color, 1f-u)
++                        stroke.strokeWidth = w*(.29f-.18f*u)
++                        c.drawCircle(x[i], y[i], w*(.45f+1.65f*u), stroke)
++                        fill.color = color
++                        c.drawCircle(x[i], y[i], w*.34f, fill)
++                    }
++                }
++                SwipeTrailStyle.Equalizer -> {
++                    val wave = .5f + .5f*sin(i*.48f - clock*4)*cos(i*1.73f + clock*2)
++                    val h = w*(.15f + 1.65f*wave*wave)
++                    line(c, x[i]-nx*h, y[i]-ny*h, x[i]+nx*h, y[i]+ny*h, w*.44f, color)
++                    fill.color = light
++                    c.drawCircle(x[i], y[i], w*.17f, fill)
++                }
++                else -> return
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTrailLook.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTrailLook.kt
+index 73b93ce..be01493 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTrailLook.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTrailLook.kt
+@@ -13,7 +13,8 @@ internal enum class SwipeTrailStyle {
+     /** A soft wide halo under a lighter core. */
+     Glow,
+     /** Evenly spaced dots. */
+-    Dotted;
++    Dotted,
++    Helix, Voltage, Stardust, Sonar, Equalizer;
+ 
+     companion object {
+         fun matching(name: String?) = entries.firstOrNull { it.name == name } ?: Solid
+@@ -105,6 +106,7 @@ internal object SwipeTrailMath {
+             SwipeTrailStyle.Gradient -> 0.3f + 0.7f * u
+             SwipeTrailStyle.Comet -> 0.05f + 0.95f * u.pow(1.5f)
+             SwipeTrailStyle.Dotted -> 0.35f + 0.65f * u
++            SwipeTrailStyle.Helix, SwipeTrailStyle.Voltage, SwipeTrailStyle.Stardust, SwipeTrailStyle.Sonar, SwipeTrailStyle.Equalizer -> 0.1f + 0.9f * u
+         }
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt
+index 08b4cfb..0784a1a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SwipeTyping.kt
+@@ -104,6 +104,7 @@ internal class SwipeTrail(private val view: View, private val ink: Int, private
+     private var live = false
+     private var fade = 1f
+     private var fading: ValueAnimator? = null
++    private val effects by lazy { SwipeEffects(ink, accent, density) }
+ 
+     val showing get() = count >= 2
+ 
+@@ -162,6 +163,11 @@ internal class SwipeTrail(private val view: View, private val ink: Int, private
+                 paint.alpha = (paint.alpha * fade).toInt().coerceIn(0, 255)
+                 canvas.drawPath(path, paint)
+             } else when (look.style) {
++                SwipeTrailStyle.Helix, SwipeTrailStyle.Voltage, SwipeTrailStyle.Stardust,
++                SwipeTrailStyle.Sonar, SwipeTrailStyle.Equalizer -> {
++                    val phase = TrailSamples.phase(now, !still && KeyMotion.animationsEnabled())
++                    effects.draw(canvas, look, xs, ys, first, count, width, phase, fade)
++                }
+                 SwipeTrailStyle.Dotted -> drawDots(canvas, look, first, width)
+                 SwipeTrailStyle.Glow -> {
+                     drawPieces(canvas, look, first, width * SwipeTrailMath.GLOW_WIDTH, SwipeTrailMath.GLOW_ALPHA, 0f)
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index a6219f8..31203eb 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -942,6 +942,16 @@
+     <string name="hexplus_swipe_trail_comet_detail" translatable="false">A bright head with a tail that thins and fades</string>
+     <string name="hexplus_swipe_trail_glow" translatable="false">Glow</string>
+     <string name="hexplus_swipe_trail_glow_detail" translatable="false">A light core in a soft halo</string>
++    <string name="hexplus_swipe_trail_helix" translatable="false">Helix</string>
++    <string name="hexplus_swipe_trail_helix_detail" translatable="false">Two strands weave over and under each other</string>
++    <string name="hexplus_swipe_trail_voltage" translatable="false">Voltage</string>
++    <string name="hexplus_swipe_trail_voltage_detail" translatable="false">A forked lightning bolt flickers along your swipe</string>
++    <string name="hexplus_swipe_trail_stardust" translatable="false">Stardust</string>
++    <string name="hexplus_swipe_trail_stardust_detail" translatable="false">Four-point stars twinkle and drift away from a fine thread</string>
++    <string name="hexplus_swipe_trail_sonar" translatable="false">Sonar</string>
++    <string name="hexplus_swipe_trail_sonar_detail" translatable="false">Expanding rings ripple down the trail</string>
++    <string name="hexplus_swipe_trail_equalizer" translatable="false">Equalizer</string>
++    <string name="hexplus_swipe_trail_equalizer_detail" translatable="false">A wave of pulsing bars follows your finger</string>
+     <string name="hexplus_swipe_trail_dotted" translatable="false">Dotted</string>
+     <string name="hexplus_swipe_trail_dotted_detail" translatable="false">Evenly spaced dots</string>
+     <string name="hexplus_swipe_trail_color" translatable="false">Color</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/SwipeTrailLookTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/SwipeTrailLookTest.kt
+index 90d7f44..3d40dfd 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/SwipeTrailLookTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/SwipeTrailLookTest.kt
+@@ -36,6 +36,41 @@ class SwipeTrailLookTest {
+         override fun unregisterOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+     }
+ 
++    @Test fun animatedStylesPersistWithoutChangingThePalette() {
++        val prefs = TypingPreferences(MemoryPrefs())
++        prefs.setSwipeTrailColor("Sunset")
++        for (style in listOf(SwipeTrailStyle.Helix, SwipeTrailStyle.Voltage, SwipeTrailStyle.Stardust,
++            SwipeTrailStyle.Sonar, SwipeTrailStyle.Equalizer)) {
++            prefs.setSwipeTrailStyle(style)
++            val look = prefs.swipeTrailLook
++            assertEquals(style, look.style)
++            assertEquals(HexDictationPalette.Sunset, look.palette)
++            assertTrue(!look.plain)
++        }
++    }
++
++    @Test fun samplesStartAtTheFingerAndIgnoreExpiredAndRepeatedPoints() {
++        val path = TrailSamples()
++        val n = path.sample(floatArrayOf(-75f, 0f, 10f, 10f, 10f), floatArrayOf(0f, 0f, 0f, 0f, 8f), 1, 5, 4f)
++        assertEquals(5, n)
++        assertEquals(8f, path.y[0], 0f)
++        assertEquals(0f, path.y[2], 0f)
++        assertEquals(6f, path.x[3], 0f)
++        assertEquals(0f, path.x[n], 0f)
++        assertEquals(0, path.sample(FloatArray(3), FloatArray(3), 0, 3, 4f))
++    }
++
++    @Test fun longFoldableSwipesStayBoundedAndReducedMotionFreezesTheClock() {
++        val path = TrailSamples()
++        val n = path.sample(floatArrayOf(0f, 12000f), FloatArray(2), 0, 2, 3f)
++        assertEquals(TrailSamples.LIMIT, n)
++        assertEquals(12000f, path.x[0], 0f)
++        assertEquals(0f, path.x[n], 0f)
++        assertEquals(0f, TrailSamples.phase(1700L, false), 0f)
++        assertEquals(.5f, TrailSamples.phase(1200L, true), 0f)
++        assertEquals(0f, TrailSamples.phase(2400L, true), 0f)
++    }
++
+     @Test fun defaultsAreUpstreamsTrail() {
+         val look = TypingPreferences(MemoryPrefs()).swipeTrailLook
+         assertEquals(SwipeTrailLook(), look)

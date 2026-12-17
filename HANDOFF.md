@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-16, Codex: 99zzzv-swipe-effects — Helix, Voltage, Stardust, Sonar and Equalizer share the live preview, palette, width and tail settings. Settings › Keyboard › Swipe trail. Animation follows the system setting.
 - 2026-12-16, Codex: 99zzzu-folded-dial — Keep the folded dial steady when suggestions clear. Use screen coordinates and direct cursor selection for the dial and editing pad character/word moves, with arrow fallback for protected or unsupported fields.
 - 2026-12-16, Codex: 99zzzt-cursor-dial — One 48 dp wide dial on Detent, Emberline and Retro deck. Drag sideways by character or vertically by word. Tap for the editing pad. Respects haptics and slide ticks.
 - 2026-12-16, Codex: 99zzzs-everything-search — In Everything Launcher by NARIK DESIGN, Search opens a local app by exact name or alphabetical prefix. Other editors keep their normal actions. The launcher’s custom order and hidden-app list are unavailable to the keyboard.
