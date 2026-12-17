@@ -1,0 +1,232 @@
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 5755b83..a738978 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -255,6 +255,7 @@ dependencies {
+     implementation("com.google.mlkit:genai-proofreading:1.0.0-beta1")
+     implementation("com.google.ai.edge.litertlm:litertlm-android:0.12.0")
+     implementation("com.google.mlkit:genai-rewriting:1.0.0-beta1")
++    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+     implementation("com.google.guava:guava:32.0.1-android")
+     testImplementation("junit:junit:4.13.2")
+ }
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index f80c36c..b360c1b 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -84,6 +84,8 @@
+             android:taskAffinity="" android:excludeFromRecents="true" />
+         <activity android:name=".PhotoPickActivity" android:exported="false" android:theme="@style/HexSheet"
+             android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="false" />
++        <activity android:name=".ScanTextActivity" android:exported="false" android:theme="@style/HexSheet"
++            android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="false" />
+         <activity android:name=".QuickDictationActivity" android:exported="false" android:theme="@style/HexSheet"
+             android:taskAffinity="" android:launchMode="singleTask" android:excludeFromRecents="true"
+             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|fontScale" />
+diff --git a/android/app/src/main/java/ly/anoma/hex/ScanTextActivity.kt b/android/app/src/main/java/ly/anoma/hex/ScanTextActivity.kt
+new file mode 100644
+index 0000000..1bd5a3a
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/ScanTextActivity.kt
+@@ -0,0 +1,68 @@
++package ly.anoma.hex
++
++import android.net.Uri
++import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
++import androidx.activity.ComponentActivity
++import androidx.activity.result.contract.ActivityResultContracts
++import androidx.core.content.FileProvider
++import com.google.mlkit.vision.common.InputImage
++import com.google.mlkit.vision.text.TextRecognition
++import com.google.mlkit.vision.text.latin.TextRecognizerOptions
++import ly.anoma.hex.keyboard.ScanText
++import java.io.File
++
++/** Hex+ › Camera OCR (Scan Text): captures a photo via the system camera into a private temp file, runs on-device
++ * Play Services ML Kit text recognition, deletes the temp file, and inserts the extracted text into the active field. */
++class ScanTextActivity : ComponentActivity() {
++    private var tempFile: File? = null
++    private var tempUri: Uri? = null
++
++    private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
++        val uri = tempUri
++        val file = tempFile
++        if (!ok || uri == null) {
++            file?.delete()
++            done()
++            return@registerForActivityResult
++        }
++        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
++        runCatching { InputImage.fromFilePath(applicationContext, uri) }.getOrNull()?.let { image ->
++            recognizer.process(image)
++                .addOnSuccessListener { result ->
++                    val text = result.text.trim()
++                    if (text.isNotEmpty()) {
++                        Handler(Looper.getMainLooper()).postDelayed({ ScanText.deliver(text) }, 350)
++                    }
++                }
++                .addOnCompleteListener {
++                    runCatching { recognizer.close() }
++                    file?.delete()
++                    done()
++                }
++        } ?: run {
++            runCatching { recognizer.close() }
++            file?.delete()
++            done()
++        }
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        if (savedInstanceState == null) {
++            val dir = File(cacheDir, "ocr-in").apply { mkdirs(); listFiles()?.forEach(File::delete) }
++            val out = File(dir, "scan-${System.currentTimeMillis()}.jpg")
++            tempFile = out
++            val uri = runCatching { FileProvider.getUriForFile(this, "$packageName.words", out) }.getOrNull()
++            tempUri = uri
++            if (uri != null) takePhoto.launch(uri) else done()
++        }
++    }
++
++    private fun done() {
++        finish()
++        @Suppress("DEPRECATION")
++        overridePendingTransition(0, 0)
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 076c28e..eb5ba33 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Added Camera OCR (Scan text), Minimize keyboard in Hex menu, and automatic Select-All when Copy or Cut is tapped with no selection", "Hex menu › Scan text (OCR)", "Keyboard"),
+             Item("Dictation sounds now support headphones-only mode and speaker protection in Silent/Vibrate", "Settings › Dictation › Dictation sound", "Sounds"),
+             Item("Import/export .txt voice dictionaries and seed up to 1,000 local contact names into custom dictation vocabulary", "Settings › Dictation › Custom vocabulary", "Dictation"),
+             Item("Added 1-tap ☆ saved AI prompts, per-app AI rules in Hex menu › AI, and optional free-tier BYOK presets (Gemini, Groq, OpenRouter, Ollama)", "Hex menu › AI", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index aa46965..622480c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -297,8 +297,25 @@ class HexKeyboard : InputMethodService() {
+         val ic = currentInputConnection ?: return
+         if (engine.secure && id != android.R.id.paste && id != android.R.id.selectAll) return
+         runCatching { ic.finishComposingText() }
++        if (feedback.autoSelectAll && (id == android.R.id.copy || id == android.R.id.cut) &&
++            !SelectionTools.selected(engine.selectionStart, engine.selectionEnd)) {
++            ic.performContextMenuAction(android.R.id.selectAll)
++        }
+         if (ic.performContextMenuAction(id)) engine.pasted()
+     }
++    /** Hex+ › Minimize keyboard quick action. */
++    internal fun minimizeKeyboard() { requestHideSelf(0) }
++    /** Hex+ › Camera OCR (Scan Text): opens ScanTextActivity and inserts recognized text into the active field. */
++    internal fun openScanText() {
++        if (engine.secure || privateSession) return
++        ScanText.attach(this)
++        startActivity(android.content.Intent(this, ly.anoma.hex.ScanTextActivity::class.java)
++            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION))
++    }
++    internal fun insertScannedText(text: String) {
++        if (engine.secure || privateSession) return
++        currentInputConnection?.commitText(text, 1)
++    }
+     internal fun formatSelection(format: SelectionTools.Format) {
+         if (!previewAllowed || capture.phase != SpeechPhase.Idle) return
+         val start = engine.selectionStart
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ScanText.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ScanText.kt
+new file mode 100644
+index 0000000..11f411b
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ScanText.kt
+@@ -0,0 +1,21 @@
++package ly.anoma.hex.keyboard
++
++import java.lang.ref.WeakReference
++
++/** Hex+ › Camera OCR (Scan Text): delivers on-device recognized text back to the active HexKeyboard service. */
++internal object ScanText {
++    private var keyboard: WeakReference<HexKeyboard>? = null
++
++    fun attach(ime: HexKeyboard) { keyboard = WeakReference(ime) }
++    fun detach(ime: HexKeyboard) { if (keyboard?.get() === ime) keyboard = null }
++
++    fun deliver(text: String) {
++        val clean = cleanOcr(text) ?: return
++        keyboard?.get()?.insertScannedText(clean)
++    }
++
++    fun cleanOcr(raw: String?): String? = raw?.trim()
++        ?.replace(Regex("[ \\t]+\\n"), "\n")
++        ?.replace(Regex("\\n{3,}"), "\n\n")
++        ?.takeIf { it.isNotEmpty() }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 95a8eb6..07ae755 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -146,6 +146,14 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                     direct = false
+                     show(Page.SpeechModes)
+                 }
++                if (!ime.engine.secure && !ime.privateSession) row("Scan text (OCR)", "Camera") {
++                    close()
++                    ime.openScanText()
++                }
++                row("Minimize keyboard", "Hide") {
++                    close()
++                    ime.minimizeKeyboard()
++                }
+                 // Labs › Keyboard › Clipboard history; never in a password field or Private session.
+                 if (ime.feedback.clipboardHistory && !ime.engine.secure && PrivateSession.allowsClipboardPreview(ime.privateSession))
+                     row(s(R.string.keyboard_menu_clipboard), s(R.string.keyboard_menu_arrow)) { clipboardPage(direct = false) }
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 2c59ae2..55aa4c2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -455,6 +455,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var voiceCommands: Boolean
+         get() = prefs.getBoolean("hexPlusVoiceCommands", false)
+         set(value) { prefs.edit().putBoolean("hexPlusVoiceCommands", value).apply() }
++    /** Hex+ › Auto select-all: when Copy or Cut is tapped with nothing selected, select all first. */
++    var autoSelectAll: Boolean
++        get() = prefs.getBoolean("hexPlusAutoSelectAll", true)
++        set(value) { prefs.edit().putBoolean("hexPlusAutoSelectAll", value).apply() }
+ 
+     var foldConsole: Boolean
+         get() = prefs.getBoolean("hexPlusFoldConsole", splitDictationStage)
+diff --git a/android/app/src/main/res/xml/words_files.xml b/android/app/src/main/res/xml/words_files.xml
+index 2e0943a..c65af3c 100644
+--- a/android/app/src/main/res/xml/words_files.xml
++++ b/android/app/src/main/res/xml/words_files.xml
+@@ -6,4 +6,6 @@
+     <cache-path name="shots" path="shots-out/" />
+     <!-- Hex+: a GIF inserted from the KLIPY GIF panel. -->
+     <cache-path name="gifs" path="gifs-out/" />
++    <!-- Hex+: temporary camera image for on-device OCR (deleted immediately after scan). -->
++    <cache-path name="ocr" path="ocr-in/" />
+ </paths>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/ScanTextTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/ScanTextTest.kt
+new file mode 100644
+index 0000000..e1ed1e8
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/ScanTextTest.kt
+@@ -0,0 +1,13 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++
++class ScanTextTest {
++    @Test fun cleansOcrWhitespaceAndBlankResults() {
++        assertNull(ScanText.cleanOcr(null))
++        assertNull(ScanText.cleanOcr("   \n\t  "))
++        assertEquals("Line one\n\nLine two", ScanText.cleanOcr("  Line one   \n\n\n\nLine two  "))
++    }
++}
