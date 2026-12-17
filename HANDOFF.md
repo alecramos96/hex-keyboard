@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-16, Codex: 99zzzr-emberline — Amber level indicators, deep graphite caps and twin rotary cursor controls. Settings › Themes › Emberline.
 - 2026-12-16, Codex: 99zzzq-veil — Translucent raised glass over a segmented light ring and induction coil. Settings › Themes › Veil.
 - 2026-12-16, Codex: 99zzzp-detent — Ceramic keys with dot lettering and ridged dials for character and word navigation. Settings › Themes › Detent.
 - 2026-12-16, Gemini 4 Neon: 99zzzo-audit-fixes — Fix KeyGloss raised LayerDrawable padding clobber & light-theme VoiceBarView Talk button, fix Rambler mid-sentence polish & BYOK/Ollama cleartext/provider routing & custom prompt race safety, fix ScanTextActivity rotation/missing-camera/pending-insert, fix Screenshot chip StripView overlap & expiry, fix per-app screen-slot leakage, move voice dictionary I/O off UI thread with accurate cap reporting, and wire up Auto Select-All & BYOK model/endpoint settings.
