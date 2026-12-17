@@ -1,0 +1,270 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index d73c512..d294788 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("The cover screen dial sits by the menu. Drag three characters left or right and pause to keep moving. Lift to stop", "Keyboard › Toolbar"),
+             Item("Five animated swipe trails — Helix, Voltage, Stardust, Sonar and Equalizer", "Settings › Keyboard › Swipe trail", "SwipeTrail"),
+             Item("Fixed the folded cursor dial and editing pad in fields that ignore arrow keys", "Keyboard › Toolbar"),
+             Item("One cursor dial on Detent, Emberline and Retro deck. Slide sideways by character, up or down by word, or tap for editing tools", "Keyboard › Toolbar"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
+index 99744c0..9c7d510 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
+@@ -27,6 +27,14 @@ internal class DialDrag(
+     var tap = true
+         private set
+ 
++    var holdDirection = 0
++        private set
++    private var cruising = false
++
++    fun beginRepeat() {
++        if (holdDirection != 0) cruising = true
++    }
++
+     // The folded toolbar can reflow when the first cursor step clears suggestions.
+     // Only screen-space finger travel counts, including on the final ACTION_UP.
+     fun move(screenX: Float, screenY: Float): Int {
+@@ -38,6 +46,23 @@ internal class DialDrag(
+             words = abs(dy) > abs(dx)
+             locked = true
+         }
++        if (!words) {
++            val direction = when {
++                dx <= -27f -> -1
++                dx >= 27f -> 1
++                else -> 0
++            }
++            // Returning a repeating dial to neutral must not undo the distance just travelled.
++            if (cruising) {
++                holdDirection = direction
++                if (abs(dx) < 9f) {
++                    cruising = false
++                    anchor = 0f
++                }
++                return 0
++            }
++            holdDirection = direction
++        }
+         val pitch = if (words) 14f else 9f
+         val steps = (((if (words) dy else dx) - anchor) / pitch).toInt()
+         anchor += steps * pitch
+@@ -66,6 +91,32 @@ internal class KnobView(
+     private var drag: DialDrag? = null
+     private var slide: CursorSlide? = null
+ 
++    private var repeatDirection = 0
++    private val repeatStep = object : Runnable {
++        override fun run() {
++            if (repeatDirection == 0 || !isShown || !isPressed || windowVisibility != VISIBLE) return
++            drag?.beginRepeat()
++            if (turn(repeatDirection, false) && repeatDirection != 0) postDelayed(this, 75L)
++        }
++    }
++
++    private fun scheduleRepeat(direction: Int, stepped: Boolean = false) {
++        if (repeatDirection == direction && !stepped) return
++        removeCallbacks(repeatStep)
++        repeatDirection = direction
++        if (direction != 0) postDelayed(repeatStep, 350L)
++        invalidate()
++    }
++
++    private fun turn(steps: Int, words: Boolean): Boolean {
++        val cursor = slide ?: beginSlide(words).also { slide = it }
++        if (!cursor.moveBy(steps)) return false
++        angle = (angle + steps * 24f) % 360f
++        if (haptics(true)) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
++        invalidate()
++        return true
++    }
++
+     init { contentDescription = label; isFocusable = true; isClickable = true }
+ 
+     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+@@ -97,6 +148,11 @@ internal class KnobView(
+             }
+             canvas.restore()
+         }
++        // A small indicator on the active side shows which way a pause will continue.
++        if (repeatDirection != 0) {
++            val x = cx + repeatDirection * (cx - 2f * density)
++            canvas.drawLine(x, cy - 2f * density, x, cy + 2f * density, line)
++        }
+         val a = Math.toRadians(angle.toDouble())
+         val inner = innerR * 0.12f
+         val outer = innerR * 0.76f
+@@ -114,14 +170,10 @@ internal class KnobView(
+             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                 val gesture = drag ?: return true
+                 val steps = gesture.move(event.rawX, event.rawY)
+-                if (steps != 0) {
+-                    angle = (angle + steps * 24f) % 360f
+-                    if (haptics(true)) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+-                    val cursor = slide ?: beginSlide(gesture.words).also { slide = it }
+-                    cursor.moveBy(steps)
+-                    invalidate()
+-                }
+-                if (event.actionMasked == MotionEvent.ACTION_UP) {
++                if (steps != 0) turn(steps, gesture.words)
++                if (event.actionMasked == MotionEvent.ACTION_MOVE) {
++                    scheduleRepeat(gesture.holdDirection, steps != 0)
++                } else {
+                     finishDrag()
+                     if (gesture.tap) performClick()
+                 }
+@@ -131,7 +183,13 @@ internal class KnobView(
+         return true
+     }
+ 
+-    private fun finishDrag() {
++    override fun onDetachedFromWindow() {
++        finishDrag()
++        super.onDetachedFromWindow()
++    }
++
++    fun finishDrag() {
++        scheduleRepeat(0)
+         if (drag == null) return
+         drag = null
+         slide = null
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 3a3deca..1edf7a3 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -93,6 +93,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     // Hex+ › Voice mode: standalone toolbar button whenever the tonal tools group is not showing StripTool.Voice.
+     private val voiceKey = toolButton(R.drawable.ic_waveform, R.string.hexplus_tool_voice) { ime.collapseKeys() }
+     private val menuKey = TextView(context)
++    // The menu can switch between a word and an ellipsis when suggestions clear.
++    private var menuLabel = R.string.keyboard_menu_open
++    private fun applyMenuLabel() { menuKey.setText(menuLabel) }
+     // The tools in the hint's place while the strip has nothing else to show (Labs › Keyboard ›
+     // Keyboard tools): emoji, paste, Hex's Keyboard settings and undo of the last autocorrection,
+     // grouped in a rounded tonal container with 20 dp icons and 44 to 48 dp targets where space permits.
+@@ -224,7 +227,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val dial = KnobView(context, context.getString(R.string.hexplus_knob_cursor),
+         beginSlide = { words -> host.flushRollover(); ime.engine.cursorSlide(words = words) },
+         tap = host::openEditPad,
+-        onRelease = ::applyToolsKeyVisibility,
++        onRelease = ::applyMenuLabel,
+         haptics = { moving -> ime.feedback.haptics && (!moving || ime.feedback.slideTicks) },
+         initialAngle = -45f, indexColor = knobIndex)
+     private val toolSnippets = toolButton(R.drawable.ic_snippets, R.string.hexplus_snippets) { host.openSnippets() }
+@@ -255,11 +258,6 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val clipboard = context.getSystemService(ClipboardManager::class.java)
+     // Labs › Keyboard › Keyboard tools between words: a key at the line's start that swaps the suggestions for the
+     // tools and back. The tools stay until the suggestions change (typing, a pick, another field).
+-    // Keep the leading button's space stable under the finger on the single-row keyboard.
+-    private var toolsKeyVisibility = GONE
+-    private fun applyToolsKeyVisibility() {
+-        toolsKey.visibility = toolsKeyVisibility
+-    }
+     private val toolsKey = toolButton(R.drawable.ic_tools, R.string.keyboard_tools_show) { toolsPinned = !toolsPinned; update() }
+     private var toolsPinned = false
+     // Undo dictation, in the slots' place after a dictation (iPhone Hex's chip).
+@@ -352,9 +350,6 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         val suggestionsHost = if (splitStrip) dominantRow else idleRow
+         val toolsHost = if (splitStrip) otherRow else idleRow
+         dial.visibility = if (host.paints.knobs && !compact) VISIBLE else GONE
+-        if (!splitStrip) {
+-            idleRow.addView(dial, LinearLayout.LayoutParams(dp(48), -1).apply { marginEnd = dp(6) })
+-        }
+         privateBadge.apply {
+             useInter(HexWeights.CORRECTION); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
+             setTextColor(hexAccent.ink); gravity = Gravity.CENTER; includeFontPadding = false
+@@ -645,9 +640,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setOnClickListener { host.flushRollover(); if (choosing) host.closeMenu() else host.openMenu() }
+             setPadding(dp(8), 0, dp(8), 0); isFocusable = true; minimumWidth = dp(40)
+         }
+-        if (splitStrip) {
+-            otherRow.addView(dial, LinearLayout.LayoutParams(dp(48), -1).apply { marginEnd = dp(2) })
+-        }
++        // On the cover screen keep the long reach to the left, away from the case.
++        toolsHost.addView(dial, LinearLayout.LayoutParams(dp(48), -1).apply { marginEnd = dp(if (splitStrip) 2 else 6) })
+         toolsHost.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+         if (compact) menuKey.visibility = GONE
+         addView(idleRow, LayoutParams(-1, -1))
+@@ -1020,8 +1014,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             } else statusText.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, TypedValue.COMPLEX_UNIT_DIP)
+         }
+         inlineArea.visibility = if (chips) VISIBLE else GONE
+-        toolsKeyVisibility = if (swap) VISIBLE else GONE
+-        if (!dial.isPressed) applyToolsKeyVisibility()
++        toolsKey.visibility = if (swap) VISIBLE else GONE
+         toolsKey.isActivated = pinned
+         toolsKey.contentDescription = context.getString(if (pinned) R.string.keyboard_tools_hide else R.string.keyboard_tools_show)
+         slotRow.visibility = if (show) VISIBLE else GONE
+@@ -1130,11 +1123,12 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             inToolsGroup = StripTool.Voice in tools,
+         )) VISIBLE else GONE
+         menuKey.visibility = if (compact || reviewActive) GONE else VISIBLE
+-        menuKey.text = context.getString(when {
++        menuLabel = when {
+             choosing -> R.string.keyboard_menu_done
+             show || shared || chips || hasAnyTools -> R.string.keyboard_menu_more
+             else -> R.string.keyboard_menu_open
+-        })
++        }
++        if (!dial.isPressed) applyMenuLabel()
+         menuKey.contentDescription = context.getString(if (choosing) R.string.keyboard_menu_done else R.string.keyboard_menu)
+         transitionStrip(StripState.resolve(
+             idle = idle,
+@@ -1354,6 +1348,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     }
+ 
+     fun cancelGestures() {
++        dial.finishDrag()
+         removeCallbacks(hold)
+         held = false; tracking = false
+         hexKey.isPressed = false
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 31203eb..db20bdd 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -714,7 +714,7 @@
+     <string name="hexplus_edit_cut" translatable="false">Cut</string>
+     <string name="hexplus_edit_paste" translatable="false">Paste</string>
+     <string name="hexplus_edit_delete" translatable="false">Delete</string>
+-    <string name="hexplus_knob_cursor" translatable="false">Cursor dial. Slide left or right by character, up or down by word. Tap for editing tools</string>
++    <string name="hexplus_knob_cursor" translatable="false">Cursor dial. Slide left or right by character, up or down by word. Pause after dragging three characters to keep moving. Tap for editing tools</string>
+     <string name="hexplus_themes" translatable="false">Themes</string>
+     <string name="hexplus_themes_off" translatable="false">Off</string>
+     <string name="hexplus_key_color_retro_deck" translatable="false">Retro deck</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DialDragTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DialDragTest.kt
+index 002edca..c53afac 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/DialDragTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DialDragTest.kt
+@@ -4,6 +4,28 @@ import org.junit.Assert.*
+ import org.junit.Test
+ 
+ class DialDragTest {
++    @Test fun repeatWorksEquallyInBothDirectionsWithoutReachingTheEdge() {
++        for (direction in listOf(-1, 1)) {
++            val drag = DialDrag(520f, 20f, 2f)
++            assertEquals(direction, drag.move(520f + 18f * direction, 20f))
++            assertEquals(0, drag.holdDirection)
++            assertEquals(2 * direction, drag.move(520f + 54f * direction, 20f))
++            assertEquals(direction, drag.holdDirection)
++            drag.beginRepeat()
++            assertEquals(0, drag.move(520f + 36f * direction, 20f))
++            assertEquals(0, drag.holdDirection)
++            assertEquals(0, drag.move(520f, 20f))
++            assertEquals(-direction, drag.move(520f - 18f * direction, 20f))
++        }
++    }
++
++    @Test fun wordDragsNeverArmRepeatEvenWithHorizontalDrift() {
++        val drag = DialDrag()
++        drag.move(0f, 15f)
++        drag.move(80f, 30f)
++        assertEquals(0, drag.holdDirection)
++    }
++
+     @Test fun clearingFoldedSuggestionsCannotReverseTheFirstCursorStep() {
+         // With the tools key gone the dial would move 44 dp left. Lifting in the same
+         // screen position must not add four right steps to the original left step.
