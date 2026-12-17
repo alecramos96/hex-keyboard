@@ -1,0 +1,119 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt b/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt
+index ebe46c4..1d706bb 100644
+--- a/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt
++++ b/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt
+@@ -86,6 +86,16 @@ private val SoundSet.character get() = when (this) {
+             Label(if (percent == 0) stringResource(R.string.hexplus_sound_volume_off) else "$percent%", size = 14,
+                 mod = androidx.compose.ui.Modifier.widthIn(min = 44.dp))
+         }
++        var headphonesOnly by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(speech.soundsHeadphonesOnly) }
++        var muteInSilent by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(speech.soundsMuteInSilent) }
++        Rule()
++        Toggle("* Headphones & earbuds only", "Play dictation cues only when wired or Bluetooth audio is connected.", headphonesOnly, noteLines = 2) {
++            headphonesOnly = it; speech.soundsHeadphonesOnly = it
++        }
++        Rule()
++        Toggle("* Mute speaker on Silent / Vibrate", "Never play dictation cues over the phone speaker in Silent or Vibrate mode.", muteInSilent, noteLines = 2) {
++            muteInSilent = it; speech.soundsMuteInSilent = it
++        }
+     }
+     Card {
+         SoundSet.entries.forEachIndexed { i, it ->
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 48957eb..076c28e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Dictation sounds now support headphones-only mode and speaker protection in Silent/Vibrate", "Settings › Dictation › Dictation sound", "Sounds"),
+             Item("Import/export .txt voice dictionaries and seed up to 1,000 local contact names into custom dictation vocabulary", "Settings › Dictation › Custom vocabulary", "Dictation"),
+             Item("Added 1-tap ☆ saved AI prompts, per-app AI rules in Hex menu › AI, and optional free-tier BYOK presets (Gemini, Groq, OpenRouter, Ollama)", "Hex menu › AI", "Keyboard"),
+             Item("Rambler dictation mode cleans up rambling thoughts offline with Gemma, supports voice edits like 'change Saturday to Sunday', keeps cursor in place and restores the raw transcript on first Undo", "Settings › Dictation › Dictation mode", "Dictation"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/DictationSounds.kt b/android/app/src/main/java/ly/anoma/hex/speech/DictationSounds.kt
+index 41c5a12..1a59b0f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/DictationSounds.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/DictationSounds.kt
+@@ -78,6 +78,18 @@ internal fun startMuteSamples(pending: Boolean, endsAtMs: Long, recordingStarted
+ /** Labs › Dictation sounds: plays the chosen set's sounds through one [SoundPool] as sonification, so silent and
+  * vibrate mute them, as they do the phone's other interface sounds. Shared by the keyboard, Home and the Quick Settings
+  * sheet (one process); used on the main thread only. Off, nothing is loaded and nothing plays. */
++/** Pure guard check: enforces headphones-only mode and speaker protection when ringer is Silent/Vibrate. */
++internal fun shouldPlayDictationSound(
++    headphonesOnly: Boolean,
++    headphonesConnected: Boolean,
++    muteInSilent: Boolean,
++    ringerNormal: Boolean,
++): Boolean {
++    if (headphonesOnly && !headphonesConnected) return false
++    if (muteInSilent && !ringerNormal && !headphonesConnected) return false
++    return true
++}
++
+ internal object DictationSounds {
+     private var pool: SoundPool? = null
+     private var set: SoundSet? = null
+@@ -92,11 +104,26 @@ internal object DictationSounds {
+     @Volatile var volume = 1f
+     private val main = Handler(Looper.getMainLooper())
+ 
++    private fun headphonesConnected(context: Context): Boolean {
++        val am = context.getSystemService(android.media.AudioManager::class.java) ?: return false
++        return am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any { d ->
++            d.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET ||
++                d.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
++                d.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
++                d.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
++                d.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET ||
++                d.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
++        }
++    }
++
+     /** Before a dictation: loads the chosen set when the lab is on and returns how long to zero the recording's start
+      * for (the start sound and [START_GUARD_EXTRA_MS]); null with the lab off, which also frees the sounds. */
+     fun prepare(context: Context): Long? {
+         val prefs = SpeechPreferences(context)
+         if (!prefs.dictationSounds) { release(); return null }
++        val am = context.getSystemService(android.media.AudioManager::class.java)
++        val ringerNormal = am == null || am.ringerMode == android.media.AudioManager.RINGER_MODE_NORMAL
++        if (!shouldPlayDictationSound(prefs.soundsHeadphonesOnly, headphonesConnected(context), prefs.soundsMuteInSilent, ringerNormal)) return null
+         volume = prefs.soundVolume / 100f
+         load(context, prefs.soundSet)
+         return startGuardMs + START_GUARD_EXTRA_MS
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+index 6c53dc8..95ca1bb 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+@@ -357,6 +357,13 @@ internal class SpeechPreferences(private val context: Context) {
+     var soundVolume: Int
+         get() = prefs.getInt("soundVolume", 100).coerceIn(0, 100)
+         set(value) { prefs.edit().putInt("soundVolume", value.coerceIn(0, 100)).apply() }
++    /** Hex+ › Dictation audio guards: play cues only on headphones/earbuds, and protect speaker in Silent/Vibrate. */
++    var soundsHeadphonesOnly: Boolean
++        get() = prefs.getBoolean("hexPlusSoundsHeadphonesOnly", false)
++        set(value) { prefs.edit().putBoolean("hexPlusSoundsHeadphonesOnly", value).apply() }
++    var soundsMuteInSilent: Boolean
++        get() = prefs.getBoolean("hexPlusSoundsMuteInSilent", true)
++        set(value) { prefs.edit().putBoolean("hexPlusSoundsMuteInSilent", value).apply() }
+     var soundSet: SoundSet
+         get() = SoundSet.matching(prefs.getString("soundSet", null))
+         set(value) { prefs.edit().putString("soundSet", value.name).apply() }
+diff --git a/android/app/src/test/java/ly/anoma/hex/speech/DictationSoundsTest.kt b/android/app/src/test/java/ly/anoma/hex/speech/DictationSoundsTest.kt
+index f7a3f49..b23a5d3 100644
+--- a/android/app/src/test/java/ly/anoma/hex/speech/DictationSoundsTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/speech/DictationSoundsTest.kt
+@@ -16,6 +16,13 @@ class DictationSoundsTest {
+         }
+     }
+ 
++    @Test fun audioGuardsRespectHeadphonesAndSilentMode() {
++        assertTrue(shouldPlayDictationSound(headphonesOnly = false, headphonesConnected = false, muteInSilent = true, ringerNormal = true))
++        org.junit.Assert.assertFalse(shouldPlayDictationSound(headphonesOnly = true, headphonesConnected = false, muteInSilent = false, ringerNormal = true))
++        assertTrue(shouldPlayDictationSound(headphonesOnly = true, headphonesConnected = true, muteInSilent = true, ringerNormal = false))
++        org.junit.Assert.assertFalse(shouldPlayDictationSound(headphonesOnly = false, headphonesConnected = false, muteInSilent = true, ringerNormal = false))
++    }
++
+     @Test fun classicAndThockHaveNoDoneAndClassicBorrowsKalimbasError() {
+         assertNull(soundAsset(SoundSet.Classic, SoundCue.Done))
+         assertNull(soundAsset(SoundSet.Thock, SoundCue.Done))
