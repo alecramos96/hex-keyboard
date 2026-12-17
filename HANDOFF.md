@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-16, Codex: 99zzzy-nothing-voice — Five Nothing-inspired dictation animations with a shared live preview and reduced-motion stills. Halo, Shutters, Dot Meter, Ribbon Cable and Morse are first in Settings › Dictation › Animation style and colors.
 - 2026-12-16, Codex: 99zzzx-key-clicks — Felt, Walnut, Ceramic, Relay, Pixel and Magnetic have distinct letter, Space, Delete and Enter sounds. Settings › Keyboard › Typing sound.
 - 2026-12-16, Codex: 99zzzw-dial-reach — Single-row cursor dial by the menu. Drag three characters either way and pause 350 ms to repeat. Return toward the dial or lift to stop. Vertical word drags stay manual.
 - 2026-12-16, Codex: 99zzzv-swipe-effects — Helix, Voltage, Stardust, Sonar and Equalizer share the live preview, palette, width and tail settings. Settings › Keyboard › Swipe trail. Animation follows the system setting.

@@ -1,0 +1,330 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+index 283b5c4..171ea20 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+@@ -51,6 +51,11 @@ internal val HexDictationStyle.label get() = when (this) {
+     HexDictationStyle.HexPulse -> R.string.hexplus_dictation_style_hex_pulse
+     HexDictationStyle.SignalDots -> R.string.hexplus_dictation_style_signal_dots
+     HexDictationStyle.LiquidLens -> R.string.hexplus_dictation_style_liquid_lens
++    HexDictationStyle.NothingHalo -> R.string.hexplus_dictation_style_nothing_halo
++    HexDictationStyle.NothingShutters -> R.string.hexplus_dictation_style_nothing_shutters
++    HexDictationStyle.NothingCounter -> R.string.hexplus_dictation_style_nothing_counter
++    HexDictationStyle.NothingRibbon -> R.string.hexplus_dictation_style_nothing_ribbon
++    HexDictationStyle.NothingMorse -> R.string.hexplus_dictation_style_nothing_morse
+     HexDictationStyle.StudioTrace -> R.string.hexplus_dictation_style_studio_trace
+     HexDictationStyle.Lightwave -> R.string.hexplus_dictation_style_lightwave
+     HexDictationStyle.BreathingRing -> R.string.hexplus_dictation_style_breathing_ring
+@@ -84,6 +89,11 @@ private val HexDictationStyle.detail get() = when (this) {
+     HexDictationStyle.HexPulse -> R.string.hexplus_dictation_style_hex_pulse_detail
+     HexDictationStyle.SignalDots -> R.string.hexplus_dictation_style_signal_dots_detail
+     HexDictationStyle.LiquidLens -> R.string.hexplus_dictation_style_liquid_lens_detail
++    HexDictationStyle.NothingHalo -> R.string.hexplus_dictation_style_nothing_halo_detail
++    HexDictationStyle.NothingShutters -> R.string.hexplus_dictation_style_nothing_shutters_detail
++    HexDictationStyle.NothingCounter -> R.string.hexplus_dictation_style_nothing_counter_detail
++    HexDictationStyle.NothingRibbon -> R.string.hexplus_dictation_style_nothing_ribbon_detail
++    HexDictationStyle.NothingMorse -> R.string.hexplus_dictation_style_nothing_morse_detail
+     HexDictationStyle.StudioTrace -> R.string.hexplus_dictation_style_studio_trace_detail
+     HexDictationStyle.Lightwave -> R.string.hexplus_dictation_style_lightwave_detail
+     HexDictationStyle.BreathingRing -> R.string.hexplus_dictation_style_breathing_ring_detail
+@@ -131,12 +141,14 @@ internal val HexDictationPalette.label get() = when (this) {
+         Card {
+             // The preview reads the chosen style and colours itself on every frame.
+             AndroidView(factory = { HexScopeView(it, inkArgb, accent) { true }.apply { startDemo() } },
++                update = { it.invalidate() },
+                 modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp, vertical = 6.dp))
+         }
+         }
+         Label(stringResource(R.string.hexplus_dictation_look_style), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
+         Card {
+-            HexDictationStyle.entries.forEachIndexed { i, it ->
++            val styles = remember { HexDictationStyle.entries.sortedByDescending { it.name.startsWith("Nothing") } }
++            styles.forEachIndexed { i, it ->
+                 if (i != 0) Rule()
+                 Entry(stringResource(it.label), stringResource(it.detail), value = if (it == style) "✓" else "",
+                     action = { speech.hexDictationStyle = it })
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 359e2f7..72e9583 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Five Nothing-inspired voice animations — Halo, Shutters, Dot Meter, Ribbon Cable and Morse", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Six new key sounds — Felt, Walnut, Ceramic, Relay, Pixel and Magnetic", "Settings › Keyboard › Typing sound", "TypingSounds"),
+             Item("The cover screen dial sits by the menu. Drag three characters left or right and pause to keep moving. Lift to stop", "Keyboard › Toolbar"),
+             Item("Five animated swipe trails — Helix, Voltage, Stardust, Sonar and Equalizer", "Settings › Keyboard › Swipe trail", "SwipeTrail"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+index fcd227b..faa55bf 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationLook.kt
+@@ -60,7 +60,8 @@ internal enum class HexDictationStyle {
+     SignalDots,
+     Lightwave,
+     StudioTrace,
+-    LiquidLens;
++    LiquidLens,
++    NothingHalo, NothingShutters, NothingCounter, NothingRibbon, NothingMorse;
+ 
+     companion object {
+         fun matching(name: String?) = entries.firstOrNull { it.name == name } ?: Honeycomb
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+index c3db9ca..0e69525 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+@@ -232,6 +232,7 @@ internal class HexScopeView(
+     private var demo = false
+     private var demoFed = 0f
+     // Read once per frame in onDraw.
++    private val glyphs by lazy { NothingScope() }
+     private var style = HexDictationStyle.Honeycomb
+     private var palette = HexDictationPalette.Theme
+     private var colorSec = 0f
+@@ -521,6 +522,17 @@ internal class HexScopeView(
+         val endX = width - density * (if (stageMode) 6f else 3f)
+         if (endX - waveStartX <= density * 8f) return
+         when (style) {
++            HexDictationStyle.NothingHalo, HexDictationStyle.NothingShutters, HexDictationStyle.NothingCounter,
++            HexDictationStyle.NothingRibbon, HexDictationStyle.NothingMorse -> {
++                val light = when (palette) {
++                    HexDictationPalette.Theme, HexDictationPalette.NothingRed -> 0xFFFF3542.toInt()
++                    HexDictationPalette.Mono -> 0xFFF2F3F5.toInt()
++                    else -> HexDictationLook.color(palette, .68f, colorSec, accentColor, inkColor)
++                }
++                glyphs.draw(canvas, style, waveStartX, endX, cy, density, colorSec,
++                    NothingMotion.drive(phase, liveLevel, colorSec, animated), light,
++                    if (animated && phase == SpeechPhase.Listening) smoothLevels else null)
++            }
+             HexDictationStyle.Honeycomb -> drawHoneycombWave(canvas, waveStartX, endX, cy, animated)
+             HexDictationStyle.Bars -> drawBars(canvas, waveStartX, endX, cy, density, animated)
+             HexDictationStyle.Wave -> drawRibbons(canvas, waveStartX, endX, cy, density, animated)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/NothingScope.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/NothingScope.kt
+new file mode 100644
+index 0000000..137296d
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/NothingScope.kt
+@@ -0,0 +1,158 @@
++package ly.anoma.hex.keyboard
++
++import android.graphics.Canvas
++import android.graphics.Paint
++import android.graphics.Path
++import ly.anoma.hex.speech.SpeechPhase
++import kotlin.math.abs
++import kotlin.math.cos
++import kotlin.math.roundToInt
++import kotlin.math.sin
++
++internal object NothingMotion {
++    fun drive(phase: SpeechPhase, level: Float, seconds: Float, animated: Boolean): Float = when {
++        !animated -> .62f
++        phase == SpeechPhase.Listening -> level.coerceIn(0f, 1f)
++        phase == SpeechPhase.Transcribing -> .5f + .36f * sin(seconds * 5f)
++        phase == SpeechPhase.Opening -> .25f + .18f * sin(seconds * 3f)
++        else -> 0f
++    }
++
++    // Three columns by five rows, read left to right from the most significant bit.
++    private val digits = intArrayOf(
++        0b111_101_101_101_111, 0b010_110_010_010_111, 0b111_001_111_100_111,
++        0b111_001_111_001_111, 0b101_101_111_001_001, 0b111_100_111_001_111,
++        0b111_100_111_101_111, 0b111_001_010_010_010, 0b111_101_111_101_111,
++        0b111_101_111_001_111,
++    )
++    fun lit(digit: Int, bit: Int) = digits[digit] and (1 shl (14 - bit)) != 0
++    fun count(span: Float, pitch: Float) = (span / pitch).toInt().coerceIn(5, 45)
++}
++
++/** Coordinates are centred on the display. Turn the artwork along the long axis of a tall
++ * split stage, then turn the number display back so its digits always read upright. */
++internal class NothingScope {
++    private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
++    private val cable = Path()
++    private val white = 0xFFF6F7F5.toInt()
++    private val recess = 0xFF343639.toInt()
++    private val panel = 0xFF101113.toInt()
++
++    private fun paint(color: Int, width: Float = 0f): Paint {
++        pen.color = color
++        pen.style = if (width > 0f) Paint.Style.STROKE else Paint.Style.FILL
++        pen.strokeWidth = width
++        return pen
++    }
++
++    fun draw(c: Canvas, style: HexDictationStyle, left: Float, right: Float, cy: Float, dp: Float,
++             time: Float, level: Float, signal: Int, history: FloatArray?) {
++        val half = (right - left) * .5f
++        val tall = cy > half
++        val h = minOf(cy, half) - dp
++        val w = maxOf(cy, half) - dp
++        if (h <= dp || w <= dp) return
++        val save = c.save()
++        c.translate(left + half, cy)
++        if (tall) c.rotate(-90f)
++        val corner = minOf(h * .72f, dp * 14f)
++        c.drawRoundRect(-w, -h, w, h, corner, corner, paint(panel))
++        c.drawRoundRect(-w, -h, w, h, corner, corner, paint(recess, dp * .7f))
++        val x = w * .92f
++        val y = h * .78f
++        val unit = minOf(dp * 2.6f, y / 10f)
++        when (style) {
++            HexDictationStyle.NothingHalo -> {
++                rails(c, x, y, level, unit, signal)
++                val r = y * .89f
++                for (i in 0..3) {
++                    val angle = time * 36f + i * 90f
++                    c.drawArc(-r, -r, r, r, angle, 73f, false, paint(recess, unit * 1.5f))
++                    c.drawArc(-r, -r, r, r, angle, 12f + level * 61f, false,
++                        paint(if (i == 0) signal else white, unit * 1.5f))
++                }
++                val inner = r * .57f
++                c.drawArc(-inner, -inner, inner, inner, -time * 74f, 260f, false, paint(white, unit))
++                c.drawCircle(0f, 0f, unit * (1f + level), paint(signal))
++            }
++            HexDictationStyle.NothingCounter -> {
++                rails(c, x, y, level, unit, signal)
++                if (tall) c.rotate(90f)
++                val value = (level * 99f).roundToInt()
++                val pitch = y * .245f
++                for (side in 0..1) {
++                    val digit = if (side == 0) value / 10 else value % 10
++                    for (bit in 0..14) {
++                        val lit = NothingMotion.lit(digit, bit)
++                        c.drawCircle((side*4 + bit%3 - 3)*pitch, (bit/3 - 2)*pitch, pitch*.39f,
++                            paint(if (!lit) recess else if (side == 0) white else signal))
++                    }
++                }
++            }
++            HexDictationStyle.NothingShutters -> {
++                val n = NothingMotion.count(x, maxOf(4f*dp, y*.22f))
++                val pitch = x / (n+1)
++                for (i in -n..n) {
++                    val f = abs(i).toFloat()/n
++                    val wave = .5f + .5f*cos(f*7f - time*4f)
++                    val length = y*(.13f + (.32f + .54f*level)*wave)
++                    val tilt = pitch*.36f*sin(time*2f - f*3f)
++                    val color = if (i == 0) signal else if (f <= .12f + level*.88f) white else recess
++                    c.drawLine(i*pitch-tilt, length, i*pitch+tilt, -length, paint(color, pitch*.54f))
++                }
++            }
++            HexDictationStyle.NothingRibbon -> {
++                val contact = sin(time*1.8f)*x*.52f
++                val bend = minOf(x*.38f, y*1.8f)
++                for (i in -2..2) {
++                    val base = i*y*.22f
++                    val shift = y*(.08f + level*.38f)
++                    cable.rewind()
++                    cable.moveTo(-x, base+shift)
++                    cable.lineTo(contact-bend, base+shift)
++                    cable.cubicTo(contact, base+shift, contact, base-shift, contact+bend, base-shift)
++                    cable.lineTo(x, base-shift)
++                    c.drawPath(cable, paint(if (i == 0) signal else white, unit * if (i == 0) 1.3f else .72f))
++                }
++                c.drawCircle(contact, 0f, unit*2.1f, paint(panel))
++                c.drawCircle(contact, 0f, unit*(.95f + level*.7f), paint(signal))
++            }
++            HexDictationStyle.NothingMorse -> {
++                val count = NothingMotion.count(2*x, maxOf(dp*10f, y*.64f))
++                val pitch = 2*x/count
++                val speed = time*5f
++                val shift = speed - speed.toInt()
++                val radius = minOf(y*.16f, pitch*.12f)
++                for (i in 0 until count) {
++                    val f = i.toFloat()/(count-1)
++                    val amplitude = history?.get((f*history.lastIndex).roundToInt())
++                        ?: (.5f + .5f*sin((i+speed.toInt())*2.3f))*level
++                    val center = -x + (i+.5f-shift)*pitch
++                    if (center < -x + pitch*.35f) continue
++                    val dash = if (amplitude > .36f) pitch*.23f else 0f
++                    val height = y*(.3f + .52f*amplitude)
++                    val color = if (i == count-1) signal else if (amplitude > .08f) white else recess
++                    c.drawRoundRect(center-dash-radius, -radius, center+dash+radius, radius, radius, radius, paint(color))
++                    c.drawCircle(center, -height, radius*.49f, paint(recess))
++                    c.drawCircle(center, height, radius*.49f, paint(if (amplitude > .65f) signal else recess))
++                }
++            }
++            else -> Unit
++        }
++        c.restoreToCount(save)
++    }
++
++    private fun rails(c: Canvas, x: Float, y: Float, level: Float, unit: Float, signal: Int) {
++        val start = y*1.18f
++        if (x <= start + unit*4f) return
++        val n = ((x-start)/(unit*5f)).toInt().coerceIn(1, 14)
++        val pitch = (x-start)/n
++        for (i in 0 until n) {
++            val color = if (i >= level*n) recess else if (i == (level*n).toInt()-1) signal else white
++            val a = start + pitch*(i+.13f)
++            val b = start + pitch*(i+.87f)
++            c.drawLine(a, 0f, b, 0f, paint(color, unit*1.28f))
++            c.drawLine(-a, 0f, -b, 0f, pen)
++        }
++    }
++}
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 186932a..e9f410b 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -198,6 +198,16 @@
+     <string name="hexplus_dictation_style_flame_detail" translatable="false">Flickering flames that rise with your voice</string>
+     <string name="hexplus_dictation_style_constellation" translatable="false">Constellation</string>
+     <string name="hexplus_dictation_style_constellation_detail" translatable="false">Stars that link up as you speak</string>
++    <string name="hexplus_dictation_style_nothing_halo" translatable="false">Nothing · Halo</string>
++    <string name="hexplus_dictation_style_nothing_halo_detail" translatable="false">Broken light rings turn as your voice fills the side rails</string>
++    <string name="hexplus_dictation_style_nothing_shutters" translatable="false">Nothing · Shutters</string>
++    <string name="hexplus_dictation_style_nothing_shutters_detail" translatable="false">Angled light blades fan out with each syllable</string>
++    <string name="hexplus_dictation_style_nothing_counter" translatable="false">Nothing · Dot Meter</string>
++    <string name="hexplus_dictation_style_nothing_counter_detail" translatable="false">A twin dot display shows voice intensity from 00 to 99</string>
++    <string name="hexplus_dictation_style_nothing_ribbon" translatable="false">Nothing · Ribbon Cable</string>
++    <string name="hexplus_dictation_style_nothing_ribbon_detail" translatable="false">Five luminous tracks bend around a moving red contact</string>
++    <string name="hexplus_dictation_style_nothing_morse" translatable="false">Nothing · Morse</string>
++    <string name="hexplus_dictation_style_nothing_morse_detail" translatable="false">Voice pulses form a moving line of dots and dashes</string>
+     <string name="hexplus_dictation_style_glyph" translatable="false">Glyph matrix</string>
+     <string name="hexplus_dictation_style_glyph_detail" translatable="false">Dot matrix that lights up with your voice, white on dark with one red dot</string>
+     <string name="hexplus_dictation_style_tape" translatable="false">OP-1 tape</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
+index 1aa5831..3031ef0 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/HexDictationFxTest.kt
+@@ -15,6 +15,26 @@ class HexDictationFxTest {
+         assertEquals(1f, HexDictationMotion.ease(2f), 0f)
+     }
+ 
++    @Test fun nothingStylesFollowSpeechAndFreezeWithMotionOff() {
++        assertEquals(0f, NothingMotion.drive(SpeechPhase.Listening, -1f, 1f, true), 0f)
++        assertEquals(1f, NothingMotion.drive(SpeechPhase.Listening, 2f, 1f, true), 0f)
++        for (phase in SpeechPhase.entries) {
++            assertEquals(NothingMotion.drive(phase, 0f, 1f, false),
++                NothingMotion.drive(phase, 1f, 5f, false), 0f)
++            for (i in 0..60) assertTrue(NothingMotion.drive(phase, .4f, i*.1f, true) in 0f..1f)
++        }
++        assertTrue(NothingMotion.drive(SpeechPhase.Transcribing, 0f, 0f, true) !=
++            NothingMotion.drive(SpeechPhase.Transcribing, 0f, .3f, true))
++    }
++
++    @Test fun dotMeterHasTenDistinctDigitsAndPanelWorkIsBounded() {
++        val digits = (0..9).map { d -> (0..14).map { NothingMotion.lit(d, it) } }
++        assertEquals(10, digits.distinct().size)
++        assertTrue(digits.all { true in it && false in it })
++        assertEquals(5, NothingMotion.count(2f, 10f))
++        assertEquals(45, NothingMotion.count(3000f, 4f))
++    }
++
+     @Test fun newStylesAreChoosableByName() {
+         val names = listOf(
+             "Orb", "Aurora", "SpectrumRing", "Particles", "Flame", "Constellation",
+@@ -22,11 +42,12 @@ class HexDictationFxTest {
+             "CircuitPulse", "BraunBars", "LiquidMetal", "HexPulse",
+             "DnaHelix", "SonarRadar", "Spirograph", "SoundRain", "GravityOrbit",
+             "PulseLine", "BreathingRing", "SignalDots", "Lightwave", "StudioTrace", "LiquidLens",
++            "NothingHalo", "NothingShutters", "NothingCounter", "NothingRibbon", "NothingMorse",
+         )
+         for (name in names) {
+             assertEquals(name, HexDictationStyle.matching(name).name)
+         }
+-        assertEquals(30, HexDictationStyle.entries.size)
++        assertEquals(35, HexDictationStyle.entries.size)
+     }
+ 
+     @Test fun orbBreathesAndSwellsButHoldsStillWithAnimationsOff() {
