@@ -1,0 +1,155 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index d294788..359e2f7 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Six new key sounds — Felt, Walnut, Ceramic, Relay, Pixel and Magnetic", "Settings › Keyboard › Typing sound", "TypingSounds"),
+             Item("The cover screen dial sits by the menu. Drag three characters left or right and pause to keep moving. Lift to stop", "Keyboard › Toolbar"),
+             Item("Five animated swipe trails — Helix, Voltage, Stardust, Sonar and Equalizer", "Settings › Keyboard › Swipe trail", "SwipeTrail"),
+             Item("Fixed the folded cursor dial and editing pad in fields that ignore arrow keys", "Keyboard › Toolbar"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt
+index 0c7f414..09ea67d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt
+@@ -18,7 +18,13 @@ internal enum class TypingSound(val key: String, val label: Int) {
+     Clicky("clicky", R.string.hexplus_typing_sound_clicky),
+     Pop("pop", R.string.hexplus_typing_sound_pop),
+     Glass("glass", R.string.hexplus_typing_sound_glass),
+-    Typewriter("typewriter", R.string.hexplus_typing_sound_typewriter);
++    Typewriter("typewriter", R.string.hexplus_typing_sound_typewriter),
++    Felt("felt", R.string.hexplus_typing_sound_felt),
++    Walnut("walnut", R.string.hexplus_typing_sound_walnut),
++    Ceramic("ceramic", R.string.hexplus_typing_sound_ceramic),
++    Relay("relay", R.string.hexplus_typing_sound_relay),
++    Pixel("pixel", R.string.hexplus_typing_sound_pixel),
++    Magnetic("magnetic", R.string.hexplus_typing_sound_magnetic);
+ 
+     companion object {
+         fun of(key: String?) = entries.firstOrNull { it.key == key } ?: System
+@@ -40,6 +46,8 @@ internal object TypingSynth {
+         TypingSound.Pop -> pop(voice)
+         TypingSound.Glass -> glass(voice)
+         TypingSound.Typewriter -> typewriter(voice)
++        TypingSound.Felt, TypingSound.Walnut, TypingSound.Ceramic,
++        TypingSound.Relay, TypingSound.Pixel, TypingSound.Magnetic -> keyTap(sound, voice)
+     }
+ 
+     private fun buffer(ms: Int) = FloatArray(RATE * ms / 1000)
+@@ -81,6 +89,62 @@ internal object TypingSynth {
+         return out
+     }
+ 
++    private fun keyTap(sound: TypingSound, voice: KeyVoice): FloatArray {
++        val pitch = when (voice) {
++            KeyVoice.Letter -> 1f
++            KeyVoice.Space -> .72f
++            KeyVoice.Delete -> 1.16f
++            KeyVoice.Enter -> .86f
++        }
++        val out = buffer(82)
++        val peak = when (sound) {
++            TypingSound.Felt -> {
++                noise(out, 4.8f, 1f, .91f)
++                tone(out, 370f * pitch, 190f * pitch, 5f, .34f)
++                .28f
++            }
++            TypingSound.Walnut -> {
++                tone(out, 510f * pitch, 480f * pitch, 10f, .76f)
++                tone(out, 1320f * pitch, 1280f * pitch, 5f, .48f)
++                noise(out, 1.8f, .65f, .48f)
++                .46f
++            }
++            TypingSound.Ceramic -> {
++                tone(out, 1560f * pitch, 1560f * pitch, 12f, .7f)
++                tone(out, 2650f * pitch, 2650f * pitch, 7f, .36f)
++                tone(out, 690f * pitch, 655f * pitch, 5f, .5f)
++                .36f
++            }
++            TypingSound.Relay -> {
++                // Two contacts closing a few milliseconds apart.
++                noise(out, 1.6f, 1f, .08f)
++                tone(out, 3200f * pitch, 2800f * pitch, 2f, .45f)
++                noise(out, 2.2f, .85f, .38f, 12f / pitch, 23)
++                tone(out, 820f * pitch, 740f * pitch, 4f, .55f, 12f / pitch)
++                .54f
++            }
++            TypingSound.Pixel -> {
++                // A short two-note chip sound. Delete descends instead of rising.
++                val f = 1046.5f * pitch
++                val next = f * if (voice == KeyVoice.Delete) .75f else 1.5f
++                tone(out, f, f, 5f, .8f)
++                tone(out, 3f * f, 3f * f, 3f, .24f)
++                tone(out, next, next, 6f, .54f, 13f)
++                .34f
++            }
++            TypingSound.Magnetic -> {
++                tone(out, 720f * pitch, 130f * pitch, 3f, .56f)
++                tone(out, 250f * pitch, 165f * pitch, 9f, .88f, 3f)
++                noise(out, .9f, .8f, .3f, 3f)
++                .52f
++            }
++            else -> error("Unsupported tap")
++        }
++        if (voice == KeyVoice.Space) noise(out, 3.6f, .35f, .74f, 8f, 31)
++        if (voice == KeyVoice.Enter) tone(out, 265f, 210f, 8f, .34f, 6f)
++        return normalize(out, peak)
++    }
++
+     // Deep, muffled "thock" of a lubed linear switch: a low body under a dull noise tap.
+     private fun thock(v: KeyVoice): FloatArray {
+         val out = buffer(70)
+@@ -167,8 +231,8 @@ internal object TypingSounds {
+         val soundPool = ready(context, sound) ?: return
+         // A just-loaded sample may not be ready yet: try again shortly.
+         val handler = android.os.Handler(android.os.Looper.getMainLooper())
+-        handler.postDelayed({ soundPool.play(ids[KeyVoice.Letter.ordinal], 0.8f, 0.8f, 1, 0, 1f) }, 120)
+-        handler.postDelayed({ soundPool.play(ids[KeyVoice.Space.ordinal], 0.8f, 0.8f, 1, 0, 1f) }, 300)
++        handler.postDelayed({ if (pool === soundPool) soundPool.play(ids[KeyVoice.Letter.ordinal], 0.8f, 0.8f, 1, 0, 1f) }, 120)
++        handler.postDelayed({ if (pool === soundPool) soundPool.play(ids[KeyVoice.Space.ordinal], 0.8f, 0.8f, 1, 0, 1f) }, 300)
+     }
+ 
+     @Synchronized private fun ready(context: Context, sound: TypingSound): SoundPool? {
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index db20bdd..186932a 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -636,6 +636,12 @@
+     <string name="hexplus_typing_sound_pop" translatable="false">Pop</string>
+     <string name="hexplus_typing_sound_glass" translatable="false">Glass</string>
+     <string name="hexplus_typing_sound_typewriter" translatable="false">Typewriter</string>
++    <string name="hexplus_typing_sound_felt" translatable="false">Felt</string>
++    <string name="hexplus_typing_sound_walnut" translatable="false">Walnut</string>
++    <string name="hexplus_typing_sound_ceramic" translatable="false">Ceramic</string>
++    <string name="hexplus_typing_sound_relay" translatable="false">Relay</string>
++    <string name="hexplus_typing_sound_pixel" translatable="false">Pixel</string>
++    <string name="hexplus_typing_sound_magnetic" translatable="false">Magnetic</string>
+     <string name="hexplus_tool_voice" translatable="false">Voice mode</string>
+     <string name="hexplus_voice_mode_button" translatable="false">Voice mode button</string>
+     <string name="hexplus_voice_mode_button_detail" translatable="false">A waveform button in the toolbar swaps the keys for a voice panel; its keyboard button brings them back</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt
+index 16fbc86..68ab645 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt
+@@ -56,6 +56,19 @@ class AppKindsTest {
+         assertEquals(p, AppProfiles.decode(AppProfiles.encode(p)))
+     }
+ 
++    @Test fun newClicksAreDistinctAndFadeToSilence() {
++        val hashes = mutableSetOf<Int>()
++        for (sound in listOf(TypingSound.Felt, TypingSound.Walnut, TypingSound.Ceramic,
++            TypingSound.Relay, TypingSound.Pixel, TypingSound.Magnetic)) {
++            check(TypingSound.of(sound.key) == sound)
++            for (voice in KeyVoice.entries) {
++                val samples = TypingSynth.samples(sound, voice)
++                check(samples.last() == 0f && samples.any { it != 0f })
++                check(hashes.add(samples.contentHashCode())) { "Duplicate audio for $sound $voice" }
++            }
++        }
++    }
++
+     @Test fun typingSoundsAreShortAndQuiet() {
+         for (s in TypingSound.entries) for (v in KeyVoice.entries) {
+             val x = TypingSynth.samples(s, v)
