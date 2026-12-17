@@ -1,0 +1,271 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index bba5454..a04e1c5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Recent screenshots appear as a thumbnail chip on the keyboard strip for one-tap pasting", "Labs › Keyboard › Screenshots in clipboard", "Labs"),
+             Item("Per-screen, per-rotation and per-app keyboard sizes now stick reliably across folding, rotating and switching apps", "Settings › Keyboard › Screen profiles", "Keyboard"),
+             Item("Switching from tabletop voice mode to the keyboard now opens the full non-split keyboard and restores Split when unfolded flat", "Settings › Keyboard › Tabletop posture", "Keyboard"),
+             Item("Smart dictation is accurate again: English uses punctuated Whisper so ums and \"no wait\" corrections clean up, and Turbo runs about four times faster", "Settings › Dictation › Dictation mode", "Dictation"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 7cdf039..732ac4b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -621,12 +621,26 @@ class HexKeyboard : InputMethodService() {
+         else registerReceiver(wakeOrClock, filter)
+     }
+     /** A text from the Hex menu's Clipboard page goes in as typed; never in a password field. */
+-    /** Hex+ › Screenshots in clipboard: a screenshot tapped on the Clipboard page. */
++    /** Hex+ › Screenshots in clipboard: a screenshot tapped on the Clipboard page or strip chip. */
+     internal fun pasteScreenshot(shot: android.net.Uri) {
+         if (engine.secure) return
+         if (!RecentScreenshots.paste(this, shot, currentInputEditorInfo, currentInputConnection))
+             android.widget.Toast.makeText(this, R.string.hexplus_screenshot_copied, android.widget.Toast.LENGTH_SHORT).show()
+     }
++    /** Hex+ › Screenshot strip chip: check for a screenshot taken in the last 5 minutes and offer it on the front strip. */
++    private fun offerRecentScreenshot() {
++        val current = view ?: return
++        if (!feedback.screenshotsInClipboard || !previewAllowed || !RecentScreenshots.permitted(this)) {
++            current.offerScreenshot(null, null)
++            return
++        }
++        val px = (28 * resources.displayMetrics.density).toInt().coerceAtLeast(32)
++        words.execute {
++            val fresh = RecentScreenshots.freshForStrip(this)
++            val thumb = fresh?.let { RecentScreenshots.thumbnail(this, it.uri, px) }
++            main.post { if (viewing && view === current) current.offerScreenshot(fresh, thumb) }
++        }
++    }
+     /** Hex+ › Crop screenshot locally: inserts an already-cropped FileProvider screenshot into the field. */
+     internal fun pastePreparedScreenshot(shared: android.net.Uri, mime: String) {
+         if (engine.secure) return
+@@ -1271,6 +1285,7 @@ class HexKeyboard : InputMethodService() {
+         if (BuildConfig.DIAGNOSTICS) Diagnostics.keyboardShown(this, info.packageName, engine.secure) { view?.notice(it) }
+         viewing = true
+         watchClipboard()
++        offerRecentScreenshot()
+         offerKept()
+         // Hex+ › Undo history: a new field starts with none, and its text is read once the keyboard has shown.
+         resetUndo()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 1b60cf2..16e35bb 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -282,6 +282,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         if (accessibilityPaneTitle != title) accessibilityPaneTitle = title
+     }
+     override fun shown(slots: List<Suggestion?>) = strip.suggestions(slots)
++    fun offerScreenshot(shot: RecentScreenshots.Shot?, thumb: android.graphics.Bitmap?) = strip.offerScreenshot(shot, thumb)
+     override fun undoDictation(shown: Boolean) = strip.undo(shown)
+     override fun toolsChanged() {
+         deskVoice?.takeIf { it.visibility == VISIBLE }?.refreshProfile()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt
+index 24eca43..89303b0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/RecentScreenshots.kt
+@@ -25,11 +25,41 @@ import java.io.File
+ internal object RecentScreenshots {
+     /** A screenshot older than this isn't offered (Gboard's clipboard keeps an hour too). */
+     const val WINDOW_MS = 60 * 60 * 1000L
++    /** Hex+ › Screenshot strip chip: offer a newly taken screenshot on the keyboard front for 5 minutes. */
++    const val STRIP_WINDOW_MS = 5 * 60 * 1000L
+     const val SHOWN = 3
+     private const val SHARED = "shots-out"
+     private const val PREVIEW_MAX_DIM = 1024
+     private const val EXPORT_MAX_DIM = 4096
+ 
++    data class Shot(val id: Long, val uri: Uri, val addedAtMs: Long)
++
++    @Volatile private var offeredId: Long = -1L
++
++    fun markOffered(id: Long) { offeredId = id }
++
++    fun isFresh(addedAtMs: Long, id: Long, now: Long = System.currentTimeMillis(), dismissed: Long = offeredId): Boolean =
++        id != dismissed && addedAtMs > 0L && now - addedAtMs in 0L..STRIP_WINDOW_MS
++
++    /** The single newest screenshot taken within [STRIP_WINDOW_MS] that hasn't been pasted or dismissed yet. */
++    fun freshForStrip(context: Context, now: Long = System.currentTimeMillis()): Shot? {
++        if (!permitted(context)) return null
++        val since = (now - STRIP_WINDOW_MS) / 1000
++        return runCatching {
++            context.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
++                arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_ADDED),
++                "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Images.Media.DATE_ADDED} >= ?",
++                arrayOf("%Screenshots%", since.toString()),
++                "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
++                if (!c.moveToFirst()) return@use null
++                val id = c.getLong(0)
++                val addedAtMs = c.getLong(1) * 1000L
++                if (!isFresh(addedAtMs, id, now)) return@use null
++                Shot(id, ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id), addedAtMs)
++            }
++        }.getOrNull()
++    }
++
+     fun permitted(context: Context) =
+         context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index b6ef3d4..2d21a58 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -273,6 +273,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val copyRow = LinearLayout(context)
+     private val copyChip = TextView(context)
+     private val copyClose = FrameLayout(context)
++    // Hex+ › Screenshot strip chip: recent screenshot thumbnail + 1-tap paste right on the front strip.
++    private val shotRow = LinearLayout(context)
++    private val shotChip = LinearLayout(context)
++    private val shotThumb = ImageView(context)
++    private val shotLabel = TextView(context)
++    private val shotClose = FrameLayout(context)
++    private var shot: RecentScreenshots.Shot? = null
+     private var copy: CopiedText? = null
+     private val copyExpired = Runnable { update() }
+     // Hex+ › Clipboard paste queue: sequential paste chip with remaining count and a clear button.
+@@ -514,6 +521,49 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         copyRow.addView(copyClose, LinearLayout.LayoutParams(dp(40), -1))
+         copyRow.visibility = GONE
+         suggestionsHost.addView(copyRow, LinearLayout.LayoutParams(0, -1, 1f))
++        shotThumb.apply {
++            scaleType = ImageView.ScaleType.CENTER_CROP
++            clipToOutline = true
++            outlineProvider = object : android.view.ViewOutlineProvider() {
++                override fun getOutline(v: View, out: android.graphics.Outline) {
++                    out.setRoundRect(0, 0, v.width, v.height, dp(4).toFloat())
++                }
++            }
++        }
++        shotLabel.apply {
++            text = context.getString(R.string.hexplus_screenshot_chip)
++            useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
++            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
++            gravity = Gravity.CENTER_VERTICAL; includeFontPadding = false
++        }
++        shotChip.apply {
++            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isFocusable = true
++            background = pillPressable(stripTonal); setPadding(dp(6), 0, dp(14), 0)
++            addView(shotThumb, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) })
++            addView(shotLabel, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
++            contentDescription = context.getString(R.string.hexplus_screenshot_paste_cd)
++            setOnClickListener {
++                host.flushRollover()
++                shot?.let { s ->
++                    RecentScreenshots.markOffered(s.id)
++                    shot = null
++                    ime.pasteScreenshot(s.uri)
++                    update()
++                }
++            }
++        }
++        shotClose.apply {
++            isFocusable = true; contentDescription = context.getString(R.string.keyboard_note_dismiss)
++            addView(icon(R.drawable.ic_cancel), LayoutParams(dp(16), dp(16), Gravity.CENTER))
++            setOnClickListener {
++                shot?.let { RecentScreenshots.markOffered(it.id); shot = null; update() }
++            }
++        }
++        shotRow.gravity = Gravity.CENTER_VERTICAL
++        shotRow.addView(shotChip, LinearLayout.LayoutParams(0, dp(30), 1f).apply { marginStart = dp(4) })
++        shotRow.addView(shotClose, LinearLayout.LayoutParams(dp(40), -1))
++        shotRow.visibility = GONE
++        suggestionsHost.addView(shotRow, LinearLayout.LayoutParams(0, -1, 1f))
+         queueChip.apply {
+             useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
+             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+@@ -908,13 +958,21 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         showQueue(queueNext)
+         val toolsBusy = reviewActive || SplitStripLayout.toolsBusy(splitStrip, idle, choosing, show || literalActive, chips, undo, noted, customHint)
+         // Suggestions taking the line (typing started) use up the copy it offered, as a tap or its ✕ does.
+-        if (show) copy?.let { ClipboardHistory.offered(it.copiedAt) }
++        if (show) {
++            copy?.let { ClipboardHistory.offered(it.copiedAt) }
++            shot?.let { RecentScreenshots.markOffered(it.id); shot = null }
++        }
+         // Hex+ › Smart clipboard: a fresh copy holding a one-time code is offered even with Offer what I just copied off.
+         val fresh = JustCopied.offer(enabled = (ime.feedback.offerCopied || ime.feedback.smartClipboard) && allowClipPreview,
+             history = ime.feedback.clipboardHistory, tools = ime.feedback.keyboardTools, busy = busy || selecting || queueNext != null,
+             secure = { ime.engine.secure }, fresh = { ClipboardHistory.fresh(context)?.takeIf { chipPaste(it.text) != null } })
+         showCopy(fresh)
+-        val tools = if (reviewActive || (!splitStrip && (fresh != null || queueNext != null || literalActive))) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
++        val shotFresh = shot?.takeIf {
++            fresh == null && queueNext == null && !busy && !selecting && allowClipPreview && !ime.engine.secure &&
++                ime.feedback.screenshotsInClipboard && RecentScreenshots.isFresh(it.addedAtMs, it.id)
++        }
++        shotRow.visibility = if (shotFresh != null) VISIBLE else GONE
++        val tools = if (reviewActive || (!splitStrip && (fresh != null || shotFresh != null || queueNext != null || literalActive))) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
+             busy = toolsBusy, secure = { ime.engine.secure },
+             emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection || ime.canUndoEdit },
+             canRedo = { ime.canRedoEdit },
+@@ -1094,7 +1152,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+ 
+     /** Hex+ › Smooth 165 ms fade transitions between strip states; respects disabled animations and never delays input. */
+     private fun transitionStrip(nextState: StripState) {
+-        for (v in arrayOf<View>(statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, queueRow, reviewRow, literalBox)) {
++        for (v in arrayOf<View>(statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, shotRow, queueRow, reviewRow, literalBox)) {
+             if (v.visibility != VISIBLE) { v.animate().cancel(); v.alpha = 1f }
+         }
+         val prevState = lastStripState
+@@ -1134,7 +1192,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     }
+ 
+     private fun clearStripAnimations() {
+-        for (v in arrayOf<View>(idleRow, statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, queueRow, reviewRow, literalBox)) {
++        for (v in arrayOf<View>(idleRow, statusText, noticeRow, slotRow, inlineArea, toolsRow, undoBox, copyRow, shotRow, queueRow, reviewRow, literalBox)) {
+             v.animate().cancel()
+             v.alpha = 1f
+         }
+@@ -1163,6 +1221,19 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     /** Hex+ › Smart clipboard: what the copy chip types for [text] (only its one-time code when it has one). */
+     private fun chipPaste(text: String) = SmartClip.chipPaste(text, ime.feedback.smartClipboard, ime.feedback.offerCopied)
+     /** The copy chip shows [fresh] (or goes), and goes by itself once the copy is 2 minutes old. */
++    /** Hex+ › Screenshot strip chip: offer a recent screenshot thumbnail on the front strip for 1-tap paste. */
++    fun offerScreenshot(fresh: RecentScreenshots.Shot?, thumb: android.graphics.Bitmap?) {
++        shot = fresh
++        if (fresh != null && thumb != null) {
++            shotThumb.setImageBitmap(thumb)
++            shotThumb.visibility = VISIBLE
++        } else {
++            shotThumb.setImageDrawable(null)
++            shotThumb.visibility = GONE
++        }
++        update()
++    }
++
+     private fun showCopy(fresh: CopiedText?) {
+         if (fresh != copy) {
+             removeCallbacks(copyExpired)
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index fbeb1c4..5ad3b46 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1211,4 +1211,6 @@
+     <string name="hexplus_key_color_foundry_detail" translatable="false">Riveted metal deck with raised keys and a caution stripe</string>
+     <string name="hexplus_key_color_rift" translatable="false">Rift</string>
+     <string name="hexplus_key_color_rift_detail" translatable="false">Angular frame, translucent smoke keys and electric cyan controls</string>
++    <string name="hexplus_screenshot_chip" translatable="false">Screenshot</string>
++    <string name="hexplus_screenshot_paste_cd" translatable="false">Paste recent screenshot</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/ScreenshotCropTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/ScreenshotCropTest.kt
+index b55b6ba..e050e19 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/ScreenshotCropTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/ScreenshotCropTest.kt
+@@ -14,6 +14,15 @@ class ScreenshotCropTest {
+         assertEquals(PixelCrop(0, 0, 1080, 2400), px)
+     }
+ 
++    @Test
++    fun recentScreenshotStripFreshness() {
++        val now = 1_000_000L
++        assertTrue(RecentScreenshots.isFresh(now - 60_000L, id = 42L, now = now, dismissed = -1L))
++        assertFalse(RecentScreenshots.isFresh(now - 60_000L, id = 42L, now = now, dismissed = 42L))
++        assertFalse(RecentScreenshots.isFresh(now - RecentScreenshots.STRIP_WINDOW_MS - 1L, id = 43L, now = now, dismissed = -1L))
++        assertFalse(RecentScreenshots.isFresh(0L, id = 44L, now = now, dismissed = -1L))
++    }
++
+     @Test
+     fun cornerAndEdgeDragsRespectBoundsAndMinSpan() {
+         val inset = CropRect.FULL.drag(CropHandle.TopLeft, 0.2f, 0.1f)
