@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-16, Gemini 4 Neon: 99zzzj-voice-dictionary-contacts — Add .txt voice dictionary import/export and opt-in local contact name seeding (up to 1,000 names) under Settings › Dictation › Custom vocabulary. Settings › Dictation › Custom vocabulary.
 - 2026-12-16, Gemini 4 Neon: 99zzzi-ai-prompts-byok — Add 1-tap ☆ saved AI prompts and per-app custom AI/Rambler rules in Hex menu › AI, plus optional BYOK presets (Gemini Free, Groq Free, OpenRouter Free, Ollama Local) with local Gemma priority. Hex menu › AI.
 - 2026-12-16, Gemini 4 Neon: 99zzzh-rambler-mode — Add Rambler dictation mode (offline Gemma thought-to-text cleanup), conversational voice edits ('change X to Y', 'make it more formal', 'turn into bullets'), smart mid-sentence cursor preservation, and Keep Raw Transcript on first Undo. Settings › Dictation › Dictation mode.
 - 2026-12-16, Gemini 4 Neon: 99zzzg-screenshot-chip — Show a recent screenshot (last 5 minutes) as a clickable thumbnail pill on the keyboard front strip for 1-tap pasting, hidden in password/private fields and dismissed after paste or typing. Labs › Keyboard › Screenshots in clipboard.

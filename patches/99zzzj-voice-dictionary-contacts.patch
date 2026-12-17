@@ -1,0 +1,181 @@
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 776959a..f80c36c 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -8,6 +8,7 @@
+     <uses-permission android:name="android.permission.VIBRATE" />
+     <!-- Hex+ › Screenshots in clipboard: reads the newest screenshots, only while that setting is on. -->
+     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
++    <uses-permission android:name="android.permission.READ_CONTACTS" />
+     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+     <!-- Hex registers no non-exported dynamic receivers through ContextCompat (below Android 13 they need this
+          permission); register them directly instead. -->
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 962385e..b456de9 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -671,11 +671,57 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 val ink = colorResource(R.color.ink)
+                                 BasicTextField(value = vocabularyDraft, onValueChange = {
+                                     vocabularyDraft = it; speech.vocabularyTerms = it.split('\n'); words.edited()
+-                                }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 14.dp),
++                                }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp),
+                                     textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 16.sp),
+                                     cursorBrush = SolidColor(ink), decorationBox = { field ->
+                                         Box { if (vocabularyDraft.isEmpty()) Label(stringResource(R.string.dictation_vocabulary_hint), muted = true); field() }
+                                     })
++                                var dictNote by remember { mutableStateOf<String?>(null) }
++                                val importTxt = androidx.activity.compose.rememberLauncherForActivityResult(
++                                    androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
++                                ) { uri ->
++                                    if (uri != null) runCatching {
++                                        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
++                                        val added = ly.anoma.hex.speech.ContactDictionary.parseTxt(raw)
++                                        val merged = ly.anoma.hex.speech.ContactDictionary.mergeTerms(speech.vocabularyTerms, added)
++                                        speech.vocabularyTerms = merged
++                                        vocabularyDraft = merged.joinToString("\n")
++                                        words.edited()
++                                        dictNote = "Imported ${added.size} terms"
++                                    }
++                                }
++                                val exportTxt = androidx.activity.compose.rememberLauncherForActivityResult(
++                                    androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")
++                                ) { uri ->
++                                    if (uri != null) runCatching {
++                                        context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
++                                            it.write(ly.anoma.hex.speech.ContactDictionary.formatTxt(speech.vocabularyTerms))
++                                        }
++                                        dictNote = "Exported ${speech.vocabularyTerms.size} terms"
++                                    }
++                                }
++                                fun seedContactsNow() {
++                                    val names = ly.anoma.hex.speech.ContactDictionary.readNames(context)
++                                    val before = speech.vocabularyTerms.size
++                                    val merged = ly.anoma.hex.speech.ContactDictionary.mergeTerms(speech.vocabularyTerms, names)
++                                    speech.vocabularyTerms = merged
++                                    vocabularyDraft = merged.joinToString("\n")
++                                    words.edited()
++                                    dictNote = "Added ${merged.size - before} contact names"
++                                }
++                                val askContacts = androidx.activity.compose.rememberLauncherForActivityResult(
++                                    androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
++                                ) { granted -> if (granted) seedContactsNow() else dictNote = "Contacts permission denied" }
++                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
++                                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
++                                    Action("Import .txt") { importTxt.launch(arrayOf("text/plain")) }
++                                    Action("Export .txt") { exportTxt.launch("hexplus-voice-dictionary.txt") }
++                                    Action("Seed contacts") {
++                                        if (ly.anoma.hex.speech.ContactDictionary.permitted(context)) seedContactsNow()
++                                        else askContacts.launch(android.Manifest.permission.READ_CONTACTS)
++                                    }
++                                }
++                                dictNote?.let { Label(it, muted = true, size = 12, mod = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+                             }
+                             WordsRows(speech, words, revision, customVocabulary, { open(Page.Replacements) }, { open(Page.WordsFile) })
+                         }
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 7b4b066..48957eb 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Import/export .txt voice dictionaries and seed up to 1,000 local contact names into custom dictation vocabulary", "Settings › Dictation › Custom vocabulary", "Dictation"),
+             Item("Added 1-tap ☆ saved AI prompts, per-app AI rules in Hex menu › AI, and optional free-tier BYOK presets (Gemini, Groq, OpenRouter, Ollama)", "Hex menu › AI", "Keyboard"),
+             Item("Rambler dictation mode cleans up rambling thoughts offline with Gemma, supports voice edits like 'change Saturday to Sunday', keeps cursor in place and restores the raw transcript on first Undo", "Settings › Dictation › Dictation mode", "Dictation"),
+             Item("Recent screenshots appear as a thumbnail chip on the keyboard strip for one-tap pasting", "Labs › Keyboard › Screenshots in clipboard", "Labs"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/ContactDictionary.kt b/android/app/src/main/java/ly/anoma/hex/speech/ContactDictionary.kt
+new file mode 100644
+index 0000000..fcf046c
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/speech/ContactDictionary.kt
+@@ -0,0 +1,59 @@
++package ly.anoma.hex.speech
++
++import android.Manifest
++import android.content.Context
++import android.content.pm.PackageManager
++import android.provider.ContactsContract
++
++/** Hex+ › Personal voice dictionary: import/export .txt word lists and opt-in local contact name seeding
++ * (up to 1,000 names) into speech recognition hints. Nothing leaves the device. */
++internal object ContactDictionary {
++    const val MAX_CONTACTS = 1000
++
++    fun permitted(context: Context): Boolean =
++        context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
++
++    /** Reads clean contact display names locally, skipping phone numbers and email addresses. */
++    fun readNames(context: Context): List<String> {
++        if (!permitted(context)) return emptyList()
++        val raw = mutableListOf<String>()
++        runCatching {
++            context.contentResolver.query(
++                ContactsContract.Contacts.CONTENT_URI,
++                arrayOf(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY),
++                null,
++                null,
++                "${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} ASC",
++            )?.use { c ->
++                while (c.moveToNext() && raw.size < MAX_CONTACTS * 2) {
++                    val name = c.getString(0)?.trim().orEmpty()
++                    if (isCleanName(name)) raw += name
++                }
++            }
++        }
++        return raw.distinctBy { it.lowercase() }.take(MAX_CONTACTS)
++    }
++
++    fun isCleanName(value: String): Boolean {
++        val s = value.trim()
++        if (s.length !in 2..60) return false
++        if ('@' in s || "http" in s.lowercase()) return false
++        return s.any { it.isLetter() }
++    }
++
++    fun parseTxt(raw: String): List<String> = raw.lineSequence()
++        .map { it.trim() }
++        .filter { it.isNotEmpty() && !it.startsWith("#") }
++        .distinctBy { it.lowercase() }
++        .take(MAX_CONTACTS)
++        .toList()
++
++    fun formatTxt(terms: List<String>): String = terms
++        .map { it.trim() }
++        .filter { it.isNotEmpty() }
++        .distinctBy { it.lowercase() }
++        .joinToString("\n")
++
++    fun mergeTerms(existing: List<String>, added: List<String>): List<String> =
++        (existing + added).map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
++}
+diff --git a/android/app/src/test/java/ly/anoma/hex/speech/ContactDictionaryTest.kt b/android/app/src/test/java/ly/anoma/hex/speech/ContactDictionaryTest.kt
+new file mode 100644
+index 0000000..e4e5ce8
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/speech/ContactDictionaryTest.kt
+@@ -0,0 +1,23 @@
++package ly.anoma.hex.speech
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class ContactDictionaryTest {
++    @Test fun parsesAndFormatsTxtListsCleanly() {
++        val parsed = ContactDictionary.parseTxt("# My voice dictionary\n\nAlec Ramos\nHex+\nalec ramos\nGemma\n")
++        assertEquals(listOf("Alec Ramos", "Hex+", "Gemma"), parsed)
++        assertEquals("Alec Ramos\nHex+\nGemma", ContactDictionary.formatTxt(parsed))
++    }
++
++    @Test fun filtersNonNameContactsAndMergesWithoutDuplicates() {
++        assertTrue(ContactDictionary.isCleanName("Alec Ramos"))
++        assertFalse(ContactDictionary.isCleanName("a@b.com"))
++        assertFalse(ContactDictionary.isCleanName("+1 555-0100"))
++        assertFalse(ContactDictionary.isCleanName("A"))
++        val merged = ContactDictionary.mergeTerms(listOf("Hex+", "Alec"), listOf("alec", "Jordan"))
++        assertEquals(listOf("Hex+", "Alec", "Jordan"), merged)
++    }
++}
