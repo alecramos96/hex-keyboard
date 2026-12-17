@@ -1,0 +1,190 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/MainActivity.kt b/android/app/src/main/java/ly/anoma/hex/MainActivity.kt
+index 6bc9990..c483022 100644
+--- a/android/app/src/main/java/ly/anoma/hex/MainActivity.kt
++++ b/android/app/src/main/java/ly/anoma/hex/MainActivity.kt
+@@ -183,6 +183,9 @@ class MainActivity : ComponentActivity() {
+             if (!speech.fastEnglish) speech.fastEnglish = true
+             if (ModelStore.english.installed(this) == null) ModelStore.english.download(this)
+         }
++        // Smart's English model: Whisper small, the default model setup offers, fetched on unmetered networks if missing.
++        if (speech.speechMode == SpeechMode.Smart && ModelStore.small.installed(this) == null &&
++            noBackupFilesDir.usableSpace >= 400_000_000L && unmeteredNetwork(this) != null) ModelStore.small.download(this)
+         if (speech.autoTurbo && speech.speechMode != SpeechMode.Standard &&
+             ModelStore.turbo.installed(this) == null && noBackupFilesDir.usableSpace >= 1_200_000_000L &&
+             unmeteredNetwork(this) != null) ModelStore.turbo.download(this)
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 20d8dd6..89f16c1 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Smart dictation is accurate again: English uses punctuated Whisper so ums and \"no wait\" corrections clean up, and Turbo runs about four times faster", "Settings › Dictation › Dictation mode", "Dictation"),
+             Item("Rift pairs a violet chassis with luminous cyan seams and deep raised caps", "Settings › Themes", "KeyColors"),
+             Item("Foundry adds machined silver, dark graphite and a striped yellow return", "Settings › Themes", "KeyColors"),
+             Item("Tidepool brings lagoon blues, lilac modifiers and a peach return to a glowing frame", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt b/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
+index d59b80d..63833d0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/MicCapture.kt
+@@ -206,7 +206,8 @@ internal class MicCapture(
+         val englishAllowed = options.mode == SpeechMode.Smart && !SpeechPreferences(context).fastEnglishOffByHand
+         val routed = if (options.mode == SpeechMode.Smart) options.routed(
+             englishAllowed && ModelStore.english.installed(context) != null,
+-            android.os.SystemClock.elapsedRealtime() >= preferFastUntil && ModelStore.turbo.installed(context) != null
++            android.os.SystemClock.elapsedRealtime() >= preferFastUntil && ModelStore.turbo.installed(context) != null,
++            ModelStore.small.installed(context) != null
+         ) else options
+         val ticket = Ticket(routed, field, end, audio)
+         DictationSounds.prepare(context)?.let { ticket.sounds = true; ticket.guardMs = it; ticket.startPending = true }
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+index 051ccee..67ef382 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/SpeechOptions.kt
+@@ -122,7 +122,7 @@ internal fun swipeUnreadableIn(pinned: Spoken?, spoken: DictationLanguage): Stri
+ 
+ internal enum class SpeechMode(val title: String, val detail: String) {
+     Standard("Standard", "Use your usual local speech model and Labs preferences."),
+-    Smart("Smart", "Fast English with Parakeet, Turbo for other languages and automatic local fallback when processing runs long."),
++    Smart("Smart", "Whisper for accurate, punctuated English, Turbo for other languages and Parakeet as a fast backup when processing runs long."),
+     Precision("Precision", "Prefer Whisper Large V3 Turbo for every clip. Translation stays on standard Whisper."),
+     Quiet("Whisper", "Boost soft speech and prefer Turbo. Use close to the microphone in a quiet room."),
+     Prompt("AI prompt", "Prefer Turbo and add English recognition hints for AI tools and coding, alongside your vocabulary.");
+@@ -156,18 +156,28 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
+                                    val technical: Boolean = false,
+                                    val bundledOnly: Boolean = false) {
+     /** Choose once before warmup, including for short utterances and live captions. */
+-    fun routed(englishReady: Boolean, turboReady: Boolean): SpeechOptions {
++    /** Smart: English goes to downloaded Whisper small, which writes punctuation and commas (the cleanup's corrections
++     * and fillers read them) and takes the vocabulary prompt, at about 1.2 s for 6 s of speech on a laptop CPU. Parakeet
++     * 110M writes no punctuation, so it is the fast backup, or the first choice only when small isn't downloaded (today's
++     * model would then be the bundled tiny one). Other languages prefer Turbo. */
++    fun routed(englishReady: Boolean, turboReady: Boolean, smallReady: Boolean = true): SpeechOptions {
+         if (translate || mode != SpeechMode.Smart) return this
+         val english = spoken == DictationLanguage.English && candidates.size <= 1
+-        return copy(fastEnglish = english && englishReady, turbo = !english && turboReady)
++        return copy(fastEnglish = english && englishReady && !smallReady, turbo = !english && turboReady, bundledOnly = false)
+     }
+ 
++    /** One alternate decode after a slow or empty first one, never recursive (it is Standard). It never drops to the
++     * bundled tiny model while downloaded small hasn't been tried. */
+     fun secondPass(englishReady: Boolean): SpeechOptions? {
+         if (translate || mode != SpeechMode.Smart) return null
+-        val useEnglish = !fastEnglish && englishReady && spoken == DictationLanguage.English && candidates.size <= 1
+-        if (!turbo && !fastEnglish && !technical && !useEnglish && bundledOnly) return null
+-        // A single alternate decode, never recursive. Avoid repeating a prompt that produced no text.
+-        return copy(mode = SpeechMode.Standard, technical = false, turbo = false, fastEnglish = useEnglish, bundledOnly = !fastEnglish && !useEnglish)
++        val english = spoken == DictationLanguage.English && candidates.size <= 1
++        val next = copy(mode = SpeechMode.Standard, technical = false, turbo = false, fastEnglish = false, bundledOnly = false)
++        return when {
++            turbo || fastEnglish -> next
++            bundledOnly -> null
++            english && englishReady -> next.copy(fastEnglish = true)
++            else -> next.copy(bundledOnly = true)
++        }
+     }
+ 
+     /** The languages the standard model may write in, [spoken] first. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt b/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt
+index f2eec5d..a459662 100644
+--- a/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt
++++ b/android/app/src/main/java/ly/anoma/hex/speech/Whisper.kt
+@@ -208,8 +208,10 @@ internal object SpeechModel {
+         // whisper.cpp's timings belong to this decode only once one ran; with no model they are an earlier one's.
+         if (handle != 0L) whisperRan = true
+         val usingTurbo = turbo && loaded?.endsWith("/" + ModelStore.turbo.fileName) == true
+-        // Only the small model was tuned for a shortened encoder window.
+-        var bytes = if (handle != 0L) Whisper.decode(handle, small && !usingTurbo, pcm, count, threads, language, translate, prompt, job) else null
++        // Downloaded models (small and Turbo) take the shortened encoder window; only bundled tiny repeats itself with it.
++        // Turbo's full 30 s window took about 12 s for every clip on a laptop CPU; shortened, 2.7-9.6 s, the same text
++        // on six English and Spanish clips of 5-12 s.
++        var bytes = if (handle != 0L) Whisper.decode(handle, small, pcm, count, threads, language, translate, prompt, job) else null
+         // Unusable downloaded weights are removed and fall back to the bundled model.
+         if (bytes == null && small && abandoned != job) {
+             unload()
+diff --git a/android/app/src/test/java/ly/anoma/hex/speech/RambleCleanupTest.kt b/android/app/src/test/java/ly/anoma/hex/speech/RambleCleanupTest.kt
+new file mode 100644
+index 0000000..99fbc29
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/speech/RambleCleanupTest.kt
+@@ -0,0 +1,23 @@
++package ly.anoma.hex.speech
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++/** Rambling speech as Whisper small and Turbo wrote it on a laptop (punctuated, commas around the hesitations), cleaned
++ * the way a Smart English dictation is: fillers go, and a spoken correction keeps only the corrected words. */
++class RambleCleanupTest {
++    private val options = SpeechOptions(Style.Polished, DictationLanguage.English, true, false, formatLists = true, spokenPunctuation = true)
++    private fun clean(heard: String) = SpokenText.format(heard, options)
++
++    @Test fun fillersAndRestartsGo() {
++        assertEquals("Hey, can you send me the quarterly report before Friday? I need to check the numbers with Jordan.",
++            clean("Hey, can you send me the, uh, the quarterly report before Friday? I need to check the numbers with Jordan."))
++    }
++
++    @Test fun spokenCorrectionsKeepTheCorrectedWords() {
++        assertEquals("So I was thinking we could meet at four o'clock tomorrow at the office.",
++            clean("Um, so I was thinking we could meet at three, no wait, four o'clock tomorrow at the office."))
++        assertEquals("Book a table for four, at seven tonight.", clean("Book a table for two, actually make that four, at seven tonight."))
++        assertEquals("Send it to Sam, before lunch.", clean("Send it to Jordan, I mean Sam, before lunch."))
++    }
++}
+diff --git a/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt b/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt
+index b85cbc1..cd78669 100644
+--- a/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/speech/SpeechModeTest.kt
+@@ -8,17 +8,33 @@ class SpeechModeTest {
+ 
+     @Test fun routesByQualityLanguageAndDownloads() {
+         val smart = SpeechMode.Smart.applyTo(base)
+-        assertEquals(Engine.English, engineFor(smart.routed(true, false)))
+-        assertTrue(smart.routed(true, true).fastEnglish)
++        // English goes to downloaded Whisper small, punctuated, even with Parakeet and Turbo downloaded.
++        assertEquals(Engine.Standard, engineFor(smart.routed(true, true)))
++        assertFalse(smart.routed(true, true).turbo)
++        assertFalse(smart.routed(true, true).bundledOnly)
++        // Parakeet leads only when small is missing, so English never starts on bundled tiny.
++        assertEquals(Engine.English, engineFor(smart.routed(true, false, smallReady = false)))
+         assertFalse(smart.routed(false, true).turbo)
+-        assertTrue(smart.routed(false, true).secondPass(false)!!.bundledOnly)
+-        assertFalse(smart.routed(false, false).turbo)
+         val multi = smart.copy(candidates = listOf(DictationLanguage.English, DictationLanguage.Spanish))
+         assertTrue(multi.routed(true, true).turbo)
+         assertEquals(Engine.Standard, engineFor(multi.routed(true, false)))
+         assertTrue(SpeechMode.Quiet.applyTo(base).turbo)
+     }
+ 
++    @Test fun fallbacksNeverSkipDownloadedSmall() {
++        val smart = SpeechMode.Smart.applyTo(base)
++        // Small slow or empty: Parakeet when downloaded, else tiny as the last resort.
++        assertTrue(smart.routed(true, true).secondPass(true)!!.fastEnglish)
++        assertTrue(smart.routed(false, true).secondPass(false)!!.bundledOnly)
++        // Turbo or Parakeet first: the retry is downloaded small, never tiny.
++        val spanish = smart.copy(spoken = DictationLanguage.Spanish).routed(false, true)
++        assertTrue(spanish.turbo)
++        with(spanish.secondPass(true)!!) { assertFalse(turbo); assertFalse(bundledOnly); assertFalse(fastEnglish) }
++        with(smart.routed(true, false, smallReady = false).secondPass(true)!!) {
++            assertEquals(Engine.Standard, engineFor(this)); assertFalse(bundledOnly)
++        }
++    }
++
+     @Test fun timeoutsAllowAnIndependentFallbackForShortAndLongSpeech() {
+         assertEquals(4500L, SpeechBudget.firstPass(16000))
+         assertEquals(20000L, SpeechBudget.limit(16000))
+@@ -31,11 +47,11 @@ class SpeechModeTest {
+ 
+     @Test fun automaticRetryIsLocalAndRunsAtMostOnce() {
+         val smart = SpeechMode.Smart.applyTo(base.copy(technical = true)).routed(true, true)
+-        assertTrue(smart.fastEnglish)
++        assertFalse(smart.fastEnglish)
+         assertTrue("Claude" in smart.recognitionHints)
+         val retry = smart.secondPass(true)!!
+         assertFalse(retry.turbo)
+-        assertEquals(Engine.Standard, engineFor(retry))
++        assertEquals(Engine.English, engineFor(retry))
+         assertNull(retry.secondPass(true))
+         assertNull(smart.copy(translate = true).secondPass(true))
+         assertFalse(smart.copy(spoken = DictationLanguage.Spanish).secondPass(true)!!.fastEnglish)

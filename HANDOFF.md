@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-16, Astra: 99zzzd-accurate-dictation — Smart English uses punctuated Whisper small again (Parakeet 110M is the fast backup), fallbacks never skip to tiny while small is downloaded, and Turbo gets the shortened encoder window (about 4× faster, same text on six test clips). Settings › Dictation › Dictation mode.
 - 2026-12-16, Astra: 99zzzc-rift — Rift pairs a violet chassis with luminous cyan seams and deep raised caps. Settings › Themes.
 - 2026-12-16, Astra: 99zzzb-foundry — Foundry adds machined silver, dark graphite and a striped yellow return. Settings › Themes.
 - 2026-12-16, Astra: 99zzza-tidepool — Tidepool brings lagoon blues, lilac modifiers and a peach return to a glowing frame. Settings › Themes.
