@@ -1,0 +1,420 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 2a04b60..3c74006 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Fixed the folded cursor dial and editing pad in fields that ignore arrow keys", "Keyboard › Toolbar"),
+             Item("One cursor dial on Detent, Emberline and Retro deck. Slide sideways by character, up or down by word, or tap for editing tools", "Keyboard › Toolbar"),
+             Item("Search in Everything Launcher opens an exact app name or the first alphabetical prefix match", "Everything Launcher › App search"),
+             Item("Emberline adds a segmented amber rail, deep graphite keys and a rotary cursor dial", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/EditPad.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/EditPad.kt
+index e9bbd81..01c4333 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/EditPad.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/EditPad.kt
+@@ -26,25 +26,31 @@ internal class EditPad(private val context: Context, private val ime: HexKeyboar
+     fun fill(body: LinearLayout, redraw: () -> Unit) {
+         val shift = if (selecting) KeyEvent.META_SHIFT_ON else 0
+         val word = KeyEvent.META_CTRL_ON or shift
+-        fun move(code: Int, meta: Int = shift) = { ime.profileKey(code, meta) }
++        fun move(code: Int, meta: Int = shift): () -> Unit = {
++            val horizontal = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
++            if (horizontal && !selecting && ime.engine.selectionStart == ime.engine.selectionEnd) {
++                ime.engine.cursorSlide(words = meta and KeyEvent.META_CTRL_ON != 0)
++                    .moveBy(if (code == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
++            } else ime.profileKey(code, meta)
++        }
+         row(body,
+             button(s(R.string.hexplus_edit_select), on = selecting) { selecting = !selecting; redraw() },
+-            button("↑", repeat = true, run = move(KeyEvent.KEYCODE_DPAD_UP)),
++            button("↑", repeat = true, action = move(KeyEvent.KEYCODE_DPAD_UP)),
+             button(s(R.string.hexplus_edit_select_all)) { ime.editAction(android.R.id.selectAll) })
+         row(body,
+-            button("←", repeat = true, run = move(KeyEvent.KEYCODE_DPAD_LEFT)),
+-            button("↓", repeat = true, run = move(KeyEvent.KEYCODE_DPAD_DOWN)),
+-            button("→", repeat = true, run = move(KeyEvent.KEYCODE_DPAD_RIGHT)))
++            button("←", repeat = true, action = move(KeyEvent.KEYCODE_DPAD_LEFT)),
++            button("↓", repeat = true, action = move(KeyEvent.KEYCODE_DPAD_DOWN)),
++            button("→", repeat = true, action = move(KeyEvent.KEYCODE_DPAD_RIGHT)))
+         row(body,
+-            button("⇤", desc = s(R.string.hexplus_edit_line_start), run = move(KeyEvent.KEYCODE_MOVE_HOME)),
+-            button("« " + s(R.string.hexplus_edit_word), repeat = true, run = move(KeyEvent.KEYCODE_DPAD_LEFT, word)),
+-            button(s(R.string.hexplus_edit_word) + " »", repeat = true, run = move(KeyEvent.KEYCODE_DPAD_RIGHT, word)),
+-            button("⇥", desc = s(R.string.hexplus_edit_line_end), run = move(KeyEvent.KEYCODE_MOVE_END)))
++            button("⇤", desc = s(R.string.hexplus_edit_line_start), action = move(KeyEvent.KEYCODE_MOVE_HOME)),
++            button("« " + s(R.string.hexplus_edit_word), repeat = true, action = move(KeyEvent.KEYCODE_DPAD_LEFT, word)),
++            button(s(R.string.hexplus_edit_word) + " »", repeat = true, action = move(KeyEvent.KEYCODE_DPAD_RIGHT, word)),
++            button("⇥", desc = s(R.string.hexplus_edit_line_end), action = move(KeyEvent.KEYCODE_MOVE_END)))
+         row(body,
+             button(s(R.string.hexplus_edit_copy)) { ime.editAction(android.R.id.copy) },
+             button(s(R.string.hexplus_edit_cut)) { ime.editAction(android.R.id.cut) },
+             button(s(R.string.hexplus_edit_paste)) { ime.editAction(android.R.id.paste) },
+-            button("⌫", desc = s(R.string.hexplus_edit_delete), repeat = true, run = { ime.profileKey(KeyEvent.KEYCODE_DEL) }))
++            button("⌫", desc = s(R.string.hexplus_edit_delete), repeat = true, action = { ime.profileKey(KeyEvent.KEYCODE_DEL) }))
+     }
+ 
+     private fun row(body: LinearLayout, vararg buttons: TextView) {
+@@ -55,7 +61,7 @@ internal class EditPad(private val context: Context, private val ime: HexKeyboar
+ 
+     private fun face(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(12).toFloat() }
+ 
+-    private fun button(label: String, on: Boolean = false, desc: String? = null, repeat: Boolean = false, run: () -> Unit) =
++    private fun button(label: String, on: Boolean = false, desc: String? = null, repeat: Boolean = false, action: () -> Unit) =
+         TextView(context).apply {
+             text = label; gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (label.length <= 2) 20f else 14f)
+             useInter(550); includeFontPadding = false; maxLines = 1
+@@ -65,19 +71,18 @@ internal class EditPad(private val context: Context, private val ime: HexKeyboar
+                 addState(intArrayOf(android.R.attr.state_pressed), face(pressedFill))
+                 addState(intArrayOf(), face(if (on) accent else fill))
+             }
+-            if (!repeat) setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); run() }
++            if (!repeat) setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); action() }
+             else {
+-                val again = object : Runnable { override fun run() { run(); handler.postDelayed(this, 60) } }
++                val again = object : Runnable { override fun run() { action(); handler.postDelayed(this, 60) } }
+                 setOnTouchListener { v, e ->
+                     when (e.actionMasked) {
+                         MotionEvent.ACTION_DOWN -> { v.isPressed = true; v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+-                            run(); handler.postDelayed(again, 380) }
+-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; handler.removeCallbacks(again)
+-                            if (e.actionMasked == MotionEvent.ACTION_UP) v.performClick() }
++                            v.performClick(); handler.postDelayed(again, 380) }
++                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; handler.removeCallbacks(again) }
+                     }
+                     true
+                 }
+-                setOnClickListener { }
++                setOnClickListener { action() }
+             }
+         }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index eac7322..c33b91d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -1544,10 +1544,10 @@ internal class KeyboardEngine(
+     /** A space-bar slide starts moving the cursor: the word in progress stays as typed. A field whose text
+      * isn't there to read, a password or a TYPE_NULL editor, steps with arrow keys instead. When [selecting]
+      * is true (two-thumb Shift + space slide), movement extends the selection from the starting position. */
+-    fun cursorSlide(selecting: Boolean = false): CursorSlide {
++    fun cursorSlide(selecting: Boolean = false, words: Boolean = false): CursorSlide {
+         adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
+         return CursorSlide(target, minOf(selStart, selEnd), maxOf(selStart, selEnd),
+-            readable = !secure && !keyEventEditor).also {
++            readable = !secure && !keyEventEditor, words = words).also {
+             if (selecting) it.setSelecting(true)
+         }
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
+index 3cf8a58..99744c0 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
+@@ -15,7 +15,11 @@ import kotlin.math.min
+ import kotlin.math.sin
+ 
+ /** Work in dp from the initial touch. Lock the first deliberate direction until release. */
+-internal class DialDrag {
++internal class DialDrag(
++    private val startX: Float = 0f,
++    private val startY: Float = 0f,
++    private val density: Float = 1f,
++) {
+     private var locked = false
+     var words = false
+         private set
+@@ -23,7 +27,11 @@ internal class DialDrag {
+     var tap = true
+         private set
+ 
+-    fun move(dx: Float, dy: Float): Int {
++    // The folded toolbar can reflow when the first cursor step clears suggestions.
++    // Only screen-space finger travel counts, including on the final ACTION_UP.
++    fun move(screenX: Float, screenY: Float): Int {
++        val dx = (screenX - startX) / density
++        val dy = (screenY - startY) / density
+         if (!locked) {
+             if (maxOf(abs(dx), abs(dy)) < 9f) return 0
+             tap = false
+@@ -41,9 +49,10 @@ internal class DialDrag {
+ internal class KnobView(
+     context: Context,
+     label: String,
+-    private val step: (Int, Boolean) -> Unit,
++    private val beginSlide: (Boolean) -> CursorSlide,
+     private val haptics: (moving: Boolean) -> Boolean,
+     private val tap: () -> Unit,
++    private val onRelease: () -> Unit,
+     initialAngle: Float = -90f,
+     private val indexColor: Int? = null,
+ ) : View(context) {
+@@ -54,9 +63,8 @@ internal class KnobView(
+     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.8f * density; strokeCap = Paint.Cap.ROUND; color = indexColor ?: 0xFFC8CBD0.toInt() }
+     private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x3D000000 }
+     private var angle = initialAngle
+-    private var startX = 0f
+-    private var startY = 0f
+     private var drag: DialDrag? = null
++    private var slide: CursorSlide? = null
+ 
+     init { contentDescription = label; isFocusable = true; isClickable = true }
+ 
+@@ -99,19 +107,18 @@ internal class KnobView(
+     override fun onTouchEvent(event: MotionEvent): Boolean {
+         when (event.actionMasked) {
+             MotionEvent.ACTION_DOWN -> {
+-                startX = event.x
+-                startY = event.y
+-                drag = DialDrag()
++                drag = DialDrag(event.rawX, event.rawY, density)
+                 parent?.requestDisallowInterceptTouchEvent(true)
+                 isPressed = true
+             }
+             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                 val gesture = drag ?: return true
+-                val steps = gesture.move((event.x - startX) / density, (event.y - startY) / density)
++                val steps = gesture.move(event.rawX, event.rawY)
+                 if (steps != 0) {
+                     angle = (angle + steps * 24f) % 360f
+                     if (haptics(true)) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+-                    repeat(abs(steps)) { step(if (steps > 0) 1 else -1, gesture.words) }
++                    val cursor = slide ?: beginSlide(gesture.words).also { slide = it }
++                    cursor.moveBy(steps)
+                     invalidate()
+                 }
+                 if (event.actionMasked == MotionEvent.ACTION_UP) {
+@@ -125,9 +132,12 @@ internal class KnobView(
+     }
+ 
+     private fun finishDrag() {
++        if (drag == null) return
+         drag = null
++        slide = null
+         isPressed = false
+         parent?.requestDisallowInterceptTouchEvent(false)
++        onRelease()
+     }
+ 
+     override fun performClick(): Boolean {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpaceCursor.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpaceCursor.kt
+index 72dbc52..09fedbe 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpaceCursor.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpaceCursor.kt
+@@ -52,11 +52,12 @@ internal class SpaceGesture(private val start: Float, private val step: Float, p
+ /** Moves the cursor whole characters (grapheme clusters, so 👍🏽 is one) from where a slide began: left
+  * from the selection's start, right from its end. Without a known position, or in a password field
+  * whose text it shouldn't read, it steps with arrow keys instead. */
+-internal class CursorSlide(private val target: KeyboardTextTarget, start: Int, end: Int, readable: Boolean) {
++internal class CursorSlide(private val target: KeyboardTextTarget, start: Int, end: Int, readable: Boolean,
++                           private val words: Boolean = false) {
+     private val window = 2000
+     private val left: IntArray
+     private val right: IntArray
+-    private val arrows = !readable || start < 0 || end < 0
++    private var arrows = !readable || start < 0 || end < 0
+     private val originStart: Int
+     private val originEnd: Int
+     private var at = 0
+@@ -65,8 +66,11 @@ internal class CursorSlide(private val target: KeyboardTextTarget, start: Int, e
+     private var anchorEnd = 0
+ 
+     init {
+-        val beforeText = if (arrows) "" else target.before(window).orEmpty()
+-        val afterText = if (arrows) "" else target.after(window).orEmpty()
++        val before = if (arrows) null else target.before(window)
++        val after = if (arrows) null else target.after(window)
++        arrows = before == null || after == null
++        val beforeText = before.orEmpty()
++        val afterText = after.orEmpty()
+         originStart = if (arrows) 0 else maxOf(start, beforeText.length)
+         originEnd = if (arrows) 0 else maxOf(end, originStart)
+         left = if (arrows) IntArray(0) else boundaries(beforeText, backwards = true)
+@@ -95,18 +99,22 @@ internal class CursorSlide(private val target: KeyboardTextTarget, start: Int, e
+         else -> if (anchorStart <= originStart) originStart else originEnd
+     }
+ 
++    // Dial steps are relative to the last accepted position, even after hitting a field edge.
++    fun moveBy(steps: Int) = moveTo(at + steps)
++
+     /** Moves to [characters] from the origin; true when the cursor or selection moved (false at the text's
+      * start or end, or already there). With arrow keys the text's ends can't be read, so any step counts as a move. */
+     fun moveTo(characters: Int): Boolean {
+         if (arrows) {
+             if (characters == at) return false
+-            val meta = if (selecting) KeyEvent.META_SHIFT_ON else 0
++            val meta = (if (selecting) KeyEvent.META_SHIFT_ON else 0) or (if (words) KeyEvent.META_CTRL_ON else 0)
+             while (at > characters) { target.sendKey(KeyEvent.KEYCODE_DPAD_LEFT, meta); at-- }
+             while (at < characters) { target.sendKey(KeyEvent.KEYCODE_DPAD_RIGHT, meta); at++ }
+             return true
+         }
+         val next = characters.coerceIn(-left.size, right.size)
+         if (next == at) return false
++        val previous = at
+         at = next
+         if (selecting) {
+             if (next == 0 && anchorStart == originStart && anchorEnd == originEnd) {
+@@ -117,34 +125,36 @@ internal class CursorSlide(private val target: KeyboardTextTarget, start: Int, e
+             }
+             return true
+         }
+-        when {
+-            next < 0 -> {
+-                val pos = (originStart - left[-next - 1]).coerceIn(0, originStart)
+-                target.setSelection(pos, pos)
+-            }
+-            next > 0 -> {
+-                val pos = originEnd + right[next - 1]
+-                target.setSelection(pos, pos)
+-            }
+-            else -> target.setSelection(originStart, originEnd)
++        val pos = positionFor(next)
++        val applied = if (next == 0) target.setSelection(originStart, originEnd) else target.setSelection(pos, pos)
++        if (!applied) {
++            arrows = true
++            at = previous
++            return moveTo(characters)
+         }
+         return true
+     }
+ 
+-    private companion object {
+-        /** UTF-16 distances from the cursor to each character boundary, nearest first. */
+-        fun boundaries(text: String, backwards: Boolean): IntArray {
+-            if (text.isEmpty()) return IntArray(0)
+-            val it = BreakIterator.getCharacterInstance().apply { setText(text) }
+-            val out = ArrayList<Int>()
+-            if (backwards) {
+-                var p = it.last()
+-                while (true) { p = it.previous(); if (p == BreakIterator.DONE) break; out.add(text.length - p) }
+-            } else {
+-                var p = it.first()
+-                while (true) { p = it.next(); if (p == BreakIterator.DONE) break; out.add(p) }
++    /** UTF-16 distances to character boundaries or the far side of each non-space word segment. */
++    private fun boundaries(text: String, backwards: Boolean): IntArray {
++        if (text.isEmpty()) return IntArray(0)
++        val it = (if (words) BreakIterator.getWordInstance() else BreakIterator.getCharacterInstance()).apply { setText(text) }
++        val out = ArrayList<Int>()
++        if (backwards) {
++            var p = it.last()
++            while (true) {
++                p = it.previous()
++                if (p == BreakIterator.DONE) break
++                if (!words || !text[p].isWhitespace() || p == 0) out.add(text.length - p)
++            }
++        } else {
++            var p = it.first()
++            while (true) {
++                p = it.next()
++                if (p == BreakIterator.DONE) break
++                if (!words || !text[p - 1].isWhitespace() || p == text.length) out.add(p)
+             }
+-            return out.toIntArray()
+         }
++        return out.toIntArray()
+     }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 51a9969..3a3deca 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -222,11 +222,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         else -> null
+     }
+     private val dial = KnobView(context, context.getString(R.string.hexplus_knob_cursor),
+-        step = { direction, words ->
+-            val arrow = if (direction > 0) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT
+-            ime.profileKey(arrow, if (words) android.view.KeyEvent.META_CTRL_ON else 0)
+-        },
++        beginSlide = { words -> host.flushRollover(); ime.engine.cursorSlide(words = words) },
+         tap = host::openEditPad,
++        onRelease = ::applyToolsKeyVisibility,
+         haptics = { moving -> ime.feedback.haptics && (!moving || ime.feedback.slideTicks) },
+         initialAngle = -45f, indexColor = knobIndex)
+     private val toolSnippets = toolButton(R.drawable.ic_snippets, R.string.hexplus_snippets) { host.openSnippets() }
+@@ -257,6 +255,11 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val clipboard = context.getSystemService(ClipboardManager::class.java)
+     // Labs › Keyboard › Keyboard tools between words: a key at the line's start that swaps the suggestions for the
+     // tools and back. The tools stay until the suggestions change (typing, a pick, another field).
++    // Keep the leading button's space stable under the finger on the single-row keyboard.
++    private var toolsKeyVisibility = GONE
++    private fun applyToolsKeyVisibility() {
++        toolsKey.visibility = toolsKeyVisibility
++    }
+     private val toolsKey = toolButton(R.drawable.ic_tools, R.string.keyboard_tools_show) { toolsPinned = !toolsPinned; update() }
+     private var toolsPinned = false
+     // Undo dictation, in the slots' place after a dictation (iPhone Hex's chip).
+@@ -1017,7 +1020,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             } else statusText.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, TypedValue.COMPLEX_UNIT_DIP)
+         }
+         inlineArea.visibility = if (chips) VISIBLE else GONE
+-        toolsKey.visibility = if (swap) VISIBLE else GONE
++        toolsKeyVisibility = if (swap) VISIBLE else GONE
++        if (!dial.isPressed) applyToolsKeyVisibility()
+         toolsKey.isActivated = pinned
+         toolsKey.contentDescription = context.getString(if (pinned) R.string.keyboard_tools_hide else R.string.keyboard_tools_show)
+         slotRow.visibility = if (show) VISIBLE else GONE
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DialDragTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DialDragTest.kt
+index 46d38ca..002edca 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/DialDragTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DialDragTest.kt
+@@ -4,6 +4,25 @@ import org.junit.Assert.*
+ import org.junit.Test
+ 
+ class DialDragTest {
++    @Test fun clearingFoldedSuggestionsCannotReverseTheFirstCursorStep() {
++        // With the tools key gone the dial would move 44 dp left. Lifting in the same
++        // screen position must not add four right steps to the original left step.
++        val drag = DialDrag(startX = 192f, startY = 1500f, density = 3f)
++        assertEquals(-1, drag.move(162f, 1500f))
++        assertEquals(0, drag.move(162f, 1500f))
++        assertEquals(-1, drag.move(138f, 1500f))
++        assertFalse(drag.tap)
++    }
++
++    @Test fun foldedAndSplitDialsProduceTheSameWordSteps() {
++        for (x in listOf(140f, 1480f)) {
++            val drag = DialDrag(x, 1200f, 2f)
++            assertEquals(-1, drag.move(x, 1172f))
++            assertEquals(0, drag.move(x, 1172f))
++            assertTrue(drag.words)
++        }
++    }
++
+     @Test fun smallTapJitterDoesNotMoveTheCursor() {
+         val drag = DialDrag()
+         assertEquals(0, drag.move(5f, -6f))
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/TwoThumbSelectTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/TwoThumbSelectTest.kt
+index 403748d..531117f 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/TwoThumbSelectTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/TwoThumbSelectTest.kt
+@@ -29,6 +29,29 @@ class TwoThumbSelectTest {
+         override fun sendKey(code: Int, metaState: Int) { sentKeys.add(code to metaState) }
+     }
+ 
++    @Test fun dialEditsTheFieldEvenIfArrowEventsAreIgnored() {
++        val target = FakeTarget("one two three", 13, 13)
++        val chars = CursorSlide(target, 13, 13, readable = true)
++        chars.moveBy(-2)
++        assertEquals(11, target.selStart)
++        chars.moveBy(1)
++        assertEquals(12, target.selEnd)
++        val words = CursorSlide(target, 12, 12, readable = true, words = true)
++        words.moveBy(-2)
++        assertEquals(4, target.selStart)
++        words.moveBy(-9)
++        assertEquals(0, target.selStart)
++        words.moveBy(1)
++        assertEquals(4, target.selStart)
++        assertTrue(target.sentKeys.isEmpty())
++    }
++
++    @Test fun dialUsesWordArrowsForProtectedFields() {
++        val target = FakeTarget("", 0, 0)
++        CursorSlide(target, 0, 0, readable = false, words = true).moveBy(-1)
++        assertEquals(listOf(KeyEvent.KEYCODE_DPAD_LEFT to KeyEvent.META_CTRL_ON), target.sentKeys)
++    }
++
+     @Test
+     fun slidingThenTouchingShiftExtendsSelectionInBothDirections() {
+         val target = FakeTarget("hello world", 11, 11)
