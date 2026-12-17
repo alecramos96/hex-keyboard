@@ -1,0 +1,651 @@
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index b360c1b..42d1efe 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -22,7 +22,8 @@
+     </queries>
+     <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher"
+         android:theme="@style/HexApp" android:allowBackup="false"
+-        android:dataExtractionRules="@xml/data_extraction_rules" android:usesCleartextTraffic="false" android:supportsRtl="true">
++        android:dataExtractionRules="@xml/data_extraction_rules" android:usesCleartextTraffic="false"
++        android:networkSecurityConfig="@xml/network_security_config" android:supportsRtl="true">
+         <activity android:name=".MainActivity" android:exported="true"
+             android:windowSoftInputMode="adjustResize">
+             <intent-filter>
+@@ -85,6 +86,7 @@
+         <activity android:name=".PhotoPickActivity" android:exported="false" android:theme="@style/HexSheet"
+             android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="false" />
+         <activity android:name=".ScanTextActivity" android:exported="false" android:theme="@style/HexSheet"
++            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+             android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="false" />
+         <activity android:name=".QuickDictationActivity" android:exported="false" android:theme="@style/HexSheet"
+             android:taskAffinity="" android:launchMode="singleTask" android:excludeFromRecents="true"
+diff --git a/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt b/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt
+index 1d706bb..c8082ca 100644
+--- a/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt
++++ b/android/app/src/main/java/ly/anoma/hex/DictationSoundRows.kt
+@@ -62,7 +62,7 @@ private val SoundSet.character get() = when (this) {
+ 
+ /** The Sound page: desktop Hex's seven sets in its order, then Hex+'s five made on the phone. A tap chooses the set and plays a short dictation in it, and
+  * the page stays open to try another, as desktop's picker does. */
+-@Composable internal fun SoundSetPage(chosen: SoundSet, choose: (SoundSet) -> Unit) {
++@Composable internal fun SoundSetPage(chosen: SoundSet, revision: Int = 0, choose: (SoundSet) -> Unit) {
+     val context = LocalContext.current
+     // Hex+ › Dictation sound volume: a slider that plays the chosen set at the new volume when you let go.
+     val speech = androidx.compose.runtime.remember { ly.anoma.hex.speech.SpeechPreferences(context) }
+@@ -86,8 +86,8 @@ private val SoundSet.character get() = when (this) {
+             Label(if (percent == 0) stringResource(R.string.hexplus_sound_volume_off) else "$percent%", size = 14,
+                 mod = androidx.compose.ui.Modifier.widthIn(min = 44.dp))
+         }
+-        var headphonesOnly by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(speech.soundsHeadphonesOnly) }
+-        var muteInSilent by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(speech.soundsMuteInSilent) }
++        var headphonesOnly by androidx.compose.runtime.remember(revision) { androidx.compose.runtime.mutableStateOf(speech.soundsHeadphonesOnly) }
++        var muteInSilent by androidx.compose.runtime.remember(revision) { androidx.compose.runtime.mutableStateOf(speech.soundsMuteInSilent) }
+         Rule()
+         Toggle("* Headphones & earbuds only", "Play dictation cues only when wired or Bluetooth audio is connected.", headphonesOnly, noteLines = 2) {
+             headphonesOnly = it; speech.soundsHeadphonesOnly = it
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index b456de9..09d6e92 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -1,5 +1,7 @@
+ package ly.anoma.hex
+ 
++import kotlinx.coroutines.launch
++
+ import android.app.Activity
+ import android.content.ClipboardManager
+ import android.content.Context
+@@ -677,37 +679,64 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                         Box { if (vocabularyDraft.isEmpty()) Label(stringResource(R.string.dictation_vocabulary_hint), muted = true); field() }
+                                     })
+                                 var dictNote by remember { mutableStateOf<String?>(null) }
++                                val dictScope = rememberCoroutineScope()
+                                 val importTxt = androidx.activity.compose.rememberLauncherForActivityResult(
+                                     androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+                                 ) { uri ->
+-                                    if (uri != null) runCatching {
+-                                        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+-                                        val added = ly.anoma.hex.speech.ContactDictionary.parseTxt(raw)
+-                                        val merged = ly.anoma.hex.speech.ContactDictionary.mergeTerms(speech.vocabularyTerms, added)
+-                                        speech.vocabularyTerms = merged
+-                                        vocabularyDraft = merged.joinToString("\n")
+-                                        words.edited()
+-                                        dictNote = "Imported ${added.size} terms"
++                                    if (uri != null) dictScope.launch {
++                                        val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
++                                            runCatching {
++                                                val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
++                                                    val buf = ByteArray(262_144)
++                                                    val n = stream.read(buf)
++                                                    if (n > 0) String(buf, 0, n, Charsets.UTF_8) else ""
++                                                }.orEmpty()
++                                                ly.anoma.hex.speech.ContactDictionary.parseTxt(raw)
++                                            }
++                                        }
++                                        res.onSuccess { added ->
++                                            val before = speech.vocabularyTerms.size
++                                            val merged = ly.anoma.hex.speech.ContactDictionary.mergeTerms(speech.vocabularyTerms, added)
++                                            speech.vocabularyTerms = merged
++                                            val saved = speech.vocabularyTerms
++                                            vocabularyDraft = saved.joinToString("\n")
++                                            words.edited()
++                                            val delta = (saved.size - before).coerceAtLeast(0)
++                                            dictNote = if (merged.size > saved.size) "Saved $delta new terms (${saved.size}/${ly.anoma.hex.speech.VocabularySpelling.maxTermCount} limit)"
++                                                else "Imported $delta terms"
++                                        }.onFailure { dictNote = "Import failed" }
+                                     }
+                                 }
+                                 val exportTxt = androidx.activity.compose.rememberLauncherForActivityResult(
+                                     androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")
+                                 ) { uri ->
+-                                    if (uri != null) runCatching {
+-                                        context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+-                                            it.write(ly.anoma.hex.speech.ContactDictionary.formatTxt(speech.vocabularyTerms))
++                                    if (uri != null) dictScope.launch {
++                                        val terms = speech.vocabularyTerms
++                                        val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
++                                            runCatching {
++                                                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
++                                                    it.write(ly.anoma.hex.speech.ContactDictionary.formatTxt(terms))
++                                                }
++                                            }
+                                         }
+-                                        dictNote = "Exported ${speech.vocabularyTerms.size} terms"
++                                        dictNote = if (res.isSuccess) "Exported ${terms.size} terms" else "Export failed"
+                                     }
+                                 }
+                                 fun seedContactsNow() {
+-                                    val names = ly.anoma.hex.speech.ContactDictionary.readNames(context)
+-                                    val before = speech.vocabularyTerms.size
+-                                    val merged = ly.anoma.hex.speech.ContactDictionary.mergeTerms(speech.vocabularyTerms, names)
+-                                    speech.vocabularyTerms = merged
+-                                    vocabularyDraft = merged.joinToString("\n")
+-                                    words.edited()
+-                                    dictNote = "Added ${merged.size - before} contact names"
++                                    dictScope.launch {
++                                        val names = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
++                                            ly.anoma.hex.speech.ContactDictionary.readNames(context)
++                                        }
++                                        val before = speech.vocabularyTerms.size
++                                        val merged = ly.anoma.hex.speech.ContactDictionary.mergeTerms(speech.vocabularyTerms, names)
++                                        speech.vocabularyTerms = merged
++                                        val saved = speech.vocabularyTerms
++                                        vocabularyDraft = saved.joinToString("\n")
++                                        words.edited()
++                                        val delta = (saved.size - before).coerceAtLeast(0)
++                                        dictNote = if (merged.size > saved.size) "Added $delta contacts (${saved.size}/${ly.anoma.hex.speech.VocabularySpelling.maxTermCount} limit)"
++                                            else "Added $delta contact names"
++                                    }
+                                 }
+                                 val askContacts = androidx.activity.compose.rememberLauncherForActivityResult(
+                                     androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+@@ -978,6 +1007,38 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                             }
+                                         }
+                                     }
++                                    Rule()
++                                    var byokModelDraft by remember(revision) { mutableStateOf(typing.aiByokModel) }
++                                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
++                                        verticalAlignment = Alignment.CenterVertically) {
++                                        BasicTextField(value = byokModelDraft, onValueChange = {
++                                            byokModelDraft = it
++                                            typing.aiByokModel = it.trim()
++                                        }, singleLine = true,
++                                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
++                                            modifier = Modifier.weight(1f),
++                                            textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 15.sp),
++                                            cursorBrush = SolidColor(ink), decorationBox = { field ->
++                                                Box { if (byokModelDraft.isEmpty()) Label("Model override (default: ${byok.defaultModel})", muted = true, size = 14); field() }
++                                            })
++                                    }
++                                    if (byok == ly.anoma.hex.keyboard.ByokProvider.Ollama) {
++                                        Rule()
++                                        var byokEndpointDraft by remember(revision) { mutableStateOf(typing.aiByokEndpoint) }
++                                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
++                                            verticalAlignment = Alignment.CenterVertically) {
++                                            BasicTextField(value = byokEndpointDraft, onValueChange = {
++                                                byokEndpointDraft = it
++                                                typing.aiByokEndpoint = it.trim()
++                                            }, singleLine = true,
++                                                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
++                                                modifier = Modifier.weight(1f),
++                                                textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 15.sp),
++                                                cursorBrush = SolidColor(ink), decorationBox = { field ->
++                                                    Box { if (byokEndpointDraft.isEmpty()) Label("Endpoint (default: ${byok.endpoint})", muted = true, size = 14); field() }
++                                                })
++                                        }
++                                    }
+                                 }
+                             }
+                         }
+@@ -992,6 +1053,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                     shiftRecase) { typing.shiftRecase = it }
+                                 Rule(); Toggle(stringResource(R.string.hexplus_literal_in_strip), stringResource(R.string.hexplus_literal_in_strip_detail),
+                                     literalInStrip) { typing.literalInStrip = it; literalInStrip = it }
++                                val autoSelectAll = remember(revision) { typing.autoSelectAll }
++                                Rule(); Toggle("* Auto select-all on Copy / Cut", "Select the whole field automatically when Copy or Cut is tapped with no selection.",
++                                    autoSelectAll, noteLines = 2) { typing.autoSelectAll = it }
+                                 // Hex+ › Undo history: Undo and Redo through the field's last 15 steps, in memory only.
+                                 Rule(); Toggle(stringResource(R.string.hexplus_undo_history), stringResource(R.string.hexplus_undo_history_detail),
+                                     undoHistory, noteLines = Int.MAX_VALUE) { typing.undoHistory = it; undoHistory = it }
+@@ -1596,7 +1660,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 value = if (it == holdSpace) "✓" else "", action = { typing.holdSpace = it; open(Page.Labs) })
+                         }
+                     }
+-                    Page.Sounds -> SoundSetPage(soundSet) { speech.soundSet = it }
++                    Page.Sounds -> SoundSetPage(soundSet, revision) { speech.soundSet = it }
+                     Page.NewSettings -> {
+                         NewSettings(typing, speech, revision)
+                         Card {
+diff --git a/android/app/src/main/java/ly/anoma/hex/ScanTextActivity.kt b/android/app/src/main/java/ly/anoma/hex/ScanTextActivity.kt
+index 1bd5a3a..900c5ac 100644
+--- a/android/app/src/main/java/ly/anoma/hex/ScanTextActivity.kt
++++ b/android/app/src/main/java/ly/anoma/hex/ScanTextActivity.kt
+@@ -50,14 +50,29 @@ class ScanTextActivity : ComponentActivity() {
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+-        if (savedInstanceState == null) {
+-            val dir = File(cacheDir, "ocr-in").apply { mkdirs(); listFiles()?.forEach(File::delete) }
+-            val out = File(dir, "scan-${System.currentTimeMillis()}.jpg")
+-            tempFile = out
+-            val uri = runCatching { FileProvider.getUriForFile(this, "$packageName.words", out) }.getOrNull()
+-            tempUri = uri
+-            if (uri != null) takePhoto.launch(uri) else done()
++        if (savedInstanceState != null) {
++            savedInstanceState.getString(STATE_FILE)?.let { tempFile = File(it) }
++            @Suppress("DEPRECATION")
++            tempUri = savedInstanceState.getParcelable(STATE_URI)
++            return
+         }
++        val dir = File(cacheDir, "ocr-in").apply { mkdirs(); listFiles()?.forEach(File::delete) }
++        val out = File(dir, "scan-${System.currentTimeMillis()}.jpg")
++        tempFile = out
++        val uri = runCatching { FileProvider.getUriForFile(this, "$packageName.words", out) }.getOrNull()
++        tempUri = uri
++        if (uri != null) {
++            runCatching { takePhoto.launch(uri) }.onFailure { out.delete(); done() }
++        } else {
++            out.delete()
++            done()
++        }
++    }
++
++    override fun onSaveInstanceState(outState: Bundle) {
++        super.onSaveInstanceState(outState)
++        tempFile?.absolutePath?.let { outState.putString(STATE_FILE, it) }
++        tempUri?.let { outState.putParcelable(STATE_URI, it) }
+     }
+ 
+     private fun done() {
+@@ -65,4 +80,9 @@ class ScanTextActivity : ComponentActivity() {
+         @Suppress("DEPRECATION")
+         overridePendingTransition(0, 0)
+     }
++
++    companion object {
++        private const val STATE_FILE = "scan_temp_file"
++        private const val STATE_URI = "scan_temp_uri"
++    }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 1b1cb32..0331120 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,10 +9,11 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Fixed raised key padding, light-theme Voice Talk button contrast, Rambler mid-sentence polish and BYOK/Ollama support, Camera OCR rotation handling, Screenshot chip layout, and Settings toggles", "Settings › Keyboard"),
+             Item("Keys now look raised and press down as you type. Voice mode adds an outlined profile and a bright Talk key", "Keyboard › Voice mode"),
+             Item("Tabletop mode reserves the lower screen so the text box stays above the fold, even with compact voice controls", "Settings › Keyboard › Tabletop posture", "Keyboard"),
+             Item("Added Camera OCR (Scan text), Minimize keyboard in Hex menu, and automatic Select-All when Copy or Cut is tapped with no selection", "Hex menu › Scan text (OCR)", "Keyboard"),
+-            Item("Dictation sounds now support headphones-only mode and speaker protection in Silent/Vibrate", "Settings › Dictation › Dictation sound", "Sounds"),
++            Item("Dictation sounds now support headphones-only mode and speaker protection in Silent/Vibrate", "Settings › Labs › Dictation sound", "Sounds"),
+             Item("Import/export .txt voice dictionaries and seed up to 1,000 local contact names into custom dictation vocabulary", "Settings › Dictation › Custom vocabulary", "Dictation"),
+             Item("Added 1-tap ☆ saved AI prompts, per-app AI rules in Hex menu › AI, and optional free-tier BYOK presets (Gemini, Groq, OpenRouter, Ollama)", "Hex menu › AI", "Keyboard"),
+             Item("Rambler dictation mode cleans up rambling thoughts offline with Gemma, supports voice edits like 'change Saturday to Sunday', keeps cursor in place and restores the raw transcript on first Undo", "Settings › Dictation › Dictation mode", "Dictation"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 622480c..6fab4c6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -298,7 +298,8 @@ class HexKeyboard : InputMethodService() {
+         if (engine.secure && id != android.R.id.paste && id != android.R.id.selectAll) return
+         runCatching { ic.finishComposingText() }
+         if (feedback.autoSelectAll && (id == android.R.id.copy || id == android.R.id.cut) &&
+-            !SelectionTools.selected(engine.selectionStart, engine.selectionEnd)) {
++            !SelectionTools.selected(engine.selectionStart, engine.selectionEnd) &&
++            ic.getSelectedText(0).isNullOrEmpty()) {
+             ic.performContextMenuAction(android.R.id.selectAll)
+         }
+         if (ic.performContextMenuAction(id)) engine.pasted()
+@@ -312,9 +313,13 @@ class HexKeyboard : InputMethodService() {
+         startActivity(android.content.Intent(this, ly.anoma.hex.ScanTextActivity::class.java)
+             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION))
+     }
+-    internal fun insertScannedText(text: String) {
+-        if (engine.secure || privateSession) return
+-        currentInputConnection?.commitText(text, 1)
++    internal fun insertScannedText(text: String): Boolean {
++        if (engine.secure || privateSession) return false
++        val ic = currentInputConnection ?: return false
++        runCatching { ic.finishComposingText() }
++        val ok = ic.commitText(text, 1)
++        if (ok) engine.pasted()
++        return ok
+     }
+     internal fun formatSelection(format: SelectionTools.Format) {
+         if (!previewAllowed || capture.phase != SpeechPhase.Idle) return
+@@ -438,12 +443,12 @@ class HexKeyboard : InputMethodService() {
+     internal fun setAppSlotLayout(value: UnfoldedWidth) {
+         val pkg = activePackage ?: return
+         feedback.saveAppScreenWidth(screenSlot, pkg, value)
+-        updateCurrentAppProfile { it.copy(unfoldedWidth = value) }
++        updateCurrentAppProfile { it }
+     }
+     internal fun setAppSlotHeight(value: KeyboardHeight) {
+         val pkg = activePackage ?: return
+         feedback.saveAppScreenHeight(screenSlot, pkg, value)
+-        updateCurrentAppProfile { it.copy(height = value) }
++        updateCurrentAppProfile { it }
+     }
+     internal fun setLayoutChoice(value: UnfoldedWidth) {
+         if (currentAppProfile() != null) {
+@@ -828,7 +833,16 @@ class HexKeyboard : InputMethodService() {
+         view?.toolsChanged()
+         aiWorker.execute {
+             if (gen != aiGeneration || privateSession || !feedback.aiGeminiFallback) return@execute
+-            val result = GeminiApiFallback.run(AiAction.QuickFix, "She go to work yesterday.", feedback.aiGeminiApiKey)
++            val provider = feedback.aiByokProvider
++            val key = feedback.aiGeminiApiKey
++            val result = AiByok.runPrompt(
++                provider,
++                GeminiApiFallback.instructionFor(AiAction.QuickFix),
++                "She go to work yesterday.",
++                key,
++                feedback.aiByokEndpoint,
++                feedback.aiByokModel,
++            )
+             main.post {
+                 if (gen == aiGeneration) {
+                     aiBusy = false
+@@ -908,10 +922,19 @@ class HexKeyboard : InputMethodService() {
+             main.post { if (gen == aiGeneration) showAiProgress(getString(R.string.hexplus_ai_downloading)) }
+         }
+         if (!PrivateSession.allowsAi(privateSession)) return AiResult.Error("cancelled")
++        val provider = feedback.aiByokProvider
+         val key = feedback.aiGeminiApiKey
+-        if (gen == aiGeneration && GeminiApiFallback.shouldFallback(nano, feedback.aiGeminiFallback, key)) {
++        val canByok = feedback.aiGeminiFallback && (!provider.needsKey || key.isNotBlank())
++        if (gen == aiGeneration && nano !is AiResult.Success && canByok) {
+             main.post { if (gen == aiGeneration) showAiProgress(getString(R.string.hexplus_ai_gemini_running)) }
+-            return GeminiApiFallback.run(action, text, key)
++            return AiByok.runPrompt(
++                provider,
++                GeminiApiFallback.instructionFor(action),
++                text,
++                key,
++                feedback.aiByokEndpoint,
++                feedback.aiByokModel,
++            )
+         }
+         return nano
+     }
+@@ -1246,6 +1269,9 @@ class HexKeyboard : InputMethodService() {
+     }
+     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
+         super.onStartInputView(info, restarting)
++        ScanText.consumePending()?.let { scanned ->
++            main.post { insertScannedText(scanned) }
++        }
+         aiField()?.let { aiRecovery.take(it) }?.let { (job, result) ->
+             val gen = aiGeneration
+             main.post {
+@@ -1742,8 +1768,8 @@ class HexKeyboard : InputMethodService() {
+                 when (edit) {
+                     Rambler.VoiceEdit.Undo -> { engine.undoDictation(); leaveVoiceOnly(); return }
+                     is Rambler.VoiceEdit.Preset -> if (aiEligible()) {
+-                        if (recent != null && LocalGemma.ready(this)) {
+-                            applyVoiceEditWithGemma(recent, edit.action.name, spokenIn, options)
++                        if (recent != null && canRunLocalOrByok()) {
++                            applyVoiceEditWithGemma(recent, GeminiApiFallback.instructionFor(edit.action), spokenIn, options)
+                         } else if (feedback.aiActions) {
+                             runAi(edit.action)
+                         }
+@@ -1757,7 +1783,7 @@ class HexKeyboard : InputMethodService() {
+                             return
+                         }
+                     }
+-                    is Rambler.VoiceEdit.Custom -> if (recent != null && aiEligible() && LocalGemma.ready(this)) {
++                    is Rambler.VoiceEdit.Custom -> if (recent != null && aiEligible() && canRunLocalOrByok()) {
+                         applyVoiceEditWithGemma(recent, edit.instruction, spokenIn, options)
+                         leaveVoiceOnly()
+                         return
+@@ -1765,10 +1791,11 @@ class HexKeyboard : InputMethodService() {
+                 }
+             }
+         }
+-        if (takes && ramblerMode && !dictationReview.active && aiEligible() && LocalGemma.ready(this) &&
++        if (takes && ramblerMode && !dictationReview.active && aiEligible() && canRunLocalOrByok() &&
+             Rambler.eligible(text, options)) {
+             insertSpoken(text, heard, options)
+-            polishRamblerInPlace(text, spokenIn, options)
++            val inserted = engine.lastDictationText ?: text
++            polishRamblerInPlace(inserted, spokenIn, options)
+             leaveVoiceOnly()
+             return
+         }
+@@ -1791,20 +1818,30 @@ class HexKeyboard : InputMethodService() {
+     internal val draftChoice get() = gemmaDraft?.label
+     internal val draftCanToggle get() = gemmaDraft?.suggestion != null
+ 
++    private fun canRunLocalOrByok(): Boolean =
++        LocalGemma.ready(this) ||
++            (feedback.aiGeminiFallback && (!feedback.aiByokProvider.needsKey || feedback.aiGeminiApiKey.isNotBlank()))
++
+     /** Hex+ › Rambler mode: polishes the just-inserted dictation offline with Gemma (or optional BYOK) and swaps it in place while
+      * keeping the raw transcript on Undo and leaving the cursor immediately after the edited span. */
+     private fun polishRamblerInPlace(original: String, spokenIn: Int, options: SpeechOptions) {
++        val lead = original.takeWhile { it.isWhitespace() }
++        val trail = original.takeLastWhile { it.isWhitespace() }
++        val core = original.trim()
++        if (core.isEmpty()) return
+         val appRule = activePackage?.let { feedback.aiAppRules[it] }
+-        val prompt = Rambler.ramblePrompt(original, appRule)
++        val prompt = Rambler.ramblePrompt(core, appRule)
+         aiWorker.execute {
+             if (privateSession) return@execute
+-            val out = runBestLocalOrByok(prompt, original)
+-            val cleaned = Rambler.sanitize(original, out, options) ?: return@execute
++            val out = runBestLocalOrByok(prompt, core)
++            val cleanedCore = Rambler.sanitize(core, out, options) ?: return@execute
++            val cleaned = lead + cleanedCore + trail
++            if (cleaned == original) return@execute
+             main.post {
+                 if (privateSession || !field.takes(spokenIn, currentInputConnection != null, engine.secure)) return@post
+                 if (engine.lastDictationText == original) {
+                     if (engine.replaceLastDictation(cleaned, rawFallback = original)) {
+-                        view?.laptopSaid(cleaned)
++                        view?.laptopSaid(cleanedCore)
+                     }
+                 }
+             }
+@@ -1855,23 +1892,38 @@ class HexKeyboard : InputMethodService() {
+     internal fun runCustomAiPrompt(instruction: String) {
+         if (!aiEligible()) return
+         val conn = currentInputConnection ?: return
++        val startField = field.current
+         val selected = conn.getSelectedText(0)?.toString()?.takeIf { it.isNotBlank() }
+-        val target = selected ?: engine.lastDictationText ?: conn.getTextBeforeCursor(500, 0)?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: return
++        val beforeRaw = if (selected == null && engine.lastDictationText == null) {
++            conn.getTextBeforeCursor(500, 0)?.toString()?.takeIf { it.isNotBlank() }
++        } else null
++        val target = selected ?: engine.lastDictationText ?: beforeRaw?.trim()?.takeIf { it.isNotBlank() } ?: return
+         val isRecent = selected == null && engine.lastDictationText == target
+         val prompt = Rambler.editPrompt(target, instruction)
+         aiWorker.execute {
+             if (privateSession) return@execute
+-            val out = runBestLocalOrByok(prompt, target, instruction)?.trim()?.takeIf { it.isNotBlank() && it != target } ?: return@execute
++            val rawOut = runBestLocalOrByok(prompt, target, instruction)
++            val out = rawOut?.trim()?.takeIf { it.isNotBlank() && it != target }
+             main.post {
+-                if (privateSession) return@post
++                if (privateSession || !field.takes(startField, currentInputConnection != null, engine.secure)) return@post
++                if (out == null) {
++                    if (rawOut == null) showAiNote(getString(R.string.hexplus_ai_gemini_failed), AI_NOTE_MS)
++                    return@post
++                }
+                 if (isRecent && engine.lastDictationText == target) {
+                     engine.replaceLastDictation(out, rawFallback = target)
+                 } else if (selected != null) {
+-                    currentInputConnection?.commitText(out, 1)
+-                } else {
+                     val ic = currentInputConnection ?: return@post
+-                    ic.deleteSurroundingText(target.length, 0)
+-                    ic.commitText(out, 1)
++                    if (ic.getSelectedText(0)?.toString() == selected) ic.commitText(out, 1)
++                } else if (beforeRaw != null) {
++                    val ic = currentInputConnection ?: return@post
++                    val currentBefore = ic.getTextBeforeCursor(beforeRaw.length, 0)?.toString()
++                    if (currentBefore == beforeRaw) {
++                        val lead = beforeRaw.takeWhile { it.isWhitespace() }
++                        val trail = beforeRaw.takeLastWhile { it.isWhitespace() }
++                        ic.deleteSurroundingText(beforeRaw.length, 0)
++                        ic.commitText(lead + out + trail, 1)
++                    }
+                 }
+             }
+         }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
+index 746653c..9beba37 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
+@@ -43,6 +43,7 @@ internal object KeyGloss {
+             setLayerInset(0, 0, depth, 0, 0)
+             setLayerInset(1, 0, if (down) depth else shadow, 0, shadow)
+             setLayerInset(2, 0, if (down) depth else 0, 0, shadow + if (down) 0 else depth)
++            setPadding(0, 0, 0, 0)
+         }
+     }
+ 
+@@ -80,7 +81,7 @@ internal object KeyGloss {
+         }
+     }
+ 
+-    private fun light(c: Int) =
++    fun light(c: Int) =
+         (((c ushr 16) and 0xFF) * 299 + ((c ushr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000 > 160
+ 
+     /** [a] moved [t] of the way to [b], keeping [a]'s alpha. */
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/ScanText.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/ScanText.kt
+index 11f411b..c28401f 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/ScanText.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/ScanText.kt
+@@ -5,13 +5,23 @@ import java.lang.ref.WeakReference
+ /** Hex+ › Camera OCR (Scan Text): delivers on-device recognized text back to the active HexKeyboard service. */
+ internal object ScanText {
+     private var keyboard: WeakReference<HexKeyboard>? = null
++    private var pending: String? = null
+ 
+     fun attach(ime: HexKeyboard) { keyboard = WeakReference(ime) }
+     fun detach(ime: HexKeyboard) { if (keyboard?.get() === ime) keyboard = null }
+ 
+     fun deliver(text: String) {
+         val clean = cleanOcr(text) ?: return
+-        keyboard?.get()?.insertScannedText(clean)
++        val ime = keyboard?.get()
++        if (ime == null || !ime.insertScannedText(clean)) {
++            pending = clean
++        }
++    }
++
++    fun consumePending(): String? {
++        val next = pending
++        pending = null
++        return next
+     }
+ 
+     fun cleanOcr(raw: String?): String? = raw?.trim()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index 2d21a58..b74a670 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -1092,7 +1092,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         }
+         toolStyle.contentDescription = context.getString(R.string.hexplus_style_switch) + ": " + ime.styleName()
+         val splitRightIdle = splitStrip && idle && !choosing && !spoken && !compactReview &&
+-            !literalActive && !show && !chips && !undo && !noted && fresh == null && queueNext == null
++            !literalActive && !show && !chips && !undo && !noted && fresh == null && shotFresh == null && queueNext == null
+         balanceSplitTools(splitRightIdle)
+         val showPrivate = idle && !reviewActive && ime.privateSession
+         privateBadge.visibility = if (showPrivate) VISIBLE else GONE
+@@ -1106,7 +1106,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             }
+         }
+         val hideStatusForTools = hasAnyTools && (!splitStrip || (!choosing && !spoken))
+-        statusText.visibility = if (idle && !compactReview && !literalActive && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null && queueNext == null) VISIBLE else GONE
++        statusText.visibility = if (idle && !compactReview && !literalActive && !show && !chips && (!undo || spoken) && !noted && !hideStatusForTools && fresh == null && shotFresh == null && queueNext == null) VISIBLE else GONE
+         val actionRowShown = SplitToolbar.showsActionRow(splitStrip, ime.shownActionRow)
+         val hideLiteralForActionRow = ActionRow.suppressesStripButton(actionRowShown, compact, ime.actionRowItemsNow, ActionRowItem.Literal) ||
+             ActionRowItem.Literal in splitExtras
+@@ -1143,7 +1143,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             chips = chips,
+             showSuggestions = show,
+             hasTools = hasAnyTools,
+-            hasCopy = fresh != null,
++            hasCopy = fresh != null || shotFresh != null,
+             hasQueue = queueNext != null,
+             reviewing = reviewActive,
+             literalActive = literalActive,
+@@ -1221,8 +1221,11 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     /** Hex+ › Smart clipboard: what the copy chip types for [text] (only its one-time code when it has one). */
+     private fun chipPaste(text: String) = SmartClip.chipPaste(text, ime.feedback.smartClipboard, ime.feedback.offerCopied)
+     /** The copy chip shows [fresh] (or goes), and goes by itself once the copy is 2 minutes old. */
++    private val shotExpired = Runnable { shot = null; update() }
++
+     /** Hex+ › Screenshot strip chip: offer a recent screenshot thumbnail on the front strip for 1-tap paste. */
+     fun offerScreenshot(fresh: RecentScreenshots.Shot?, thumb: android.graphics.Bitmap?) {
++        removeCallbacks(shotExpired)
+         shot = fresh
+         if (fresh != null && thumb != null) {
+             shotThumb.setImageBitmap(thumb)
+@@ -1231,6 +1234,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             shotThumb.setImageDrawable(null)
+             shotThumb.visibility = GONE
+         }
++        if (fresh != null) {
++            val left = (fresh.addedAtMs + RecentScreenshots.STRIP_WINDOW_MS - System.currentTimeMillis()).coerceAtLeast(0L) + 1L
++            postDelayed(shotExpired, left)
++        }
+         update()
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index c78a712..788e9f4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -223,6 +223,10 @@ internal class VoiceBarView(
+             playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Layout)
+             if (showEmoji != null) showEmoji.invoke() else ime?.emojiFromVoice()
+         }.apply { visibility = if (collapsed && ime != null) VISIBLE else GONE }
++        val lightPlate = paints != null && KeyGloss.light(paints.background)
++        val talkFill = if (lightPlate) paints!!.hexAccent.fill else BAR_FILL
++        val talkPressed = if (lightPlate) paints!!.hexAccent.pressed else BAR_PRESSED
++        val talkInk = if (lightPlate) paints!!.hexAccent.ink else BAR_INK
+         val dictateBar = FrameLayout(context).apply {
+             isFocusable = true
+             contentDescription = context.getString(R.string.hexplus_voice_tap_to_talk)
+@@ -232,16 +236,16 @@ internal class VoiceBarView(
+             }
+             content.addView(dictateIcon.apply {
+                 setImageResource(R.drawable.ic_waveform)
+-                imageTintList = ColorStateList.valueOf(BAR_INK)
++                imageTintList = ColorStateList.valueOf(talkInk)
+             }, LinearLayout.LayoutParams(dp(24), dp(24)))
+             content.addView(dictateLabel.apply {
+                 setText(R.string.hexplus_voice_talk_now)
+                 useInter(650)
+                 textSize = 15f
+                 maxLines = 1
+-                setTextColor(BAR_INK)
++                setTextColor(talkInk)
+             }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+-            background = roundedPressable(BAR_FILL, BAR_PRESSED, px(KEY_RADIUS_DP), depthDp = 3.5f)
++            background = roundedPressable(talkFill, talkPressed, px(KEY_RADIUS_DP), depthDp = 3.5f)
+             addView(content, FrameLayout.LayoutParams(-1, -1))
+             setOnClickListener {
+                 playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Typing)
+@@ -649,8 +653,16 @@ internal class VoiceBarView(
+     private fun roundedPressable(
+         fill: Int, pressed: Int, radius: Float, depthDp: Float = 2.5f, rim: Int? = null,
+     ) = StateListDrawable().apply {
+-        fun cap(color: Int, down: Boolean) =
++        val useRaised = paints?.studio?.depth != "Flat" && (fill ushr 24 == 255) && (pressed ushr 24 == 255)
++        fun cap(color: Int, down: Boolean) = if (useRaised) {
+             KeyGloss.raised(resources, radius / density, color, rim, down, depthDp, strokeDp = 1.5f)
++        } else {
++            GradientDrawable().apply {
++                setColor(color)
++                cornerRadius = radius
++                if (rim != null) setStroke(maxOf(1, (1.5f * density).toInt()), rim)
++            }
++        }
+         addState(intArrayOf(android.R.attr.state_pressed), cap(pressed, true))
+         addState(intArrayOf(), cap(fill, false))
+     }
+diff --git a/android/app/src/main/res/xml/network_security_config.xml b/android/app/src/main/res/xml/network_security_config.xml
+new file mode 100644
+index 0000000..684c0d0
+--- /dev/null
++++ b/android/app/src/main/res/xml/network_security_config.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<network-security-config>
++    <base-config cleartextTrafficPermitted="false" />
++    <!-- Allow local Ollama BYOK endpoint over loopback only. -->
++    <domain-config cleartextTrafficPermitted="true">
++        <domain includeSubdomains="false">127.0.0.1</domain>
++        <domain includeSubdomains="false">localhost</domain>
++    </domain-config>
++</network-security-config>
