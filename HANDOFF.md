@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-16, Gemini 4 Neon: 99zzzh-rambler-mode — Add Rambler dictation mode (offline Gemma thought-to-text cleanup), conversational voice edits ('change X to Y', 'make it more formal', 'turn into bullets'), smart mid-sentence cursor preservation, and Keep Raw Transcript on first Undo. Settings › Dictation › Dictation mode.
 - 2026-12-16, Gemini 4 Neon: 99zzzg-screenshot-chip — Show a recent screenshot (last 5 minutes) as a clickable thumbnail pill on the keyboard front strip for 1-tap pasting, hidden in password/private fields and dismissed after paste or typing. Labs › Keyboard › Screenshots in clipboard.
 - 2026-12-16, Gemini 4 Neon: 99zzzf-screen-size-stick — Rebuild KeyboardView on orientation/screenSlot changes, scope per-app height/layout overrides per screen+rotation slot, and keep ScreenProfiles UI synced with saved preferences. Settings › Keyboard › Screen profiles.
 - 2026-12-16, Gemini 4 Neon: 99zzze-tabletop-full-keys — Switching from tabletop voice mode to the keyboard opens the full non-split keyboard and restores Split when unfolded flat. Settings › Keyboard › Tabletop posture.
