@@ -1,0 +1,102 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index eb5ba33..a931b6d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Tabletop mode reserves the lower screen so the text box stays above the fold, even with compact voice controls", "Settings › Keyboard › Tabletop posture", "Keyboard"),
+             Item("Added Camera OCR (Scan text), Minimize keyboard in Hex menu, and automatic Select-All when Copy or Cut is tapped with no selection", "Hex menu › Scan text (OCR)", "Keyboard"),
+             Item("Dictation sounds now support headphones-only mode and speaker protection in Silent/Vibrate", "Settings › Dictation › Dictation sound", "Sounds"),
+             Item("Import/export .txt voice dictionaries and seed up to 1,000 local contact names into custom dictation vocabulary", "Settings › Dictation › Custom vocabulary", "Dictation"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+index 16e35bb..4ae910d 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardView.kt
+@@ -138,6 +138,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+ 
+     init {
+         orientation = VERTICAL
++        gravity = Gravity.BOTTOM or Gravity.START
+         layoutDirection = View.LAYOUT_DIRECTION_LTR
+         // On edge-to-edge IME windows the system draws its back and switcher buttons and the
+         // gesture handle over the bottom of our window: 48 dp, which Android 14 and later report
+@@ -472,6 +473,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         val active = if (enabled) raw else null
+         val tabletop = active != null && active.halfOpened && active.horizontal
+         if (!tabletop) {
++            if (minimumHeight != 0) minimumHeight = 0
+             ime.tabletopCap(null)
+             setTabletop(0, null)
+             report(TabletopReport(
+@@ -499,13 +501,17 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+         val metricsCtx = ime.window?.window?.context ?: ime
+         val windowTop = maxOf(runCatching { WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(metricsCtx).bounds.top }.getOrDefault(0), 0) + statusBar
+         val margin = (TabletopPosture.CREASE_MARGIN_DP * resources.displayMetrics.density).roundToInt()
++        // Android resizes the editor to the measured IME. Keep shorter rows bottom-aligned
++        // without stretching their touch targets or moving the toolbar across the hinge.
++        val dock = if (parent?.parent is FloatingKeys) 0 else TabletopPosture.dockHeight(active, at[1] + height, margin)
++        if (minimumHeight != dock) minimumHeight = dock
+         val keysHeight = keys.menuHeight
+         val stripHeight = if (keys.emojiOpen || keys.gifOpen) emojiStrip else strip.stripHeight + actionRow.currentHeight
+         val room = TabletopPosture.roomBelow(active, contentBottom, margin)
+         val desk = ime.feedback.laptopMode && !ime.tabletopDismissed && !ime.engine.secure &&
+             menu.visibility != VISIBLE && reviewPanel.visibility != VISIBLE
+         if (desk && !deskExpanded && !keys.emojiOpen && !keys.gifOpen) {
+-            // Wrap the actual voice controls and remove the hinge spacer from the IME height.
++            // Keep the voice controls compact inside the reserved lower display.
+             report(TabletopReport(hinge = raw, angle = sensorAngle, placement = TabletopPlacement.Normal,
+                 error = windowError, enabled = enabled))
+             setTabletop(0, room)
+@@ -516,7 +522,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val
+             TabletopPosture.lowerHeight(room, stripHeight, keysHeight, (220 * resources.displayMetrics.density).roundToInt(), desk) != null) {
+             report(TabletopReport(hinge = raw, angle = sensorAngle, placement = TabletopPlacement.Normal,
+                 error = windowError, enabled = enabled))
+-            // Remove the spacer from the measured input window so Android restores chat height.
++            // The toolbar and keys both fit below the hinge.
+             setTabletop(0,room)
+             applyGap()
+             return
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+index 3833929..1216fad 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TabletopPosture.kt
+@@ -189,6 +189,13 @@ internal object TabletopPosture {
+     fun deckExtra(keys: Int, gap: Int, below: Int?): Int =
+         ((below ?: keys) - keys).coerceIn(0, gap.coerceAtLeast(0))
+ 
++    /** Reserve the entire lower display, including navigation padding, even for short controls. */
++    fun dockHeight(hinge: Hinge?, windowBottom: Int, margin: Int): Int {
++        if (hinge == null || !hinge.halfOpened || !hinge.horizontal || hinge.top <= 0) return 0
++        val appBottom = hinge.top - if (hinge.occluding) 0 else margin
++        return (windowBottom - appBottom).coerceAtLeast(0)
++    }
++
+     fun roomBelow(hinge: Hinge?, contentBottom: Int, creaseMargin: Int): Int? {
+         if (hinge == null || !hinge.halfOpened || !hinge.horizontal) return null
+         val creaseBottom = hinge.bottom + if (hinge.occluding) 0 else creaseMargin
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+index 1ee3b6f..8f97caa 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DeskTest.kt
+@@ -3,6 +3,19 @@ import org.junit.Assert.assertEquals
+ import org.junit.Test
+ 
+ class DeskTest {
++    @Test fun shortRowsAndCollapsedVoiceReserveTheLowerScreen() {
++        val fold = Hinge(1000, 1000, true, true, false)
++        val dock = TabletopPosture.dockHeight(fold, 2000, 16)
++        assertEquals(1016, dock)
++        for (controls in listOf(260, 656, 984)) {
++            assertEquals(984, 2000 - maxOf(dock, controls + 32))
++        }
++        assertEquals(1000, TabletopPosture.dockHeight(fold.copy(bottom = 1030, occluding = true), 2000, 16))
++        assertEquals(0, TabletopPosture.dockHeight(fold.copy(horizontal = false), 2000, 16))
++        assertEquals(0, TabletopPosture.dockHeight(fold.copy(halfOpened = false), 2000, 16))
++        assertEquals(0, TabletopPosture.dockHeight(null, 2000, 16))
++    }
++
+     @Test fun splitConsoleKeepsMicAndTouchTargetsClear() {
+         assertEquals(false, SplitDictationStageLayout.expanded(213f,240f))
+         assertEquals(false, SplitDictationStageLayout.expanded(320f,153f))

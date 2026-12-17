@@ -1,0 +1,214 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index a931b6d..1b1cb32 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Keys now look raised and press down as you type. Voice mode adds an outlined profile and a bright Talk key", "Keyboard › Voice mode"),
+             Item("Tabletop mode reserves the lower screen so the text box stays above the fold, even with compact voice controls", "Settings › Keyboard › Tabletop posture", "Keyboard"),
+             Item("Added Camera OCR (Scan text), Minimize keyboard in Hex menu, and automatic Select-All when Copy or Cut is tapped with no selection", "Hex menu › Scan text (OCR)", "Keyboard"),
+             Item("Dictation sounds now support headphones-only mode and speaker protection in Silent/Vibrate", "Settings › Dictation › Dictation sound", "Sounds"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+index 5ded6cd..e7bf3ee 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyCap.kt
+@@ -97,20 +97,16 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+                 fun lens(c: Int, down: Boolean) = decorate(GlassCap(shape(c, null), effectiveCornerPx, density, down))
+                 addState(intArrayOf(android.R.attr.state_pressed), lens(pressed, true))
+                 addState(intArrayOf(), lens(frost.tint(fill, fill == paints.key), false))
+-            } else if (paints.travelDp > 0f || glassFace) {
++            } else if (glassFace) {
+                 fun raised(c: Int, rim: Int?, down: Boolean) = GradientDrawable(
+                     GradientDrawable.Orientation.TOP_BOTTOM,
+                     intArrayOf(
+-                        android.graphics.Color.argb(if (down) 10 else if (paints.glossy || glassFace) 48 else 28, 255, 255, 255),
++                        android.graphics.Color.argb(if (down) 10 else 48, 255, 255, 255),
+                         0x00FFFFFF, 0x00000000, if (paints.glossy) 0x30000000 else 0x12000000,
+                     ),
+                 ).apply { cornerRadius = effectiveCornerPx }.let { bevel ->
+                     android.graphics.drawable.LayerDrawable(arrayOf(shape(
+-                        when {
+-                            down -> c
+-                            glassFace -> (c and 0xFFFFFF) or (minOf(214, c ushr 24) shl 24)
+-                            else -> c
+-                        }, rim), bevel)).apply {
++                        if (down) c else (c and 0xFFFFFF) or (minOf(214, c ushr 24) shl 24), rim), bevel)).apply {
+                         setPaddingMode(android.graphics.drawable.LayerDrawable.PADDING_MODE_STACK)
+                     }
+                 }
+@@ -121,11 +117,16 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
+                     decorate(KeyGloss.sculpted(resources, effectiveCornerDp, pressed, pressedStroke, down = true)))
+                 addState(intArrayOf(),
+                     decorate(KeyGloss.sculpted(resources, effectiveCornerDp, fill, stroke, down = false)))
+-            } else if (paints.glossy) {
++            } else if (paints.studio?.depth != "Flat" && fill ushr 24 == 255 && pressed ushr 24 == 255) {
++                val depth = when {
++                    paints.travelDp > 0f -> 1.5f // The entire face also moves on these themes.
++                    paints.glossy -> 2.5f
++                    else -> 1.8f
++                }
+                 addState(intArrayOf(android.R.attr.state_pressed),
+-                    decorate(KeyGloss.raised(resources, effectiveCornerDp, pressed, pressedStroke, down = true)))
++                    decorate(KeyGloss.raised(resources, effectiveCornerDp, pressed, pressedStroke, true, depth)))
+                 addState(intArrayOf(),
+-                    decorate(KeyGloss.raised(resources, effectiveCornerDp, fill, stroke, down = false)))
++                    decorate(KeyGloss.raised(resources, effectiveCornerDp, fill, stroke, false, depth)))
+             } else {
+                 addState(intArrayOf(android.R.attr.state_pressed), decorate(shape(pressed, pressedStroke)))
+                 addState(intArrayOf(), decorate(shape(fill, stroke)))
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
+index 6a09a56..746653c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyGloss.kt
+@@ -6,28 +6,43 @@ import android.graphics.drawable.GradientDrawable
+ import android.graphics.drawable.LayerDrawable
+ import kotlin.math.roundToInt
+ 
+-/** Hex+ › Graphite theme: a raised keycap. A darker lip shows under the face; the face is lit from the top and
++/** Hex+ › Shared raised keycap. A darker lip shows under the face; the face is lit from the top and
+  * sinks onto the lip while pressed. */
+ internal object KeyGloss {
+-    private const val LIP_DP = 2.5f
+-
+-    fun raised(res: Resources, cornerDp: Float, fill: Int, stroke: Int?, down: Boolean): Drawable {
++    fun raised(
++        res: Resources, cornerDp: Float, fill: Int, stroke: Int?, down: Boolean,
++        depthDp: Float = 2.5f, strokeDp: Float = 1f,
++    ): Drawable {
+         val density = res.displayMetrics.density
+         val radius = cornerDp * density
+-        val lipPx = (LIP_DP * density).roundToInt()
+-        val lip = GradientDrawable().apply {
+-            cornerRadius = radius
+-            setColor(mix(fill, 0xFF000000.toInt(), if (light(fill)) 0.28f else 0.55f))
+-        }
+-        val face = GradientDrawable(
+-            GradientDrawable.Orientation.TOP_BOTTOM,
+-            intArrayOf(mix(fill, 0xFFFFFFFF.toInt(), if (down) 0.06f else 0.14f), fill, mix(fill, 0xFF000000.toInt(), 0.12f)),
++        val depth = (depthDp * density).roundToInt()
++        val shadow = maxOf(1, (0.8f * density).roundToInt())
++        val bright = light(fill)
++        fun gradient(vararg colors: Int) =
++            GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, colors).apply { cornerRadius = radius }
++
++        // Keep the shadow inside each touch target so scrolling and compact rows never clip it.
++        val contact = gradient(0x00000000, if (down) 0x24000000 else 0x50000000)
++        val wall = gradient(
++            mix(fill, -1, if (down) 0.02f else 0.24f),
++            mix(fill, 0, if (bright) 0.22f else 0.52f),
++            mix(fill, 0, if (bright) 0.36f else 0.76f),
++        )
++        val face = gradient(
++            mix(fill, -1, if (down) 0.025f else if (bright) 0.32f else 0.105f),
++            fill,
++            mix(fill, 0, if (bright) 0.065f else 0.13f),
+         ).apply {
+-            cornerRadius = radius
+-            if (stroke != null) setStroke(maxOf(1, density.roundToInt()), stroke)
++            setStroke(
++                maxOf(1, (density * if (stroke == null) 0.65f else strokeDp).roundToInt()),
++                stroke ?: if (bright) 0x70FFFFFF else 0x18FFFFFF,
++            )
+         }
+-        return LayerDrawable(arrayOf(lip, face)).apply {
+-            if (down) setLayerInset(1, 0, lipPx, 0, 0) else setLayerInset(1, 0, 0, 0, lipPx)
++        return LayerDrawable(arrayOf(contact, wall, face)).apply {
++            setPaddingMode(LayerDrawable.PADDING_MODE_STACK)
++            setLayerInset(0, 0, depth, 0, 0)
++            setLayerInset(1, 0, if (down) depth else shadow, 0, shadow)
++            setLayerInset(2, 0, if (down) depth else 0, 0, shadow + if (down) 0 else depth)
+         }
+     }
+ 
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+index a8cf56c..c78a712 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/VoiceBarView.kt
+@@ -88,7 +88,9 @@ internal class VoiceBarView(
+         layoutDirection = View.LAYOUT_DIRECTION_LTR
+         gravity = Gravity.CENTER_HORIZONTAL
+         background = GradientDrawable().apply {
+-            setColor(paints?.let { (it.background and 0xFFFFFF) or (it.frost.plateAlpha shl 24) } ?: PANEL_BG)
++            val plate = paints?.let { (it.background and 0xFFFFFF) or (it.frost.plateAlpha shl 24) } ?: PANEL_BG
++            orientation = GradientDrawable.Orientation.TL_BR
++            colors = intArrayOf(KeyGloss.mix(plate, -1, 0.085f), plate, KeyGloss.mix(plate, 0, 0.09f))
+             val r = px(18f)
+             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+         }
+@@ -230,16 +232,16 @@ internal class VoiceBarView(
+             }
+             content.addView(dictateIcon.apply {
+                 setImageResource(R.drawable.ic_waveform)
+-                imageTintList = ColorStateList.valueOf(paints?.hexAccent?.ink ?: BAR_INK)
++                imageTintList = ColorStateList.valueOf(BAR_INK)
+             }, LinearLayout.LayoutParams(dp(24), dp(24)))
+             content.addView(dictateLabel.apply {
+                 setText(R.string.hexplus_voice_talk_now)
+                 useInter(650)
+                 textSize = 15f
+                 maxLines = 1
+-                setTextColor(paints?.hexAccent?.ink ?: BAR_INK)
++                setTextColor(BAR_INK)
+             }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+-            background = roundedPressable(paints?.hexAccent?.fill ?: BAR_FILL, paints?.hexAccent?.pressed ?: BAR_PRESSED, px(24f))
++            background = roundedPressable(BAR_FILL, BAR_PRESSED, px(KEY_RADIUS_DP), depthDp = 3.5f)
+             addView(content, FrameLayout.LayoutParams(-1, -1))
+             setOnClickListener {
+                 playFeedback(AudioManager.FX_KEYPRESS_STANDARD, HapticRole.Typing)
+@@ -354,7 +356,10 @@ internal class VoiceBarView(
+         }
+         clock.setTextColor(paints?.stripInk ?: NOTE_INK)
+         clock.typeface = android.graphics.Typeface.MONOSPACE
+-        clock.background = roundedPressable(paints?.stripTonal ?: CHIP_FILL, paints?.stripTonal ?: CHIP_FILL, px(14f))
++        clock.background = GradientDrawable().apply {
++            setColor(paints?.stripTonal ?: CHIP_FILL)
++            cornerRadius = px(14f)
++        }
+         clock.setPadding(dp(10), dp(3), dp(10), dp(3))
+         recordingHeader.addView(sessionLabel,LayoutParams(-2,-2))
+         recordingHeader.addView(clock,LayoutParams(-2,-2).apply { marginStart = dp(10) })
+@@ -476,7 +481,7 @@ internal class VoiceBarView(
+             if (chip.background != null && chip.isSelected == selected) continue
+             chip.background = chipBackground(selected)
+             chip.isSelected = selected
+-            val ink = if (selected) paints?.hexAccent?.ink ?: BAR_INK else paints?.ink ?: CHIP_INK
++            val ink = paints?.ink ?: CHIP_INK
+             (chip.getChildAt(0) as ImageView).imageTintList = ColorStateList.valueOf(ink)
+             (chip.getChildAt(1) as TextView).setTextColor(ink)
+             revealProfile = true
+@@ -636,19 +641,22 @@ internal class VoiceBarView(
+         else audio?.playSoundEffect(soundEffect)
+     }
+ 
+-    private fun chipBackground(selected: Boolean): StateListDrawable =
+-        if (selected) roundedPressable(paints?.hexAccent?.fill ?: BAR_FILL, paints?.hexAccent?.pressed ?: BAR_PRESSED, px(20f))
+-        else roundedPressable(paints?.key ?: CHIP_FILL, paints?.pressed ?: CHIP_PRESSED, px(20f))
+-
+-    private fun roundedPressable(fill: Int, pressed: Int, radius: Float) = StateListDrawable().apply {
+-        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { setColor(pressed); cornerRadius = radius })
+-        addState(intArrayOf(), GradientDrawable().apply { setColor(fill); cornerRadius = radius })
++    private fun chipBackground(selected: Boolean) = roundedPressable(
++        paints?.key ?: CHIP_FILL, paints?.pressed ?: CHIP_PRESSED, px(20f),
++        rim = if (selected) paints?.ink ?: CHIP_INK else null,
++    )
++
++    private fun roundedPressable(
++        fill: Int, pressed: Int, radius: Float, depthDp: Float = 2.5f, rim: Int? = null,
++    ) = StateListDrawable().apply {
++        fun cap(color: Int, down: Boolean) =
++            KeyGloss.raised(resources, radius / density, color, rim, down, depthDp, strokeDp = 1.5f)
++        addState(intArrayOf(android.R.attr.state_pressed), cap(pressed, true))
++        addState(intArrayOf(), cap(fill, false))
+     }
+ 
+-    private fun ovalPressable(fill: Int, pressed: Int) = StateListDrawable().apply {
+-        addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pressed) })
+-        addState(intArrayOf(), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) })
+-    }
++    private fun ovalPressable(fill: Int, pressed: Int) =
++        roundedPressable(fill, pressed, px(CIRCLE_DP / 2f))
+ 
+     companion object {
+         const val PANEL_BG = 0xFF141416.toInt()
