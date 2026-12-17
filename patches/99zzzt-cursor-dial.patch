@@ -1,0 +1,331 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 62ca6b4..2a04b60 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,10 +9,11 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("One cursor dial on Detent, Emberline and Retro deck. Slide sideways by character, up or down by word, or tap for editing tools", "Keyboard › Toolbar"),
+             Item("Search in Everything Launcher opens an exact app name or the first alphabetical prefix match", "Everything Launcher › App search"),
+-            Item("Emberline adds a segmented amber rail, deep graphite keys and rotary cursor controls", "Settings › Themes", "KeyColors"),
++            Item("Emberline adds a segmented amber rail, deep graphite keys and a rotary cursor dial", "Settings › Themes", "KeyColors"),
+             Item("Veil shows a segmented light ring and induction coil through raised glass keys", "Settings › Themes", "KeyColors"),
+-            Item("Detent adds ceramic keys, dot lettering and two red-index cursor dials", "Settings › Themes", "KeyColors"),
++            Item("Detent adds ceramic keys, dot lettering and a red-index cursor dial", "Settings › Themes", "KeyColors"),
+             Item("Fixed raised key padding, light-theme Voice Talk button contrast, Rambler mid-sentence polish and BYOK/Ollama support, Camera OCR rotation handling, Screenshot chip layout, and Settings toggles", "Settings › Keyboard"),
+             Item("Keys now look raised and press down as you type. Voice mode adds an outlined profile and a bright Talk key", "Keyboard › Voice mode"),
+             Item("Tabletop mode reserves the lower screen so the text box stays above the fold, even with compact voice controls", "Settings › Keyboard › Tabletop posture", "Keyboard"),
+@@ -122,7 +123,7 @@ internal object WhatsNew {
+             Item("GIF search with long-press preview (KLIPY)", "GIF button in the toolbar; key in Settings › Keyboard"),
+             Item("Laptop mode: fold halfway like a laptop for a big Hold to talk button", "Settings › Keyboard › Laptop mode", "Keyboard"),
+             Item("Emoji key in voice mode", "Voice mode, next to Photo"),
+-            Item("Retro deck themes with two knobs that move the cursor", "Settings › Themes › Retro deck", "KeyColors"),
++            Item("Retro deck themes with a dial that moves the cursor", "Settings › Themes › Retro deck", "KeyColors"),
+             Item("Text editing pad: arrows, word jumps, Select, Copy, Cut, Paste", "Cursor button in the toolbar, or the Hex menu"),
+             Item("Emoji shortcodes: type :fire to get 🔥", "Settings › Keyboard › Emoji shortcodes", "Keyboard"),
+             Item("Themes card on Home and in the sidebar", "Settings › Home"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index f54ae7d..f6489ba 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -152,7 +152,7 @@ internal class KeyColorSet(
+     val boardPattern: BoardPattern = BoardPattern.None,
+     /** Hex+ › Optional decorative visual on the Enter key (red/green dot or hazard band). */
+     val enterVisual: EnterVisual = EnterVisual.None,
+-    /** Hex+ › Retro deck: two knobs beside the strip (cursor and word). */
++    /** Hex+ › Cursor dial in the strip for character and word navigation. */
+     val knobs: Boolean = false,
+     /** Hex+ › Retro deck: the suggestion pill as a left-to-right gradient (ARGB stops), with [pillInkColor] on it. */
+     val pillGradient: IntArray? = null,
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
+index 9170f52..3cf8a58 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
+@@ -14,13 +14,35 @@ import kotlin.math.cos
+ import kotlin.math.min
+ import kotlin.math.sin
+ 
+-/** Hex+ › Retro deck knobs: a round black knob with a line indicator. Dragging it sideways (or up and down) turns it,
+- * calling [step] with -1 or +1 every few dp with a tick of haptics; a tap without a turn calls [tap]. */
++/** Work in dp from the initial touch. Lock the first deliberate direction until release. */
++internal class DialDrag {
++    private var locked = false
++    var words = false
++        private set
++    private var anchor = 0f
++    var tap = true
++        private set
++
++    fun move(dx: Float, dy: Float): Int {
++        if (!locked) {
++            if (maxOf(abs(dx), abs(dy)) < 9f) return 0
++            tap = false
++            words = abs(dy) > abs(dx)
++            locked = true
++        }
++        val pitch = if (words) 14f else 9f
++        val steps = (((if (words) dy else dx) - anchor) / pitch).toInt()
++        anchor += steps * pitch
++        return steps
++    }
++}
++
+ @SuppressLint("ViewConstructor")
+ internal class KnobView(
+     context: Context,
+     label: String,
+-    private val step: (Int) -> Unit,
++    private val step: (Int, Boolean) -> Unit,
++    private val haptics: (moving: Boolean) -> Boolean,
+     private val tap: () -> Unit,
+     initialAngle: Float = -90f,
+     private val indexColor: Int? = null,
+@@ -32,11 +54,9 @@ internal class KnobView(
+     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.8f * density; strokeCap = Paint.Cap.ROUND; color = indexColor ?: 0xFFC8CBD0.toInt() }
+     private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x3D000000 }
+     private var angle = initialAngle
+-    private var lastX = 0f
+-    private var lastY = 0f
+-    private var travel = 0f
+-    private var turned = false
+-    private val stepPx = 9 * density
++    private var startX = 0f
++    private var startY = 0f
++    private var drag: DialDrag? = null
+ 
+     init { contentDescription = label; isFocusable = true; isClickable = true }
+ 
+@@ -76,37 +96,44 @@ internal class KnobView(
+             cx + (cos(a) * outer).toFloat(), cy + (sin(a) * outer).toFloat(), line)
+     }
+ 
+-    @SuppressLint("ClickableViewAccessibility")
+     override fun onTouchEvent(event: MotionEvent): Boolean {
+         when (event.actionMasked) {
+             MotionEvent.ACTION_DOWN -> {
+-                lastX = event.x; lastY = event.y; travel = 0f; turned = false
++                startX = event.x
++                startY = event.y
++                drag = DialDrag()
+                 parent?.requestDisallowInterceptTouchEvent(true)
+                 isPressed = true
+             }
+-            MotionEvent.ACTION_MOVE -> {
+-                val dx = event.x - lastX
+-                val dy = lastY - event.y
+-                lastX = event.x; lastY = event.y
+-                travel += if (abs(dx) >= abs(dy)) dx else dy
+-                while (abs(travel) >= stepPx) {
+-                    val dir = if (travel > 0) 1 else -1
+-                    travel -= dir * stepPx
+-                    turned = true
+-                    angle += dir * 24f
+-                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+-                    step(dir)
++            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
++                val gesture = drag ?: return true
++                val steps = gesture.move((event.x - startX) / density, (event.y - startY) / density)
++                if (steps != 0) {
++                    angle = (angle + steps * 24f) % 360f
++                    if (haptics(true)) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
++                    repeat(abs(steps)) { step(if (steps > 0) 1 else -1, gesture.words) }
+                     invalidate()
+                 }
++                if (event.actionMasked == MotionEvent.ACTION_UP) {
++                    finishDrag()
++                    if (gesture.tap) performClick()
++                }
+             }
+-            MotionEvent.ACTION_UP -> {
+-                isPressed = false
+-                if (!turned) { performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); tap() }
+-            }
+-            MotionEvent.ACTION_CANCEL -> isPressed = false
++            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> finishDrag()
+         }
+         return true
+     }
+ 
+-    override fun performClick(): Boolean { super.performClick(); tap(); return true }
++    private fun finishDrag() {
++        drag = null
++        isPressed = false
++        parent?.requestDisallowInterceptTouchEvent(false)
++    }
++
++    override fun performClick(): Boolean {
++        super.performClick()
++        if (haptics(false)) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
++        tap()
++        return true
++    }
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index c86cee1..51a9969 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -216,23 +216,19 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private val toolClipboard = toolButton(R.drawable.ic_clipboard, R.string.keyboard_menu_clipboard) { host.openClipboard() }
+     // Hex+ › Text editing pad button.
+     private val toolEdit = toolButton(R.drawable.ic_text_cursor, R.string.hexplus_edit_pad) { host.openEditPad() }
+-    // Hex+ › Retro deck knobs: the left one moves the cursor a letter at a time, the right one a word; a tap opens the
+-    // editing pad (left) or undoes (right).
+-    private val knobRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+     private val knobIndex = when (host.paints.color) {
+         KeyColor.Detent -> 0xFFFF3948.toInt()
+         KeyColor.Emberline -> host.paints.hexAccent.fill
+         else -> null
+     }
+-    private val knobCursor = KnobView(context, context.getString(R.string.hexplus_knob_cursor),
+-        step = { ime.profileKey(if (it > 0) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT) },
+-        tap = { host.openEditPad() },
++    private val dial = KnobView(context, context.getString(R.string.hexplus_knob_cursor),
++        step = { direction, words ->
++            val arrow = if (direction > 0) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT
++            ime.profileKey(arrow, if (words) android.view.KeyEvent.META_CTRL_ON else 0)
++        },
++        tap = host::openEditPad,
++        haptics = { moving -> ime.feedback.haptics && (!moving || ime.feedback.slideTicks) },
+         initialAngle = -45f, indexColor = knobIndex)
+-    private val knobWord = KnobView(context, context.getString(R.string.hexplus_knob_word),
+-        step = { ime.profileKey(if (it > 0) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+-            android.view.KeyEvent.META_CTRL_ON) },
+-        tap = { if (ime.canUndoEdit) ime.undoEdit() },
+-        initialAngle = -78f, indexColor = knobIndex)
+     private val toolSnippets = toolButton(R.drawable.ic_snippets, R.string.hexplus_snippets) { host.openSnippets() }
+     private val toolLiteral = toolButton(R.drawable.ic_literal, R.string.hexplus_literal_next_word) { ime.engine.toggleLiteralNextWord() }
+     private val toolSettings = toolButton(R.drawable.ic_settings, R.string.keyboard_tool_settings) { ime.openKeyboardSettings() }
+@@ -352,13 +348,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         if (!splitStrip) idleRow.addView(toolsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+         val suggestionsHost = if (splitStrip) dominantRow else idleRow
+         val toolsHost = if (splitStrip) otherRow else idleRow
+-        // Hex+ › Retro deck knobs: on the left of the strip when folded (suggestions on the right for right-handed
+-        // swiping), and inside the left split half beside the toolbar pill when unfolded.
+-        knobRow.addView(knobCursor, LinearLayout.LayoutParams(dp(36), dp(36)))
+-        knobRow.addView(knobWord, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(2) })
+-        knobRow.visibility = if (host.paints.knobs && !compact) VISIBLE else GONE
++        dial.visibility = if (host.paints.knobs && !compact) VISIBLE else GONE
+         if (!splitStrip) {
+-            idleRow.addView(knobRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1).apply { marginEnd = dp(6) })
++            idleRow.addView(dial, LinearLayout.LayoutParams(dp(48), -1).apply { marginEnd = dp(6) })
+         }
+         privateBadge.apply {
+             useInter(HexWeights.CORRECTION); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f)
+@@ -651,7 +643,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             setPadding(dp(8), 0, dp(8), 0); isFocusable = true; minimumWidth = dp(40)
+         }
+         if (splitStrip) {
+-            otherRow.addView(knobRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1).apply { marginEnd = dp(2) })
++            otherRow.addView(dial, LinearLayout.LayoutParams(dp(48), -1).apply { marginEnd = dp(2) })
+         }
+         toolsHost.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+         if (compact) menuKey.visibility = GONE
+@@ -756,7 +748,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                 otherRow.removeAllViews()
+                 if (left) {
+                     otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+-                    otherRow.addView(knobRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1).apply { marginStart = dp(2) })
++                    otherRow.addView(dial, LinearLayout.LayoutParams(dp(48), -1).apply { marginStart = dp(2) })
+                     otherRow.addView(voiceKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+@@ -768,7 +760,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+                     otherRow.addView(snippetsKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(aiKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+                     otherRow.addView(voiceKey, LinearLayout.LayoutParams(dp(ToolbarMetrics.TARGET_MIN_DP), -1))
+-                    otherRow.addView(knobRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1).apply { marginEnd = dp(2) })
++                    otherRow.addView(dial, LinearLayout.LayoutParams(dp(48), -1).apply { marginEnd = dp(2) })
+                     otherRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+                 }
+             }
+@@ -1397,7 +1389,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private fun balanceSplitTools(splitToRight: Boolean) {
+         if (!splitStrip) return
+         val allButtons: List<View> = staticToolButtons + renderedSplitExtras.mapNotNull { splitExtraButtons[it] }
+-        val leftCap = if (host.paints.knobs) 4 else 5
++        val leftCap = if (dial.visibility == VISIBLE) 4 else 5
+         val visibleButtons = allButtons.filter { it.visibility == VISIBLE }
+         val desiredRight = if (splitToRight && visibleButtons.size > leftCap) visibleButtons.drop(leftCap) else emptyList()
+         val currentRight = (0 until rightToolsGroup.childCount).map { rightToolsGroup.getChildAt(it) }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 638a2c3..a6219f8 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -714,15 +714,14 @@
+     <string name="hexplus_edit_cut" translatable="false">Cut</string>
+     <string name="hexplus_edit_paste" translatable="false">Paste</string>
+     <string name="hexplus_edit_delete" translatable="false">Delete</string>
+-    <string name="hexplus_knob_cursor" translatable="false">Cursor knob. Turn to move a letter, tap for text editing</string>
+-    <string name="hexplus_knob_word" translatable="false">Word knob. Turn to move a word, tap to undo</string>
++    <string name="hexplus_knob_cursor" translatable="false">Cursor dial. Slide left or right by character, up or down by word. Tap for editing tools</string>
+     <string name="hexplus_themes" translatable="false">Themes</string>
+     <string name="hexplus_themes_off" translatable="false">Off</string>
+     <string name="hexplus_key_color_retro_deck" translatable="false">Retro deck</string>
+     <string name="hexplus_key_color_retro_deck_light" translatable="false">Retro deck light</string>
+     <string name="hexplus_key_color_retro_deck_dark" translatable="false">Retro deck dark</string>
+-    <string name="hexplus_key_color_retro_deck_detail" translatable="false">Grey hardware body, glossy keys, orange Return, gradient suggestion and two knobs. Light or dark with your phone</string>
+-    <string name="hexplus_key_color_retro_deck_fixed_detail" translatable="false">Retro deck, always in this mode. Turn the knobs to move the cursor</string>
++    <string name="hexplus_key_color_retro_deck_detail" translatable="false">Grey hardware body, glossy keys, orange Return, gradient suggestion and a cursor dial. Light or dark with your phone</string>
++    <string name="hexplus_key_color_retro_deck_fixed_detail" translatable="false">Retro deck, always in this mode. Slide the dial to move the cursor</string>
+     <string name="hexplus_photo_tool" translatable="false">Photo button in toolbar</string>
+     <string name="hexplus_photo_tool_detail" translatable="false">A photo picker next to Emoji in the toolbar and in voice mode. Also in the Hex menu</string>
+     <string name="hexplus_photo_key" translatable="false">Photo key in bottom row</string>
+@@ -1214,9 +1213,9 @@
+     <string name="hexplus_screenshot_chip" translatable="false">Screenshot</string>
+     <string name="hexplus_screenshot_paste_cd" translatable="false">Paste recent screenshot</string>
+     <string name="hexplus_key_color_detent" translatable="false">Detent</string>
+-    <string name="hexplus_key_color_detent_detail" translatable="false">Ceramic caps, dot lettering and twin cursor dials</string>
++    <string name="hexplus_key_color_detent_detail" translatable="false">Ceramic caps, dot lettering and a cursor dial</string>
+     <string name="hexplus_key_color_veil" translatable="false">Veil</string>
+     <string name="hexplus_key_color_veil_detail" translatable="false">Smoked glass, a luminous coil and a red locator dot</string>
+     <string name="hexplus_key_color_emberline" translatable="false">Emberline</string>
+-    <string name="hexplus_key_color_emberline_detail" translatable="false">Amber indicators, graphite controls and twin cursor dials</string>
++    <string name="hexplus_key_color_emberline_detail" translatable="false">Amber indicators, graphite controls and a cursor dial</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/DialDragTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/DialDragTest.kt
+new file mode 100644
+index 0000000..46d38ca
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/DialDragTest.kt
+@@ -0,0 +1,40 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class DialDragTest {
++    @Test fun smallTapJitterDoesNotMoveTheCursor() {
++        val drag = DialDrag()
++        assertEquals(0, drag.move(5f, -6f))
++        assertEquals(0, drag.move(-4f, 3f))
++        assertTrue(drag.tap)
++    }
++
++    @Test fun sidewaysDragKeepsCharacterModeEvenWithVerticalDrift() {
++        val drag = DialDrag()
++        assertEquals(1, drag.move(10f, 6f))
++        assertEquals(2, drag.move(28f, 38f))
++        assertEquals(0, drag.move(26f, 45f))
++        assertEquals(-1, drag.move(18f, 45f))
++        assertFalse(drag.words)
++        assertFalse(drag.tap)
++    }
++
++    @Test fun verticalDragUsesWiderWordStepsAndReverses() {
++        val drag = DialDrag()
++        assertEquals(0, drag.move(2f, -10f))
++        assertFalse(drag.tap)
++        assertTrue(drag.words)
++        assertEquals(-2, drag.move(4f, -28f))
++        assertEquals(1, drag.move(30f, -14f))
++        assertEquals(2, drag.move(39f, 14f))
++    }
++
++    @Test fun returningToTheOriginDoesNotOpenEditingTools() {
++        val drag = DialDrag()
++        assertEquals(-1, drag.move(-9f, 0f))
++        assertEquals(1, drag.move(0f, 0f))
++        assertFalse(drag.tap)
++    }
++}
