@@ -1,0 +1,223 @@
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 42d1efe..dd9fe33 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -18,6 +18,10 @@
+     <!-- The keyboard reads Android's personal dictionary (UserDictionary.Words), which only the enabled
+          input method may read; declared so package visibility never hides the provider. -->
+     <queries>
++        <intent>
++            <action android:name="android.intent.action.MAIN" />
++            <category android:name="android.intent.category.LAUNCHER" />
++        </intent>
+         <provider android:authorities="user_dictionary" />
+     </queries>
+     <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher"
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 1aeefa2..62ca6b4 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Search in Everything Launcher opens an exact app name or the first alphabetical prefix match", "Everything Launcher › App search"),
+             Item("Emberline adds a segmented amber rail, deep graphite keys and rotary cursor controls", "Settings › Themes", "KeyColors"),
+             Item("Veil shows a segmented light ring and induction coil through raised glass keys", "Settings › Themes", "KeyColors"),
+             Item("Detent adds ceramic keys, dot lettering and two red-index cursor dials", "Settings › Themes", "KeyColors"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 6fab4c6..3cfb27c 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -483,6 +483,7 @@ class HexKeyboard : InputMethodService() {
+             learnWord = ::learnWord,
+             wideScreen = { wideScreen },
+             snippets = { feedback.snippets },
++            launchSearch = ::launchSearch,
+             swipeWords = { if (feedback.swipeAccuracy) ly.anoma.hex.typing.SwipeWordsStore.get(this) else null })
+             .also { it.shortcodes = { q -> shortcodes(q, 3) } }
+             .also { e -> e.swipeLogSink = { r -> val dir = filesDir; kotlin.concurrent.thread(name = "hex-swipe-log") {
+@@ -1242,11 +1243,31 @@ class HexKeyboard : InputMethodService() {
+ 
+     /** The field's type as Hex last started in it: an app can change it in place (restarting the same box). */
+     private var fieldType = 0 to 0
++    private var searchRequest = 0L
++
++    private fun launchSearch(info: EditorInfo): Boolean {
++        val request = ++searchRequest
++        val connection = currentInputConnection ?: return false
++        val query = LauncherSearch.query(connection) ?: return false
++        words.execute {
++            val app = runCatching { LauncherSearch.find(packageManager, query) }.getOrNull()
++            mainExecutor.execute done@{
++                // A second tap, a new editor or another character invalidates the pending launch.
++                if (request != searchRequest || !isInputViewShown || currentInputEditorInfo !== info ||
++                    currentInputConnection !== connection || LauncherSearch.query(connection) != query) return@done
++                if (app != null && runCatching { startActivity(app) }.isSuccess) return@done
++                EnterPress.run(InputConnectionTarget(this), info.inputType, info.imeOptions, info.actionLabel, info.actionId)
++            }
++        }
++        return true
++    }
++
+     private var fieldPackage: String? = null
+     private var fieldId = 0
+     private var typeChanged = false
+     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+         super.onStartInput(attribute, restarting)
++        searchRequest++
+         typeChanged = restarting && fieldType != attribute.inputType to attribute.imeOptions
+         fieldType = attribute.inputType to attribute.imeOptions
+         val sameEditor = restarting && inField && capture.phase != SpeechPhase.Idle &&
+@@ -2065,6 +2086,7 @@ class HexKeyboard : InputMethodService() {
+      * kept to offer, never typed into another field. Either way the microphone closes now. A kept dictation the strip
+      * already offered goes with this showing. */
+     private fun leaveEditor(fieldGone: Boolean) {
++        searchRequest++
+         bar?.removeCallbacks(pendingLeave)
+         viewing = false; watchClipboard()
+         taken.clear()
+@@ -2154,6 +2176,7 @@ class HexKeyboard : InputMethodService() {
+         if (level >= TRIM_MEMORY_RUNNING_LOW) SpeechModel.releaseSoon()
+     }
+     override fun onDestroy() {
++        searchRequest++
+         dropKept()
+         getSharedPreferences("typing", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(typingChanged)
+         contentResolver.unregisterContentObserver(dictionaryChanged); words.shutdownNow()
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+index 7708ad2..eac7322 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyboardEngine.kt
+@@ -105,6 +105,7 @@ internal class KeyboardEngine(
+     private val snippets: () -> List<TextSnippet> = { emptyList() },
+     /** Hex+ › Better swipe accuracy's words you kept or picked after a swipe, while the setting is on, else null. */
+     private val swipeWords: () -> ly.anoma.hex.typing.SwipeWords? = { null },
++    private val launchSearch: (EditorInfo) -> Boolean = { false },
+ ) {
+     private companion object {
+         /** The fix and the decoder's readings wait for this pause in typing: working them out costs a
+@@ -1505,6 +1506,14 @@ internal class KeyboardEngine(
+         endComposing()
+         val wasLiteral = literal.onEnter()
+         if (wasLiteral) surface?.toolsChanged()
++        // App prefixes must reach the launcher unchanged, before word replacement or prediction.
++        val search = editor
++        if (search != null && LauncherSearch.eligible(search.packageName, search.inputType,
++                search.imeOptions, search.actionLabel) && launchSearch(search)) {
++            resetTyping(); clearSpaces(); showStrip(emptyList())
++            tracker.sent()
++            return
++        }
+         val b = if (keyEventEditor) "" else before()
+         // A text replacement that ends the text goes in before the line break or the editor's action;
+         // teach adaptive touch before resetting the word in progress.
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/LauncherSearch.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/LauncherSearch.kt
+new file mode 100644
+index 0000000..0e77e73
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/LauncherSearch.kt
+@@ -0,0 +1,56 @@
++package ly.anoma.hex.keyboard
++
++import android.content.Intent
++import android.content.pm.PackageManager
++import android.view.inputmethod.EditorInfo
++import android.view.inputmethod.InputConnection
++
++/** Everything Launcher's results include commands. Match only launchable apps in this profile. */
++internal object LauncherSearch {
++    const val PACKAGE = "dev.narikdesign.everythinglauncher"
++    private const val LIMIT = 128
++
++    fun eligible(pkg: String?, type: Int, options: Int, label: CharSequence?): Boolean =
++        pkg == PACKAGE && label.isNullOrBlank() &&
++            options and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEARCH &&
++            FieldTyping.of(type, options).words
++
++    fun query(ic: InputConnection): String? {
++        val surrounding = ic.getSurroundingText(LIMIT + 1, LIMIT + 1, 0)
++        val text = if (surrounding != null) {
++            if (surrounding.offset > 0 || surrounding.selectionStart != surrounding.selectionEnd) return null
++            surrounding.text.toString()
++        } else {
++            if (!ic.getSelectedText(0).isNullOrEmpty()) return null
++            val left = ic.getTextBeforeCursor(LIMIT + 1, 0) ?: return null
++            val right = ic.getTextAfterCursor(LIMIT + 1, 0) ?: return null
++            left.toString() + right
++        }
++        return text.takeIf { it.length <= LIMIT && '\n' !in it }?.trim()?.takeIf { it.isNotEmpty() }
++    }
++
++    data class App(val label: String, val pkg: String, val activity: String)
++
++    fun best(query: String, apps: Sequence<App>): App? {
++        val prefix = query.trim()
++        if (prefix.isEmpty()) return null
++        return apps.filter { it.pkg != PACKAGE && it.label.startsWith(prefix, ignoreCase = true) }
++            .minWithOrNull(compareBy<App> { !it.label.equals(prefix, ignoreCase = true) }
++                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
++                .thenBy { it.pkg }.thenBy { it.activity })
++    }
++
++    // Read labels only for an explicit Search press. Never cache the app list or the query.
++    fun find(pm: PackageManager, query: String): Intent? {
++        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
++        val apps = pm.queryIntentActivities(intent, 0).asSequence().mapNotNull { result ->
++            val info = result.activityInfo ?: return@mapNotNull null
++            if (!info.exported || !info.enabled || !info.applicationInfo.enabled) return@mapNotNull null
++            val label = runCatching { result.loadLabel(pm).toString().trim() }.getOrNull() ?: return@mapNotNull null
++            App(label, info.packageName, info.name)
++        }
++        val match = best(query, apps) ?: return null
++        return Intent.makeMainActivity(android.content.ComponentName(match.pkg, match.activity))
++            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
++    }
++}
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/LauncherSearchTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/LauncherSearchTest.kt
+new file mode 100644
+index 0000000..54bb91d
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/LauncherSearchTest.kt
+@@ -0,0 +1,41 @@
++package ly.anoma.hex.keyboard
++
++import android.text.InputType
++import android.view.inputmethod.EditorInfo
++import org.junit.Assert.*
++import org.junit.Test
++
++class LauncherSearchTest {
++    private val discord = LauncherSearch.App("Discord", "com.discord", "Main")
++    private val disney = LauncherSearch.App("Disney+", "com.disney", "Main")
++
++    @Test fun partialNameIgnoresCaseSpacesAndPackageManagerOrder() {
++        assertEquals(discord, LauncherSearch.best(" dis ", sequenceOf(disney, discord)))
++        assertEquals(disney, LauncherSearch.best("DISN", sequenceOf(discord, disney)))
++    }
++
++    @Test fun emptyUnknownAndLauncherNamesDoNotLaunch() {
++        val home = LauncherSearch.App("Everything Launcher", LauncherSearch.PACKAGE, "Home")
++        assertNull(LauncherSearch.best(" ", sequenceOf(discord)))
++        assertNull(LauncherSearch.best("cord", sequenceOf(discord)))
++        assertNull(LauncherSearch.best("everything", sequenceOf(home)))
++    }
++
++    @Test fun exactMatchWinsAndTiesAreStable() {
++        val exact = LauncherSearch.App("Dis", "app.b", "Main")
++        val other = exact.copy(pkg = "app.a")
++        assertEquals(other, LauncherSearch.best("dis", sequenceOf(disney, exact, discord, other)))
++    }
++
++    @Test fun onlyTheEverythingLauncherSearchKeyIsIntercepted() {
++        val text = InputType.TYPE_CLASS_TEXT
++        val search = EditorInfo.IME_ACTION_SEARCH
++        val pkg = LauncherSearch.PACKAGE
++        assertTrue(LauncherSearch.eligible(pkg, text, search, null))
++        assertTrue(LauncherSearch.eligible(pkg, text, search or EditorInfo.IME_FLAG_NO_ENTER_ACTION, null))
++        assertFalse(LauncherSearch.eligible("other.launcher", text, search, null))
++        assertFalse(LauncherSearch.eligible(pkg, text, EditorInfo.IME_ACTION_SEND, null))
++        assertFalse(LauncherSearch.eligible(pkg, text, search, "Custom"))
++        assertFalse(LauncherSearch.eligible(pkg, text or InputType.TYPE_TEXT_VARIATION_PASSWORD, search, null))
++    }
++}

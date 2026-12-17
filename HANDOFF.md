@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-16, Codex: 99zzzs-everything-search — In Everything Launcher by NARIK DESIGN, Search opens a local app by exact name or alphabetical prefix. Other editors keep their normal actions. The launcher’s custom order and hidden-app list are unavailable to the keyboard.
 - 2026-12-16, Codex: 99zzzr-emberline — Amber level indicators, deep graphite caps and twin rotary cursor controls. Settings › Themes › Emberline.
 - 2026-12-16, Codex: 99zzzq-veil — Translucent raised glass over a segmented light ring and induction coil. Settings › Themes › Veil.
 - 2026-12-16, Codex: 99zzzp-detent — Ceramic keys with dot lettering and ridged dials for character and word navigation. Settings › Themes › Detent.
