@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-16, Astra: 99zzz-daybreak — Daybreak mixes porcelain keys with mint, citrus and coral controls. Settings › Themes.
 - 2026-12-16, Astra: 99zzy-liquid-glass — Try Duo, Crystal or Satin with independent key and background transparency, softer lighting and a live preview. Settings › Themes › Liquid glass.
 - 2026-12-16, Astra: 99zzx-key-legibility — Symbols follow rounded key edges and transparent keys add contrast around the letters. Keyboard › Rounded and glass themes.
 - 2026-12-16, Astra: 99zzw-voice-controls — Voice mode keeps your style pinned and highlights the active app profile. The timer stops when recording ends. Voice mode › Toolbar and recording controls.
