@@ -1,0 +1,294 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 09d6e92..7fca5d5 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -1624,6 +1624,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                         KeyColor.Aurora -> stringResource(R.string.hexplus_key_color_aurora_detail)
+                                         KeyColor.Blueprint -> stringResource(R.string.hexplus_key_color_blueprint_detail)
+                                         KeyColor.Carbon -> stringResource(R.string.hexplus_key_color_carbon_detail)
++                                        KeyColor.Detent -> stringResource(R.string.hexplus_key_color_detent_detail)
+                                         KeyColor.Rift -> stringResource(R.string.hexplus_key_color_rift_detail)
+                                         KeyColor.Foundry -> stringResource(R.string.hexplus_key_color_foundry_detail)
+                                         KeyColor.Tidepool -> stringResource(R.string.hexplus_key_color_tidepool_detail)
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 0331120..e367905 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Detent adds ceramic keys, dot lettering and two red-index cursor dials", "Settings › Themes", "KeyColors"),
+             Item("Fixed raised key padding, light-theme Voice Talk button contrast, Rambler mid-sentence polish and BYOK/Ollama support, Camera OCR rotation handling, Screenshot chip layout, and Settings toggles", "Settings › Keyboard"),
+             Item("Keys now look raised and press down as you type. Voice mode adds an outlined profile and a bright Talk key", "Keyboard › Voice mode"),
+             Item("Tabletop mode reserves the lower screen so the text box stays above the fold, even with compact voice controls", "Settings › Keyboard › Tabletop posture", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt
+index 9256d40..e070c22 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AstraThemes.kt
+@@ -607,4 +607,36 @@ internal object AstraThemes {
+         spaceStyle = KeyRoleStyle(0xFF92B9FC.toInt(), 0xFF83A6E3.toInt(), 0xFF110F29.toInt()),
+         boardPattern = BoardPattern.RiftDark,
+     )
++
++    val detentLight = KeyColorSet(
++        darkLabels = true, alwaysAction = true,
++        backgroundFill = 0xB8B8B6, keyFill = 0xF9F9F6, keyPressedFill = 0xD7D7D4,
++        modifierFill = 0xDADAD8, functionHeldFill = 0xD7D7D4, bubbleFill = 0xF9F9F6,
++        actionFill = 0xC30D20, accentSelectFill = 0xC30D20, actionPressedFill = 0xA40818,
++        actionInkColor = 0xFFFFFF, choiceInkColor = 0xFFFFFF,
++        inkColor = 0x151515, quietColor = 0x414141,
++        keyStrokeColor = 0x34161E33, pressedStrokeColor = 0xC30D20,
++        cornerScale = 1.48f, travelDp = 2.1f, glossy = true,
++        shiftStyle = KeyRoleStyle(0xFF242426.toInt(), 0xFF222326.toInt(), 0xFFFFFFFF.toInt()),
++        deleteStyle = KeyRoleStyle(0xFF333334.toInt(), 0xFF303033.toInt(), 0xFFFFFFFF.toInt()),
++        spaceStyle = KeyRoleStyle(0xFF262629.toInt(), 0xFF242529.toInt(), 0xFFFFFFFF.toInt()),
++        knobs = true, dotMatrix = true,
++        boardPattern = BoardPattern.DetentLight,
++    )
++
++    val detentDark = KeyColorSet(
++        darkLabels = false, alwaysAction = true,
++        backgroundFill = 0x101012, keyFill = 0x323234, keyPressedFill = 0x48484B,
++        modifierFill = 0x232326, functionHeldFill = 0x48484B, bubbleFill = 0x323234,
++        actionFill = 0xE0182D, accentSelectFill = 0xE0182D, actionPressedFill = 0xBB1023,
++        actionInkColor = 0xFFFFFF, choiceInkColor = 0xFFFFFF,
++        inkColor = 0xF9F9F6, quietColor = 0xD3D3D2,
++        keyStrokeColor = 0x38DFEEFF, pressedStrokeColor = 0xE0182D,
++        cornerScale = 1.48f, travelDp = 2.1f, glossy = true,
++        shiftStyle = KeyRoleStyle(0xFFF5F5F2.toInt(), 0xFFDADBDA.toInt(), 0xFF161616.toInt()),
++        deleteStyle = KeyRoleStyle(0xFFDADAD7.toInt(), 0xFFC2C3C2.toInt(), 0xFF161616.toInt()),
++        spaceStyle = KeyRoleStyle(0xFFEEEDE9.toInt(), 0xFFD4D4D2.toInt(), 0xFF161616.toInt()),
++        knobs = true, dotMatrix = true,
++        boardPattern = BoardPattern.DetentDark,
++    )
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt
+index d8853bc..ebee40a 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/IndustrialThemes.kt
+@@ -18,7 +18,7 @@ import kotlin.math.pow
+ internal data class KeyRoleStyle(val fill: Int, val pressed: Int, val ink: Int)
+ 
+ /** Hex+ › Optional static Canvas-drawn board background texture (never translucent IME window, zero per-frame allocs). */
+-internal enum class BoardPattern { None, NothingDark, NothingLight, BrushedAluminum, PcbTraces, GlyphDark, GlyphLight, GlyphRed, IonClearLight, IonClearDark, ObsidianLight, ObsidianDark, PolycarbonateLight, PolycarbonateDark, Phase01Light, Phase01Dark, FieldUnitLight, FieldUnitDark, AtomicPurpleLight, AtomicPurpleDark, TitaniumLight, TitaniumDark, AuroraLight, AuroraDark, BlueprintLight, BlueprintDark, CarbonLight, CarbonDark, DaybreakLight, DaybreakDark, TidepoolLight, TidepoolDark, FoundryLight, FoundryDark, RiftLight, RiftDark, IonLight, IonDark }
++internal enum class BoardPattern { None, NothingDark, NothingLight, BrushedAluminum, PcbTraces, GlyphDark, GlyphLight, GlyphRed, IonClearLight, IonClearDark, ObsidianLight, ObsidianDark, PolycarbonateLight, PolycarbonateDark, Phase01Light, Phase01Dark, FieldUnitLight, FieldUnitDark, AtomicPurpleLight, AtomicPurpleDark, TitaniumLight, TitaniumDark, AuroraLight, AuroraDark, BlueprintLight, BlueprintDark, CarbonLight, CarbonDark, DaybreakLight, DaybreakDark, TidepoolLight, TidepoolDark, FoundryLight, FoundryDark, RiftLight, RiftDark, DetentLight, DetentDark, IonLight, IonDark }
+ 
+ /** Hex+ › Optional decorative overlay on the Enter keycap. */
+ internal enum class EnterVisual { None, RedDot, GreenDot, HazardStripe }
+@@ -225,6 +225,8 @@ internal object IndustrialThemes {
+             BoardPattern.BlueprintDark -> SurfaceBoard(density, 0xFF041C4B.toInt(), SurfaceFinish.Blueprint)
+             BoardPattern.CarbonLight -> SurfaceBoard(density, 0xFFCCD0D1.toInt(), SurfaceFinish.Carbon)
+             BoardPattern.CarbonDark -> SurfaceBoard(density, 0xFF111215.toInt(), SurfaceFinish.Carbon)
++            BoardPattern.DetentLight -> SurfaceBoard(density, 0xFFB8B8B6.toInt(), SurfaceFinish.Detent)
++            BoardPattern.DetentDark -> SurfaceBoard(density, 0xFF101012.toInt(), SurfaceFinish.Detent)
+             BoardPattern.RiftLight -> SurfaceBoard(density, 0xFFC0C2E2.toInt(), SurfaceFinish.Rift)
+             BoardPattern.RiftDark -> SurfaceBoard(density, 0xFF101023.toInt(), SurfaceFinish.Rift)
+             BoardPattern.FoundryLight -> SurfaceBoard(density, 0xFFABB3B8.toInt(), SurfaceFinish.Foundry)
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+index f070da9..3e8b9c2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyColors.kt
+@@ -39,6 +39,7 @@ internal enum class KeyColor(val key: String, val label: Int, val keys: KeyColor
+     Aurora("aurora", R.string.hexplus_key_color_aurora, AstraThemes.auroraDark),
+     Blueprint("blueprint", R.string.hexplus_key_color_blueprint, AstraThemes.blueprintDark),
+     Carbon("carbon", R.string.hexplus_key_color_carbon, AstraThemes.carbonDark),
++    Detent("detent", R.string.hexplus_key_color_detent, AstraThemes.detentDark),
+     Rift("rift", R.string.hexplus_key_color_rift, AstraThemes.riftDark),
+     Foundry("foundry", R.string.hexplus_key_color_foundry, AstraThemes.foundryDark),
+     Tidepool("tidepool", R.string.hexplus_key_color_tidepool, AstraThemes.tidepoolDark),
+@@ -578,6 +579,7 @@ internal class KeyPaints(context: Context, val color: KeyColor, val frost: Frost
+             color == KeyColor.Aurora ||
+             color == KeyColor.Blueprint ||
+             color == KeyColor.Carbon ||
++            color == KeyColor.Detent ||
+             color == KeyColor.Rift ||
+             color == KeyColor.Foundry ||
+             color == KeyColor.Tidepool ||
+@@ -609,6 +611,7 @@ internal class KeyPaints(context: Context, val color: KeyColor, val frost: Frost
+             KeyColor.Aurora -> if (DynamicKeyColors.isDark(context)) AstraThemes.auroraDark else AstraThemes.auroraLight
+             KeyColor.Blueprint -> if (DynamicKeyColors.isDark(context)) AstraThemes.blueprintDark else AstraThemes.blueprintLight
+             KeyColor.Carbon -> if (DynamicKeyColors.isDark(context)) AstraThemes.carbonDark else AstraThemes.carbonLight
++            KeyColor.Detent -> if (DynamicKeyColors.isDark(context)) AstraThemes.detentDark else AstraThemes.detentLight
+             KeyColor.Rift -> if (DynamicKeyColors.isDark(context)) AstraThemes.riftDark else AstraThemes.riftLight
+             KeyColor.Foundry -> if (DynamicKeyColors.isDark(context)) AstraThemes.foundryDark else AstraThemes.foundryLight
+             KeyColor.Tidepool -> if (DynamicKeyColors.isDark(context)) AstraThemes.tidepoolDark else AstraThemes.tidepoolLight
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
+index e3e075d..9170f52 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KnobView.kt
+@@ -23,12 +23,13 @@ internal class KnobView(
+     private val step: (Int) -> Unit,
+     private val tap: () -> Unit,
+     initialAngle: Float = -90f,
++    private val indexColor: Int? = null,
+ ) : View(context) {
+     private val density = resources.displayMetrics.density
+     private val outerRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0A0B0D.toInt() }
+     private val body = Paint(Paint.ANTI_ALIAS_FLAG)
+     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.25f * density; color = 0x2BFFFFFF }
+-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.8f * density; strokeCap = Paint.Cap.ROUND; color = 0xFFC8CBD0.toInt() }
++    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.8f * density; strokeCap = Paint.Cap.ROUND; color = indexColor ?: 0xFFC8CBD0.toInt() }
+     private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x3D000000 }
+     private var angle = initialAngle
+     private var lastX = 0f
+@@ -39,6 +40,16 @@ internal class KnobView(
+ 
+     init { contentDescription = label; isFocusable = true; isClickable = true }
+ 
++    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
++        super.onSizeChanged(w, h, oldw, oldh)
++        val radius = (min(w, h) / 2f - 3.7f * density).coerceAtLeast(1f)
++        val cx = w / 2f
++        val cy = h / 2f
++        body.shader = LinearGradient(cx - radius * .4f, cy - radius, cx + radius * .4f, cy + radius,
++            if (indexColor == null) 0xFF34363B.toInt() else 0xFF56575A.toInt(),
++            0xFF121316.toInt(), Shader.TileMode.CLAMP)
++    }
++
+     override fun onDraw(canvas: Canvas) {
+         val r = min(width, height) / 2f - 2.5f * density
+         val cx = width / 2f
+@@ -46,10 +57,18 @@ internal class KnobView(
+         canvas.drawCircle(cx, cy + 1.75f * density, r, shadow)
+         canvas.drawCircle(cx, cy, r, outerRing)
+         val innerR = (r - 1.2f * density).coerceAtLeast(1f)
+-        body.shader = LinearGradient(cx - innerR * 0.4f, cy - innerR, cx + innerR * 0.4f, cy + innerR,
+-            0xFF34363B.toInt(), 0xFF121316.toInt(), Shader.TileMode.CLAMP)
+         canvas.drawCircle(cx, cy, innerR, body)
+         canvas.drawCircle(cx, cy, innerR - rim.strokeWidth / 2, rim)
++        if (indexColor != null) {
++            // Machine-cut grip, rotating with the cursor index.
++            canvas.save()
++            canvas.rotate(angle, cx, cy)
++            repeat(30) {
++                canvas.drawLine(cx + innerR * .81f, cy, cx + innerR * .98f, cy, rim)
++                canvas.rotate(12f, cx, cy)
++            }
++            canvas.restore()
++        }
+         val a = Math.toRadians(angle.toDouble())
+         val inner = innerR * 0.12f
+         val outer = innerR * 0.76f
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index b74a670..e966fbd 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -219,15 +219,19 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     // Hex+ › Retro deck knobs: the left one moves the cursor a letter at a time, the right one a word; a tap opens the
+     // editing pad (left) or undoes (right).
+     private val knobRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
++    private val knobIndex = when (host.paints.color) {
++        KeyColor.Detent -> 0xFFFF3948.toInt()
++        else -> null
++    }
+     private val knobCursor = KnobView(context, context.getString(R.string.hexplus_knob_cursor),
+         step = { ime.profileKey(if (it > 0) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT) },
+         tap = { host.openEditPad() },
+-        initialAngle = -45f)
++        initialAngle = -45f, indexColor = knobIndex)
+     private val knobWord = KnobView(context, context.getString(R.string.hexplus_knob_word),
+         step = { ime.profileKey(if (it > 0) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+             android.view.KeyEvent.META_CTRL_ON) },
+         tap = { if (ime.canUndoEdit) ime.undoEdit() },
+-        initialAngle = -78f)
++        initialAngle = -78f, indexColor = knobIndex)
+     private val toolSnippets = toolButton(R.drawable.ic_snippets, R.string.hexplus_snippets) { host.openSnippets() }
+     private val toolLiteral = toolButton(R.drawable.ic_literal, R.string.hexplus_literal_next_word) { ime.engine.toggleLiteralNextWord() }
+     private val toolSettings = toolButton(R.drawable.ic_settings, R.string.keyboard_tool_settings) { ime.openKeyboardSettings() }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SurfaceBoard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SurfaceBoard.kt
+index 2ae45dd..2a3d3ed 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SurfaceBoard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SurfaceBoard.kt
+@@ -3,7 +3,7 @@ package ly.anoma.hex.keyboard
+ import android.graphics.*
+ import android.graphics.drawable.Drawable
+ 
+-internal enum class SurfaceFinish { Rift, Foundry, Tidepool, Daybreak, Carbon, Blueprint, Aurora, Titanium, AtomicPurple, FieldUnit, Phase01, Polycarbonate, Obsidian, IonClear }
++internal enum class SurfaceFinish { Detent, Rift, Foundry, Tidepool, Daybreak, Carbon, Blueprint, Aurora, Titanium, AtomicPurple, FieldUnit, Phase01, Polycarbonate, Obsidian, IonClear }
+ 
+ /** Static finish recorded only when the keyboard changes size. */
+ internal class SurfaceBoard(private val dp: Float, private val base: Int, private val finish: SurfaceFinish) : Drawable() {
+@@ -32,6 +32,22 @@ internal class SurfaceBoard(private val dp: Float, private val base: Int, privat
+             }
+         }
+         when (finish) {
++            SurfaceFinish.Detent -> {
++                // Perforated ceramic plate and a recessed row of indicator lights.
++                p.color = if (dark) 0x353F3F42 else 0x42222426
++                for (row in 0..(h / 7f).toInt()) {
++                    for (col in 0..(w / 7f).toInt()) {
++                        c.drawCircle(3.5f + col * 7f, 3.5f + row * 7f, .92f, p)
++                    }
++                }
++                for (i in -4..4) {
++                    val x = w / 2 + i * 10f
++                    p.color = 0x60000000
++                    c.drawRoundRect(x - 4f, 0f, x + 4f, 4f, 2f, 2f, p)
++                    p.color = if (i == 4) 0xFFFF243D.toInt() else 0xFFF7F6F1.toInt()
++                    c.drawRoundRect(x - 3.5f, .8f, x + 3.5f, 3.2f, 1.2f, 1.2f, p)
++                }
++            }
+             SurfaceFinish.Rift -> {
+                 // Mirrored chassis ribs with a luminous seam down the middle of each strut.
+                 p.shader = RadialGradient(w / 2, h * .55f, maxOf(w, h) * .6f,
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 5ad3b46..50ff9b8 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1213,4 +1213,6 @@
+     <string name="hexplus_key_color_rift_detail" translatable="false">Angular frame, translucent smoke keys and electric cyan controls</string>
+     <string name="hexplus_screenshot_chip" translatable="false">Screenshot</string>
+     <string name="hexplus_screenshot_paste_cd" translatable="false">Paste recent screenshot</string>
++    <string name="hexplus_key_color_detent" translatable="false">Detent</string>
++    <string name="hexplus_key_color_detent_detail" translatable="false">Ceramic caps, dot lettering and twin cursor dials</string>
+ </resources>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyColorsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyColorsTest.kt
+index 76ee519..556cc69 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/KeyColorsTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/KeyColorsTest.kt
+@@ -10,6 +10,26 @@ import org.junit.Assert.assertTrue
+ import org.junit.Test
+ 
+ class KeyColorsTest {
++    @Test fun detentHasTwoReadableRaisedPalettes() {
++        assertEquals(KeyColor.Detent, KeyColor.of("detent"))
++        assertTrue(KeyPaints.isAdaptive(KeyColor.Detent))
++        assertNotEquals(AstraThemes.detentLight.boardPattern, AstraThemes.detentDark.boardPattern)
++        for (palette in listOf(AstraThemes.detentLight, AstraThemes.detentDark)) {
++            assertEquals(true, palette.knobs)
++            assertEquals(false, palette.keyFill ushr 24 < 255)
++            assertTrue(palette.travelDp >= 1.8f)
++            assertTrue(IndustrialThemes.wcagContrast(palette.ink, palette.modifierFill) >= 4.5)
++            assertTrue(IndustrialThemes.wcagContrast(palette.actionInk, palette.actionPressedFill) >= 4.5)
++            assertTrue(IndustrialThemes.wcagContrast(palette.ink, palette.keyFill) >= 4.5)
++            assertTrue(IndustrialThemes.wcagContrast(palette.quiet, palette.keyFill) >= 4.5)
++            assertTrue(IndustrialThemes.wcagContrast(palette.actionInk, palette.actionFill) >= 4.5)
++            for (role in listOf(palette.shiftStyle!!, palette.deleteStyle!!, palette.spaceStyle!!)) {
++                assertTrue(IndustrialThemes.wcagContrast(role.ink, role.fill) >= 4.5)
++                assertTrue(IndustrialThemes.wcagContrast(role.ink, role.pressed) >= 4.5)
++            }
++        }
++    }
++
+     @Test fun riftHasTwoReadableRaisedPalettes() {
+         assertEquals(KeyColor.Rift, KeyColor.of("rift"))
+         assertTrue(KeyPaints.isAdaptive(KeyColor.Rift))
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt
+index 3922bb5..ff625f9 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/IndustrialThemesTest.kt
+@@ -63,11 +63,11 @@ class IndustrialThemesTest {
+     }
+ 
+     @Test
+-    fun onlyNothingAndDotRelayRequestDotMatrixFont() {
++    fun onlyNothingDotRelayAndDetentRequestDotMatrixFont() {
+         for (theme in KeyColor.entries) {
+             val isNothing = theme == KeyColor.NothingGlyph || theme == KeyColor.NothingGlyphLight ||
+                 theme == KeyColor.NothingMono || theme == KeyColor.NothingRed
+-            assertEquals(isNothing || theme == KeyColor.DotRelay, theme.keys?.dotMatrix == true)
++            assertEquals(isNothing || theme == KeyColor.DotRelay || theme == KeyColor.Detent, theme.keys?.dotMatrix == true)
+         }
+     }
+ 

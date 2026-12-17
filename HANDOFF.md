@@ -48,6 +48,7 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-16, Codex: 99zzzp-detent — Ceramic keys with dot lettering and ridged dials for character and word navigation. Settings › Themes › Detent.
 - 2026-12-16, Gemini 4 Neon: 99zzzo-audit-fixes — Fix KeyGloss raised LayerDrawable padding clobber & light-theme VoiceBarView Talk button, fix Rambler mid-sentence polish & BYOK/Ollama cleartext/provider routing & custom prompt race safety, fix ScanTextActivity rotation/missing-camera/pending-insert, fix Screenshot chip StripView overlap & expiry, fix per-app screen-slot leakage, move voice dictionary I/O off UI thread with accurate cap reporting, and wire up Auto Select-All & BYOK model/endpoint settings.
 - 2026-12-16, Codex: 99zzzn-raised-controls — Raised key faces, shaded edges, outlined active voice profile and a bright Talk key in compact Voice mode. Preserves custom glass and sculpted key finishes.
 - 2026-12-16, Codex: 99zzzm-tabletop-insets — Reserve the lower display for docked tabletop keys and collapsed laptop voice controls so resizing apps keep the text field above the fold. Settings › Keyboard › Tabletop posture.
