@@ -1,0 +1,131 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index c31bd6b..3d6d823 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Six more typing sounds — Suede, Bamboo, Titanium, Cassette, Marimba and Arcade", "Settings › Keyboard › Typing sound", "TypingSounds"),
+             Item("Per-app heights take priority over screen defaults. Saved sizes are listed by screen and orientation", "Settings › Keyboard › Per-app profiles", "AppProfiles"),
+             Item("Five Nothing-inspired voice animations — Halo, Shutters, Dot Meter, Ribbon Cable and Morse", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Six new key sounds — Felt, Walnut, Ceramic, Relay, Pixel and Magnetic", "Settings › Keyboard › Typing sound", "TypingSounds"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt
+index 09ea67d..72faece 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/TypingSounds.kt
+@@ -24,7 +24,13 @@ internal enum class TypingSound(val key: String, val label: Int) {
+     Ceramic("ceramic", R.string.hexplus_typing_sound_ceramic),
+     Relay("relay", R.string.hexplus_typing_sound_relay),
+     Pixel("pixel", R.string.hexplus_typing_sound_pixel),
+-    Magnetic("magnetic", R.string.hexplus_typing_sound_magnetic);
++    Magnetic("magnetic", R.string.hexplus_typing_sound_magnetic),
++    Suede("suede", R.string.hexplus_typing_sound_suede),
++    Bamboo("bamboo", R.string.hexplus_typing_sound_bamboo),
++    Titanium("titanium", R.string.hexplus_typing_sound_titanium),
++    Cassette("cassette", R.string.hexplus_typing_sound_cassette),
++    Marimba("marimba", R.string.hexplus_typing_sound_marimba),
++    Arcade("arcade", R.string.hexplus_typing_sound_arcade);
+ 
+     companion object {
+         fun of(key: String?) = entries.firstOrNull { it.key == key } ?: System
+@@ -47,7 +53,9 @@ internal object TypingSynth {
+         TypingSound.Glass -> glass(voice)
+         TypingSound.Typewriter -> typewriter(voice)
+         TypingSound.Felt, TypingSound.Walnut, TypingSound.Ceramic,
+-        TypingSound.Relay, TypingSound.Pixel, TypingSound.Magnetic -> keyTap(sound, voice)
++        TypingSound.Relay, TypingSound.Pixel, TypingSound.Magnetic,
++        TypingSound.Suede, TypingSound.Bamboo, TypingSound.Titanium,
++        TypingSound.Cassette, TypingSound.Marimba, TypingSound.Arcade -> keyTap(sound, voice)
+     }
+ 
+     private fun buffer(ms: Int) = FloatArray(RATE * ms / 1000)
+@@ -138,6 +146,56 @@ internal object TypingSynth {
+                 noise(out, .9f, .8f, .3f, 3f)
+                 .52f
+             }
++            TypingSound.Suede -> {
++                // A muted brush followed by a padded stop.
++                noise(out, 7f, .72f, .78f, seed = 37)
++                tone(out, 205f * pitch, 158f * pitch, 8f, .24f, 4f)
++                .23f
++            }
++            TypingSound.Bamboo -> {
++                tone(out, 935f * pitch, 880f * pitch, 6.2f, .8f)
++                tone(out, 2080f * pitch, 2000f * pitch, 3.4f, .52f)
++                noise(out, 1.4f, .64f, .55f, seed = 41)
++                .44f
++            }
++            TypingSound.Titanium -> {
++                // Short metal impact with a much quieter, higher overtone.
++                noise(out, 1.1f, .85f, .22f, seed = 19)
++                tone(out, 1040f * pitch, 1025f * pitch, 5f, .7f)
++                tone(out, 3890f * pitch, 3890f * pitch, 15f, .19f)
++                tone(out, 5490f * pitch, 5490f * pitch, 8f, .12f)
++                .42f
++            }
++            TypingSound.Cassette -> {
++                // A spring latch that settles against the plastic deck.
++                noise(out, 3.4f, .85f, .64f, seed = 17)
++                tone(out, 410f * pitch, 310f * pitch, 5f, .66f)
++                noise(out, 4.2f, .63f, .48f, 24f / pitch, 29)
++                tone(out, 235f * pitch, 185f * pitch, 6f, .54f, 25f / pitch)
++                .49f
++            }
++            TypingSound.Marimba -> {
++                val f = when (voice) {
++                    KeyVoice.Letter -> 659.25f
++                    KeyVoice.Space -> 392f
++                    KeyVoice.Delete -> 523.25f
++                    KeyVoice.Enter -> 784f
++                }
++                tone(out, f, f, 19f, .78f)
++                tone(out, 4f * f, 4f * f, 4.5f, .29f)
++                tone(out, 9f * f, 9f * f, 1.8f, .1f)
++                .31f
++            }
++            TypingSound.Arcade -> {
++                // A gated, descending pulse with odd harmonics.
++                for (i in 0..2) {
++                    val f = (1360f - 380f*i) * pitch
++                    tone(out, f, f, 2.8f, .72f, i*7f)
++                    tone(out, 3f*f, 3f*f, 2f, .23f, i*7f)
++                    tone(out, 5f*f, 5f*f, 1.8f, .1f, i*7f)
++                }
++                .32f
++            }
+             else -> error("Unsupported tap")
+         }
+         if (voice == KeyVoice.Space) noise(out, 3.6f, .35f, .74f, 8f, 31)
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index e9f410b..979c4a0 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -652,6 +652,12 @@
+     <string name="hexplus_typing_sound_relay" translatable="false">Relay</string>
+     <string name="hexplus_typing_sound_pixel" translatable="false">Pixel</string>
+     <string name="hexplus_typing_sound_magnetic" translatable="false">Magnetic</string>
++    <string name="hexplus_typing_sound_suede" translatable="false">Suede</string>
++    <string name="hexplus_typing_sound_bamboo" translatable="false">Bamboo</string>
++    <string name="hexplus_typing_sound_titanium" translatable="false">Titanium</string>
++    <string name="hexplus_typing_sound_cassette" translatable="false">Cassette</string>
++    <string name="hexplus_typing_sound_marimba" translatable="false">Marimba</string>
++    <string name="hexplus_typing_sound_arcade" translatable="false">Arcade</string>
+     <string name="hexplus_tool_voice" translatable="false">Voice mode</string>
+     <string name="hexplus_voice_mode_button" translatable="false">Voice mode button</string>
+     <string name="hexplus_voice_mode_button_detail" translatable="false">A waveform button in the toolbar swaps the keys for a voice panel; its keyboard button brings them back</string>
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt
+index 68ab645..8c05bec 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/AppKindsTest.kt
+@@ -59,7 +59,9 @@ class AppKindsTest {
+     @Test fun newClicksAreDistinctAndFadeToSilence() {
+         val hashes = mutableSetOf<Int>()
+         for (sound in listOf(TypingSound.Felt, TypingSound.Walnut, TypingSound.Ceramic,
+-            TypingSound.Relay, TypingSound.Pixel, TypingSound.Magnetic)) {
++            TypingSound.Relay, TypingSound.Pixel, TypingSound.Magnetic, TypingSound.Suede,
++            TypingSound.Bamboo, TypingSound.Titanium, TypingSound.Cassette, TypingSound.Marimba,
++            TypingSound.Arcade)) {
+             check(TypingSound.of(sound.key) == sound)
+             for (voice in KeyVoice.entries) {
+                 val samples = TypingSynth.samples(sound, voice)

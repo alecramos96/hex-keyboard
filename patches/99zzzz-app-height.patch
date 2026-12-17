@@ -1,0 +1,289 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/AppProfilesSettings.kt b/android/app/src/main/java/ly/anoma/hex/AppProfilesSettings.kt
+index 2f9dcae..9b1f081 100644
+--- a/android/app/src/main/java/ly/anoma/hex/AppProfilesSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/AppProfilesSettings.kt
+@@ -23,7 +23,7 @@ import ly.anoma.hex.typing.TypingPreferences
+ @Composable
+ internal fun AppProfilesPage(typing: TypingPreferences, revision: Int) {
+     val context = LocalContext.current
+-    val profiles = remember(revision) { typing.appProfiles }
++    val profiles = remember(revision) { typing.savedAppProfiles() }
+     val sorted = remember(profiles) { profiles.values.sortedBy { appDisplayName(context, it.packageName).lowercase() } }
+ 
+     Label(stringResource(R.string.hexplus_app_profiles_intro), muted = true, size = 14, lines = Int.MAX_VALUE)
+@@ -43,7 +43,7 @@ internal fun AppProfilesPage(typing: TypingPreferences, revision: Int) {
+             sorted.forEachIndexed { index, profile ->
+                 if (index != 0) Rule()
+                 val name = appDisplayName(context, profile.packageName)
+-                val summary = profileSummary(context, profile)
++                val summary = profileSummary(context, typing, profile)
+                 Row(
+                     Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                     verticalAlignment = Alignment.CenterVertically,
+@@ -55,12 +55,12 @@ internal fun AppProfilesPage(typing: TypingPreferences, revision: Int) {
+                             Label(profile.packageName, size = 12, muted = true, lines = 1)
+                         }
+                         if (summary.isNotEmpty()) {
+-                            Label(summary, size = 13, muted = true, lines = 2)
++                            Label(summary, size = 13, muted = true, lines = Int.MAX_VALUE)
+                         }
+                     }
+                     Action(stringResource(R.string.hexplus_gemini_key_clear)) {
+                         typing.clearAppScreenSizes(profile.packageName)
+-                        typing.appProfiles = AppProfiles.remove(profiles, profile.packageName)
++                        typing.appProfiles = AppProfiles.remove(typing.appProfiles, profile.packageName)
+                     }
+                 }
+             }
+@@ -80,7 +80,7 @@ internal fun appDisplayName(context: Context, packageName: String): String = run
+     context.packageManager.getApplicationLabel(info).toString().takeIf { it.isNotBlank() }
+ }.getOrNull() ?: packageName
+ 
+-private fun profileSummary(context: Context, profile: AppProfile): String {
++private fun profileSummary(context: Context, typing: TypingPreferences, profile: AppProfile): String {
+     val parts = ArrayList<String>()
+     profile.unfoldedWidth?.let {
+         parts.add(context.getString(R.string.hexplus_app_profile_summary_layout, context.getString(it.label)))
+@@ -91,5 +91,16 @@ private fun profileSummary(context: Context, profile: AppProfile): String {
+     profile.actionRow?.let { on ->
+         parts.add(context.getString(if (on) R.string.hexplus_app_profile_summary_action_on else R.string.hexplus_app_profile_summary_action_off))
+     }
+-    return parts.joinToString(" · ")
++    val lines = mutableListOf<String>()
++    if (parts.isNotEmpty()) lines.add(parts.joinToString(" · "))
++    for (slot in TypingPreferences.screenSlots) {
++        val height = typing.profileHeight(slot, profile.packageName)
++        val width = typing.profileWidth(slot, profile.packageName)
++        if (height == null && width == null) continue
++        val screen = context.getString(if (slot.startsWith("Cover")) R.string.hexplus_profile_cover else R.string.hexplus_profile_inner)
++        val orientation = context.getString(if (slot.endsWith("Land")) R.string.hexplus_profile_land else R.string.hexplus_profile_portrait)
++        lines.add(listOfNotNull(screen, orientation, height?.let { context.getString(it.label) },
++            width?.let { context.getString(it.label) }).joinToString(" · "))
++    }
++    return lines.joinToString("\n")
+ }
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index ba74e77..2bfcd46 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -385,7 +385,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+     val letterHotkeysCount = remember(revision) {
+         LetterHotkeys.pruneMissingSnippets(typing.letterHotkeys, typing.snippets).size
+     }
+-    val appProfilesCount = remember(revision) { typing.appProfiles.size }
++    val appProfilesCount = remember(revision) { typing.savedAppProfiles().size }
+     val aiActions = remember(revision) { typing.aiActions }
+     val aiQuickFix = remember(revision) { typing.aiQuickFix }
+     val aiGeminiFallback = remember(revision) { typing.aiGeminiFallback }
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 72e9583..c31bd6b 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Per-app heights take priority over screen defaults. Saved sizes are listed by screen and orientation", "Settings › Keyboard › Per-app profiles", "AppProfiles"),
+             Item("Five Nothing-inspired voice animations — Halo, Shutters, Dot Meter, Ribbon Cable and Morse", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Six new key sounds — Felt, Walnut, Ceramic, Relay, Pixel and Magnetic", "Settings › Keyboard › Typing sound", "TypingSounds"),
+             Item("The cover screen dial sits by the menu. Drag three characters left or right and pause to keep moving. Lift to stop", "Keyboard › Toolbar"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 3cfb27c..98aacd9 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -182,7 +182,7 @@ class HexKeyboard : InputMethodService() {
+     /** Hex+ › Per-app profiles: active editor package name and resolved per-app settings. */
+     internal val activePackage: String?
+         get() = AppProfiles.normalizePackage(fieldPackage ?: currentInputEditorInfo?.packageName)
+-    internal fun currentAppProfile(): AppProfile? = activePackage?.let { feedback.appProfiles[it] }
++    internal fun currentAppProfile(): AppProfile? = activePackage?.let(feedback::savedAppProfile)
+     /** Hex+ › Active unfolded layout, respecting any per-app override. */
+     internal val screenSlot get() = (if (wideScreen) "Inner" else "Cover") +
+         (if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) "Land" else "Portrait")
+@@ -208,12 +208,7 @@ class HexKeyboard : InputMethodService() {
+     }
+     /** Hex+ › Per-screen keyboard height for the active display, respecting any per-app override. */
+     internal val profileHeight: KeyboardHeight
+-        get() {
+-            val slot = screenSlot
+-            return feedback.profileHeight(slot, activePackage)
+-                ?: feedback.profileHeight(slot)
+-                ?: AppProfiles.resolveHeight(activePackage, feedback.appProfiles, feedback.heightFor(wideScreen))
+-        }
++        get() = feedback.heightOverride(screenSlot, activePackage) ?: feedback.heightFor(wideScreen)
+     /** The height the keys are built at: [profileHeight], or Hex+ › Tabletop posture's smaller step while it lasts. */
+     internal val activeHeight: KeyboardHeight
+         get() = profileHeight.let { height -> tabletopHeight?.takeIf { it.share < height.share } ?: height }
+@@ -221,11 +216,8 @@ class HexKeyboard : InputMethodService() {
+     private var tabletopHeight: KeyboardHeight? = null
+     internal val activeShare: Float
+         get() {
+-            val slot = screenSlot
+-            val overridden = feedback.profileHeight(slot, activePackage) != null ||
+-                feedback.profileHeight(slot) != null ||
+-                activePackage?.let { feedback.appProfiles[it]?.height } != null
+-            val share = if (!overridden && feedback.useCustomHeight(wideScreen)) feedback.heightShare else profileHeight.share
++            val share = feedback.heightOverride(screenSlot, activePackage)?.share
++                ?: if (feedback.useCustomHeight(wideScreen)) feedback.heightShare else feedback.heightFor(wideScreen).share
+             return minOf(share, tabletopHeight?.share ?: share)
+         }
+     /** Hex+ › Tabletop posture asks for keys no taller than [step], or null for the setting's own height again. While
+@@ -247,7 +239,7 @@ class HexKeyboard : InputMethodService() {
+         get() = (activeActionRow && !feedback.keyboardTools) || activeProfileKind != ProfileKind.None
+     /** Hex+ › App profiles: the kind of app this field is in (chosen for the app, else detected). */
+     internal val activeProfileKind: ProfileKind
+-        get() = AppKinds.resolve(currentAppProfile()?.kind,
++        get() = AppKinds.resolve(activePackage?.let { feedback.appProfiles[it]?.kind },
+             AppKinds.detect(activePackage, currentInputEditorInfo?.inputType ?: 0), feedback.autoProfiles)
+     /** The Action row's tools for this field: the profile's (or the Action row setting's own), minus any
+      * shortcuts already provided by the strip toolbar when Keyboard tools is on. */
+@@ -259,7 +251,7 @@ class HexKeyboard : InputMethodService() {
+     /** Hex+ › App profiles: the dictation style for this field (the app's, its profile's, or the global one). */
+     internal val activeStyle: ly.anoma.hex.speech.Style
+         get() = styleOverride?.second
+-            ?: AppKinds.style(currentAppProfile()?.style, activeProfileKind, preferences.style)
++            ?: AppKinds.style(activePackage?.let { feedback.appProfiles[it]?.style }, activeProfileKind, preferences.style)
+     /** Hex+ › Quick style switch: the style picked from the strip or the voice bar, for this app until you leave it. */
+     private var styleOverride: Pair<String?, ly.anoma.hex.speech.Style>? = null
+     internal fun cycleStyle() {
+@@ -419,12 +411,11 @@ class HexKeyboard : InputMethodService() {
+     }
+     internal fun rememberCurrentAppProfile() {
+         val pkg = activePackage ?: return
+-        val existing = feedback.appProfiles[pkg]
+-        val snapshot = AppProfile(
+-            packageName = pkg,
+-            unfoldedWidth = existing?.unfoldedWidth ?: feedback.unfoldedWidth,
+-            height = existing?.height ?: feedback.heightFor(wideScreen),
+-            actionRow = existing?.actionRow ?: feedback.actionRow,
++        val existing = feedback.appProfiles[pkg] ?: AppProfile(pkg)
++        val snapshot = existing.copy(
++            unfoldedWidth = existing.unfoldedWidth ?: feedback.profileWidth(screenSlot) ?: feedback.unfoldedWidth,
++            height = existing.height ?: profileHeight,
++            actionRow = existing.actionRow ?: feedback.actionRow,
+         )
+         feedback.appProfiles = AppProfiles.upsert(feedback.appProfiles, snapshot)
+     }
+@@ -443,12 +434,12 @@ class HexKeyboard : InputMethodService() {
+     internal fun setAppSlotLayout(value: UnfoldedWidth) {
+         val pkg = activePackage ?: return
+         feedback.saveAppScreenWidth(screenSlot, pkg, value)
+-        updateCurrentAppProfile { it }
++        applyAppProfileChanges()
+     }
+     internal fun setAppSlotHeight(value: KeyboardHeight) {
+         val pkg = activePackage ?: return
+         feedback.saveAppScreenHeight(screenSlot, pkg, value)
+-        updateCurrentAppProfile { it }
++        applyAppProfileChanges()
+     }
+     internal fun setLayoutChoice(value: UnfoldedWidth) {
+         if (currentAppProfile() != null) {
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index 07ae755..ef516bf 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -322,7 +322,9 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                         }
+                     }
+                     val currentHeight = ime.profileHeight
+-                    row(s(R.string.settings_keyboard_height), s(currentHeight.label)) {
++                    val screen = s(if (ime.wideScreen) R.string.hexplus_profile_inner else R.string.hexplus_profile_cover)
++                    val orientation = s(if (ime.screenSlot.endsWith("Land")) R.string.hexplus_profile_land else R.string.hexplus_profile_portrait)
++                    row(s(R.string.settings_keyboard_height) + " · $screen · $orientation", s(currentHeight.label)) {
+                         val entries = KeyboardHeight.entries
+                         val nextHeight = entries[(currentHeight.ordinal + 1) % entries.size]
+                         close()
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index 55aa4c2..ac5a866 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -472,6 +472,26 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         pkg?.let { prefs.getString("hexPlusScreenAppWidth$slot:$it", null) }?.let(UnfoldedWidth::of)
+     fun profileHeight(slot: String, pkg: String?): KeyboardHeight? =
+         pkg?.let { prefs.getString("hexPlusScreenAppHeight$slot:$it", null) }?.let(KeyboardHeight::of)
++    /** Read existing per-display overrides even when no app-wide settings were saved. */
++    fun savedAppProfile(pkg: String): AppProfile? = appProfiles[pkg] ?: if (screenSlots.any {
++        profileHeight(it, pkg) != null || profileWidth(it, pkg) != null
++    }) AppProfile(pkg) else null
++
++    fun savedAppProfiles(): Map<String, AppProfile> {
++        val saved = appProfiles.toMutableMap()
++        for ((key, value) in prefs.all) {
++            if (value !is String || !key.startsWith("hexPlusScreenApp")) continue
++            val prefix = key.substringBefore(':')
++            if (screenSlots.none { prefix == "hexPlusScreenAppHeight$it" || prefix == "hexPlusScreenAppWidth$it" }) continue
++            val pkg = AppProfiles.normalizePackage(key.substringAfter(':', "")) ?: continue
++            if (pkg !in saved) saved[pkg] = AppProfile(pkg)
++        }
++        return saved
++    }
++
++    fun heightOverride(slot: String, pkg: String?): KeyboardHeight? =
++        profileHeight(slot, pkg) ?: pkg?.let { appProfiles[it]?.height } ?: profileHeight(slot)
++
+     fun saveProfile(slot: String, width: UnfoldedWidth?, height: KeyboardHeight?) {
+         prefs.edit().putString("hexPlusScreenWidth$slot", width?.key)
+             .putString("hexPlusScreenHeight$slot", height?.key).apply()
+@@ -484,7 +504,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     }
+     fun clearAppScreenSizes(pkg: String? = null) {
+         val edit = prefs.edit()
+-        for (key in prefs.all.keys) {
++        for (key in prefs.all.keys.toList()) {
+             if (key.startsWith("hexPlusScreenAppWidth") || key.startsWith("hexPlusScreenAppHeight")) {
+                 if (pkg == null || key.endsWith(":$pkg")) edit.remove(key)
+             }
+@@ -677,6 +697,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+         set(value) { prefs.edit().putString(KEYBOARD_NAME, value.name).apply() }
+ 
+     companion object {
++        val screenSlots = listOf("CoverPortrait", "CoverLand", "InnerPortrait", "InnerLand")
+         const val SUGGEST_SWEAR_WORDS = "suggestSwearWords"
+         const val NUMBER_ROW = "numberRow"
+         const val UNFOLDED_NUMBER_ROW = "hexPlusUnfoldedNumberRow"
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/PerScreenSizeTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/PerScreenSizeTest.kt
+index 65ca615..7d9a05c 100644
+--- a/android/app/src/test/java/ly/anoma/hex/keyboard/PerScreenSizeTest.kt
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/PerScreenSizeTest.kt
+@@ -35,6 +35,40 @@ class PerScreenSizeTest {
+         override fun unregisterOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+     }
+ 
++    @Test fun slotOnlyHeightsSurviveReopenAndAppSwitchesWithoutLeaking() {
++        val store = MemoryPrefs()
++        val initial = TypingPreferences(store)
++        val pkg = "app.chat"
++        val sizes = KeyboardHeight.entries.take(4)
++        for ((i, slot) in TypingPreferences.screenSlots.withIndex()) {
++            initial.saveProfile(slot, null, KeyboardHeight.ExtraTall)
++            initial.saveAppScreenHeight(slot, pkg, sizes[i])
++        }
++        initial.saveAppScreenWidth("InnerLand", "app.other", UnfoldedWidth.Split)
++        val reopened = TypingPreferences(store)
++        assertEquals(setOf(pkg, "app.other"), reopened.savedAppProfiles().keys)
++        assertEquals(pkg, reopened.savedAppProfile(pkg)?.packageName)
++        for ((i, slot) in TypingPreferences.screenSlots.withIndex()) {
++            assertEquals(KeyboardHeight.ExtraTall, reopened.heightOverride(slot, "app.other"))
++            assertEquals(sizes[i], reopened.heightOverride(slot, pkg))
++        }
++        reopened.clearAppScreenSizes(pkg)
++        assertEquals(setOf("app.other"), reopened.savedAppProfiles().keys)
++        assertEquals(KeyboardHeight.ExtraTall, reopened.heightOverride("CoverPortrait", pkg))
++    }
++
++    @Test fun appHeightBeatsScreenDefaultButYieldsToAnExplicitAppSlot() {
++        val prefs = TypingPreferences(MemoryPrefs())
++        val pkg = "app.chat"
++        prefs.appProfiles = mapOf(pkg to AppProfile(pkg, height = KeyboardHeight.Tall))
++        prefs.saveProfile("InnerLand", null, KeyboardHeight.Short)
++        assertEquals(KeyboardHeight.Tall, prefs.heightOverride("InnerLand", pkg))
++        prefs.saveAppScreenHeight("InnerLand", pkg, KeyboardHeight.MidTall)
++        assertEquals(KeyboardHeight.MidTall, prefs.heightOverride("InnerLand", pkg))
++        assertEquals(KeyboardHeight.Tall, prefs.heightOverride("CoverPortrait", pkg))
++        assertEquals(KeyboardHeight.Short, prefs.heightOverride("InnerLand", null))
++    }
++
+     @Test
+     fun wideDetectionMatchesUnfoldedWidthThreshold() {
+         assertFalse(KeySize.isWide(411))
