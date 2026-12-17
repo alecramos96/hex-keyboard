@@ -1,0 +1,167 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+index 171ea20..4163213 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexDictationLookPage.kt
+@@ -140,8 +140,8 @@ internal val HexDictationPalette.label get() = when (this) {
+         Label(stringResource(R.string.hexplus_dictation_look_preview), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
+         Card {
+             // The preview reads the chosen style and colours itself on every frame.
+-            AndroidView(factory = { HexScopeView(it, inkArgb, accent) { true }.apply { startDemo() } },
+-                update = { it.invalidate() },
++            AndroidView(factory = { HexScopeView(it, inkArgb, accent) { true }.apply { syncLook(style, palette); startDemo() } },
++                update = { it.syncLook(style, palette) },
+                 modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp, vertical = 6.dp))
+         }
+         }
+@@ -151,7 +151,7 @@ internal val HexDictationPalette.label get() = when (this) {
+             styles.forEachIndexed { i, it ->
+                 if (i != 0) Rule()
+                 Entry(stringResource(it.label), stringResource(it.detail), value = if (it == style) "✓" else "",
+-                    action = { speech.hexDictationStyle = it })
++                    action = { speech.hexDictationAnimation = true; speech.hexDictationStyle = it })
+             }
+         }
+         Label(stringResource(R.string.hexplus_dictation_look_colors), muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 3d6d823..3dd0931 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Switching dictation animation now updates live everywhere, including inside Dictation Island and the Settings preview", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Six more typing sounds — Suede, Bamboo, Titanium, Cassette, Marimba and Arcade", "Settings › Keyboard › Typing sound", "TypingSounds"),
+             Item("Per-app heights take priority over screen defaults. Saved sizes are listed by screen and orientation", "Settings › Keyboard › Per-app profiles", "AppProfiles"),
+             Item("Five Nothing-inspired voice animations — Halo, Shutters, Dot Meter, Ribbon Cable and Morse", "Settings › Dictation › Animation style and colors", "DictationLook"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+index 0e69525..7dc9dbc 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexDictationScope.kt
+@@ -271,6 +271,18 @@ internal class HexScopeView(
+         rainField.clear()
+     }
+ 
++    private val islandClipPath = Path()
++
++    /** Hex+ › Settings preview: sync chosen style and palette immediately when tapped. */
++    fun syncLook(nextStyle: HexDictationStyle, nextPalette: HexDictationPalette) {
++        if (nextStyle != style) {
++            style = nextStyle
++            resetStyleState()
++        }
++        palette = nextPalette
++        invalidate()
++    }
++
+     /** Hex+ › Settings preview: listens to nothing and animates as if someone were talking. */
+     fun startDemo() {
+         demo = true
+@@ -455,26 +467,44 @@ internal class HexScopeView(
+         pen.strokeWidth = dp
+         pen.alpha = 140
+         canvas.drawRoundRect(cx-half, cy-r, cx+half, cy+r, r, r, pen)
+-        if (phase == SpeechPhase.Transcribing) {
+-            drawProcessing(canvas, cy, dp, motion)
+-            return
+-        }
+         val text = captionText
+-        val waveY = if (text.isEmpty()) cy else cy+r*0.61f
+-        for (layer in 0..2) {
+-            pulsePath.rewind()
+-            for (i in 0..56) {
+-                val t = i/28f - 1f
+-                val x = cx + t*half*.82f
+-                val amplitude = r * (if (text.isEmpty()) .78f else .26f) * (.18f + .82f*level)
+-                val y = waveY + amplitude*(1-t*t)*sin(t*8f + layer*1.8f + if (motion) phaseSec*5f else 0f)
+-                if (i==0) pulsePath.moveTo(x,y) else pulsePath.lineTo(x,y)
++        val padX = maxOf(dp * 6f, r * 0.28f)
++        val innerLeft = cx - half + padX
++        val innerRight = cx + half - padX
++        val saved = canvas.save()
++        islandClipPath.rewind()
++        islandClipPath.addRoundRect(cx-half, cy-r, cx+half, cy+r, r, r, Path.Direction.CW)
++        canvas.clipPath(islandClipPath)
++        if (hexEnabled() && innerRight - innerLeft > dp * 8f) {
++            if (text.isEmpty() || phase == SpeechPhase.Transcribing) {
++                drawStyle(canvas, innerLeft, innerRight, cy, dp, motion)
++            } else {
++                // Keep rolling captions crisp in the upper half while showing the chosen style below.
++                val waveY = cy + r * 0.48f
++                canvas.save()
++                canvas.clipRect(cx - half, cy + r * 0.05f, cx + half, cy + r)
++                drawStyle(canvas, innerLeft, innerRight, waveY, dp, motion)
++                canvas.restore()
++            }
++        } else if (phase == SpeechPhase.Transcribing) {
++            drawProcessing(canvas, cy, dp, motion)
++        } else {
++            val waveY = if (text.isEmpty()) cy else cy+r*0.61f
++            for (layer in 0..2) {
++                pulsePath.rewind()
++                for (i in 0..56) {
++                    val t = i/28f - 1f
++                    val x = cx + t*half*.82f
++                    val amplitude = r * (if (text.isEmpty()) .78f else .26f) * (.18f + .82f*level)
++                    val y = waveY + amplitude*(1-t*t)*sin(t*8f + layer*1.8f + if (motion) phaseSec*5f else 0f)
++                    if (i==0) pulsePath.moveTo(x,y) else pulsePath.lineTo(x,y)
++                }
++                pen.color = tint(layer*.42f)
++                pen.alpha = 115 + layer*60
++                canvas.drawPath(pulsePath, pen)
+             }
+-            pen.color = tint(layer*.42f)
+-            pen.alpha = 115 + layer*60
+-            canvas.drawPath(pulsePath, pen)
+         }
+-        if (text.isNotEmpty()) {
++        if (text.isNotEmpty() && phase != SpeechPhase.Transcribing) {
+             pen.style = Paint.Style.FILL
+             pen.color = inkColor
+             pen.textAlign = Paint.Align.CENTER
+@@ -482,18 +512,11 @@ internal class HexScopeView(
+             val shown = android.text.TextUtils.ellipsize(text, pen, half*1.68f, android.text.TextUtils.TruncateAt.START)
+             canvas.drawText(shown, 0, shown.length, cx, cy - r*.12f - (pen.ascent()+pen.descent())/2, pen)
+         }
++        canvas.restoreToCount(saved)
+     }
+ 
+     override fun onDraw(canvas: Canvas) {
+-        if (islandHost?.feedback?.voiceIsland == true && phase != SpeechPhase.Idle && width > 0 && height > 0) {
+-            island(canvas)
+-            return
+-        }
+         if (width <= 0 || height <= 0) return
+-        if (!hexEnabled()) {
+-            drawClassicDots(canvas)
+-            return
+-        }
+         val animated = HexDictationMotion.shouldAnimate(KeyMotion.animationsEnabled(), phase)
+         if (!animated && ticker != null) stopAnimation()
+         val nextStyle = prefs.hexDictationStyle
+@@ -504,6 +527,14 @@ internal class HexScopeView(
+         palette = prefs.hexDictationPalette
+         // Colours hold still with animations off.
+         colorSec = if (animated) phaseSec else 0f
++        if (islandHost?.feedback?.voiceIsland == true && phase != SpeechPhase.Idle) {
++            island(canvas)
++            return
++        }
++        if (!hexEnabled()) {
++            drawClassicDots(canvas)
++            return
++        }
+ 
+         val density = resources.displayMetrics.density
+         val cy = height / 2f
+@@ -521,6 +552,10 @@ internal class HexScopeView(
+ 
+         val endX = width - density * (if (stageMode) 6f else 3f)
+         if (endX - waveStartX <= density * 8f) return
++        drawStyle(canvas, waveStartX, endX, cy, density, animated)
++    }
++
++    private fun drawStyle(canvas: Canvas, waveStartX: Float, endX: Float, cy: Float, density: Float, animated: Boolean) {
+         when (style) {
+             HexDictationStyle.NothingHalo, HexDictationStyle.NothingShutters, HexDictationStyle.NothingCounter,
+             HexDictationStyle.NothingRibbon, HexDictationStyle.NothingMorse -> {

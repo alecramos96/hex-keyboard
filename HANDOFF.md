@@ -48,6 +48,9 @@ Hex Preview (`ly.anoma.hex.preview`). Hex+ is his default keyboard.
 **Every new user-facing patch also adds one plain-English line at the top of the newest day in `WhatsNew.kt` (Settings › Home › What's new), with where to find it.**
 
 ## Changelog (newest first)
+- 2026-12-16, Gemini 4 Neon: 99zzzzd-smart-space-dictation — Smart Spacebar hold-to-dictate (quick release after trigger keeps dictating hands-free; sustained hold >=700 ms finishes on lift; holding Space again stops hands-free dictation) and hide the idle Hex toolbar button when Hold space is set to Dictation to reclaim toolbar space. Labs › Keyboard › Hold space.
+- 2026-12-16, Gemini 4 Neon: 99zzzzc-dial-toolbar-space — Hide the redundant text-editing toolbar shortcut (`StripTool.Edit`) on themes with a cursor dial (`paints.knobs`) since tapping the dial already opens the editing pad. Keyboard › Toolbar.
+- 2026-12-16, Gemini 4 Neon: 99zzzzb-dictation-animation-switch — Sync chosen dictation animation style & palette inside Dictation Island (`HexScopeView.island`), force-sync the Settings live preview on tap, and enable `hexDictationAnimation` when picking a style. Settings › Dictation › Animation style and colors.
 - 2026-12-16, Codex: 99zzzz-app-height — Restore screen-only app profiles to Settings and This app. Resolve height by app and screen first, then app, screen and global defaults. Show saved sizes by display and rotation.
 - 2026-12-16, Codex: 99zzzy-nothing-voice — Five Nothing-inspired dictation animations with a shared live preview and reduced-motion stills. Halo, Shutters, Dot Meter, Ribbon Cable and Morse are first in Settings › Dictation › Animation style and colors.
 - 2026-12-16, Codex: 99zzzx-key-clicks — Felt, Walnut, Ceramic, Relay, Pixel and Magnetic have distinct letter, Space, Delete and Enter sounds. Settings › Keyboard › Typing sound.

@@ -1,0 +1,174 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index 40811a6..e58cda2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Smart Spacebar dictation: hold Space and release quickly to keep dictating hands-free, or keep holding to finish when you let go. The idle Hex toolbar button hides automatically while Spacebar owns dictation", "Labs › Keyboard › Hold space", "Labs"),
+             Item("Themes with a cursor dial hide the redundant text-editing button in the toolbar to save space (tap the dial to open the editing pad)", "Keyboard › Toolbar"),
+             Item("Switching dictation animation now updates live everywhere, including inside Dictation Island and the Settings preview", "Settings › Dictation › Animation style and colors", "DictationLook"),
+             Item("Six more typing sounds — Suede, Bamboo, Titanium, Cassette, Marimba and Arcade", "Settings › Keyboard › Typing sound", "TypingSounds"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 98aacd9..e2795f2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -1616,6 +1616,8 @@ class HexKeyboard : InputMethodService() {
+         SpeechPhase.Idle, SpeechPhase.Transcribing -> { beginSpeech(); Unit }
+         SpeechPhase.Opening, SpeechPhase.Listening -> finishSpeech()
+     }
++    internal val isDictating: Boolean
++        get() = capture.phase == SpeechPhase.Opening || capture.phase == SpeechPhase.Listening
+     internal fun finishSpeech() {
+         if (capture.phase == SpeechPhase.Listening || capture.phase == SpeechPhase.Opening) capture.finish()
+     }
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+index 69225dc..5848f45 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/KeyPlaneView.kt
+@@ -245,9 +245,10 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+     private var shiftDown = false
+     private var shiftSelecting = false
+     private val spaceSliding get() = (activeSpaceKey?.isPressed == true) && !talkingSpace && !searching && (spaceGesture.sliding || cursorSlide != null)
+-    /** Labs › Keyboard › Hold space to dictate: the space bar's hold started a dictation, which it finishes on lifting. */
++    /** Labs › Keyboard › Hold space to dictate: quick release after trigger keeps dictating hands-free; longer hold finishes on lift. */
+     private var talkingSpace = false
+     private var talkingSpaceKey: KeyCap? = null
++    private var talkingSpaceStartedAt = 0L
+     // The page the keys show; a change of shift alone relabels them in place, so a held shift key
+     // stays mounted and its own finger-up ends a chord.
+     private var current: KeyboardPage? = null
+@@ -275,7 +276,20 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+             HoldSpace.Hold.LanguageList -> { key.isPressed = false; key.performLongClick() }
+             HoldSpace.Hold.Trackpad -> { spaceGesture.hold(); tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.subtleHaptics) }
+             // As the Hex key held: the key leaves the rollover, so other keys type around it, and it types no space.
+-            HoldSpace.Hold.Dictation -> if (ime.beginSpeech()) { talkingSpace = true; talkingSpaceKey = key; roll.up(key); clearCallout() }
++            HoldSpace.Hold.Dictation -> {
++                if (ime.isDictating) {
++                    key.isPressed = false
++                    roll.up(key)
++                    clearCallout()
++                    ime.finishSpeech()
++                } else if (ime.beginSpeech()) {
++                    talkingSpace = true
++                    talkingSpaceKey = key
++                    talkingSpaceStartedAt = android.os.SystemClock.uptimeMillis()
++                    roll.up(key)
++                    clearCallout()
++                }
++            }
+         }
+     }
+     /** Labs › Keyboard › Tick while sliding: a release tick for each step of a space bar or Delete slide, with Haptics on. */
+@@ -435,11 +449,13 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
+                 cursorSlide = null
+                 activeSpaceKey = null
+             }
+-            // A hold that dictated types no space: lifting finishes the dictation, as the Hex key's lift does.
++            // Smart spacebar hold: releasing quickly after dictation begins keeps it running hands-free;
++            // holding longer behaves as push-to-talk and finishes dictation on lift.
+             if (talkingSpace && talkingSpaceKey === v) {
++                val heldMs = android.os.SystemClock.uptimeMillis() - talkingSpaceStartedAt
+                 talkingSpace = false
+                 talkingSpaceKey = null
+-                ime.releaseSpeechHold()
++                if (SmartSpaceHold.shouldFinishOnLift(heldMs)) ime.releaseSpeechHold()
+                 return
+             }
+             val typed = pressed && (searching || !isActive || spaceGesture.up())
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SmartSpaceHold.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SmartSpaceHold.kt
+new file mode 100644
+index 0000000..c702ab7
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SmartSpaceHold.kt
+@@ -0,0 +1,9 @@
++package ly.anoma.hex.keyboard
++
++/** Hex+ › Smart Spacebar dictation: lifting quickly after hold-to-dictate triggers keeps dictation going hands-free;
++ * continuing to hold acts as push-to-talk and ends dictation when released. */
++internal object SmartSpaceHold {
++    const val PUSH_TO_TALK_MS = 700L
++
++    fun shouldFinishOnLift(heldAfterStartMs: Long): Boolean = heldAfterStartMs >= PUSH_TO_TALK_MS
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+index b231999..1034784 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/StripView.kt
+@@ -314,6 +314,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+     private var splitFullOverlay = false
+     /** Labs › Keyboard › Hex key on the left, as [placeHexKey] last laid the strip out. */
+     private var hexKeyLeft = false
++    private val hideHexWhenIdle get() = !compact && ime.feedback.holdSpace.hold == HoldSpace.Hold.Dictation
+     private var reveal: ValueAnimator? = null
+     private var lastStripState: StripState? = null
+     private val holdHint = context.getString(R.string.keyboard_hint_hold)
+@@ -694,6 +695,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+      * left to right, so start is the left. */
+     fun placeHexKey() {
+         hexKeyLeft = ime.feedback.hexKeyLeft
++        if (shownIdle) hexKey.visibility = if (hideHexWhenIdle) GONE else VISIBLE
+         layoutStrip()
+     }
+ 
+@@ -709,14 +711,16 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         fun FrameLayout.LayoutParams.ends(hexEnd: Int, otherEnd: Int) = apply {
+             marginStart = if (left) hexEnd else otherEnd; marginEnd = if (left) otherEnd else hexEnd
+         }
++        val idleHexWidth = if (hideHexWhenIdle) 0 else hexWidth
++        val idleHexSep = if (hideHexWhenIdle) 0 else dp(ToolbarMetrics.HEX_SEPARATION_DP)
+         val idleMetrics = SplitStripLayout.idleMetrics(
+             active = splitStrip,
+             totalWidthPx = totalW,
+             halfWidthPx = splitHalfPx,
+             hexKeyLeft = left,
+             sidePx = side,
+-            hexWidthPx = hexWidth,
+-            hexSepPx = dp(ToolbarMetrics.HEX_SEPARATION_DP),
++            hexWidthPx = idleHexWidth,
++            hexSepPx = idleHexSep,
+         )
+         val recMetrics = SplitStripLayout.recordingMetrics(
+             active = splitStrip,
+@@ -730,7 +734,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+             recordingMaxWidthPx = dp(SplitStripLayout.RECORDING_MAX_DP),
+             hideWell = splitStageVisible,
+         )
+-        idleRow.layoutParams = (idleRow.layoutParams as LayoutParams).ends(side + hexWidth + dp(ToolbarMetrics.HEX_SEPARATION_DP), side)
++        idleRow.layoutParams = (idleRow.layoutParams as LayoutParams).ends(side + idleHexWidth + idleHexSep, side)
+         if (splitStrip) {
+             dominantRow.layoutParams = (dominantRow.layoutParams as LayoutParams).apply {
+                 marginStart = idleMetrics.dominant.startMargin
+@@ -1320,6 +1324,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
+         val showWell = !idle && !splitStageVisible
+         well.visibility = if (showWell) VISIBLE else GONE
+         cancelKey.visibility = if (idle) GONE else VISIBLE
++        hexKey.visibility = if (idle && hideHexWhenIdle) GONE else VISIBLE
+         mark.visibility = if (idle) VISIBLE else GONE
+         hexFace.background = pressable(hexAccent.fill, hexAccent.pressed)
+         well.clipBounds = null
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/SmartSpaceHoldTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/SmartSpaceHoldTest.kt
+new file mode 100644
+index 0000000..577c158
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/SmartSpaceHoldTest.kt
+@@ -0,0 +1,18 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class SmartSpaceHoldTest {
++    @Test fun quickReleaseKeepsDictationGoing() {
++        assertFalse(SmartSpaceHold.shouldFinishOnLift(0L))
++        assertFalse(SmartSpaceHold.shouldFinishOnLift(250L))
++        assertFalse(SmartSpaceHold.shouldFinishOnLift(SmartSpaceHold.PUSH_TO_TALK_MS - 1L))
++    }
++
++    @Test fun sustainedHoldFinishesOnRelease() {
++        assertTrue(SmartSpaceHold.shouldFinishOnLift(SmartSpaceHold.PUSH_TO_TALK_MS))
++        assertTrue(SmartSpaceHold.shouldFinishOnLift(1500L))
++    }
++}
