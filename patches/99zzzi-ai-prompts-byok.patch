@@ -1,0 +1,390 @@
+diff --git a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+index 23f4af9..962385e 100644
+--- a/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
++++ b/android/app/src/main/java/ly/anoma/hex/HexSettings.kt
+@@ -905,6 +905,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
+                                 Rule(); Toggle(stringResource(R.string.hexplus_gemini_fallback), stringResource(R.string.hexplus_gemini_fallback_detail),
+                                     aiGeminiFallback, noteLines = Int.MAX_VALUE) { typing.aiGeminiFallback = it }
+                                 if (aiGeminiFallback) {
++                                    Rule()
++                                    val byok = remember(revision) { typing.aiByokProvider }
++                                    Entry("* Cloud / Local AI provider", byok.defaultModel, byok.label, {
++                                        val list = ly.anoma.hex.keyboard.ByokProvider.entries
++                                        typing.aiByokProvider = list[(byok.ordinal + 1) % list.size]
++                                    }, noteLines = 2)
+                                     Rule()
+                                     val ink = colorResource(R.color.ink)
+                                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+diff --git a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+index a823aaa..7b4b066 100644
+--- a/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
++++ b/android/app/src/main/java/ly/anoma/hex/WhatsNew.kt
+@@ -9,6 +9,7 @@ internal object WhatsNew {
+ 
+     val days = listOf(
+         Day("December 16, 2026", listOf(
++            Item("Added 1-tap ☆ saved AI prompts, per-app AI rules in Hex menu › AI, and optional free-tier BYOK presets (Gemini, Groq, OpenRouter, Ollama)", "Hex menu › AI", "Keyboard"),
+             Item("Rambler dictation mode cleans up rambling thoughts offline with Gemma, supports voice edits like 'change Saturday to Sunday', keeps cursor in place and restores the raw transcript on first Undo", "Settings › Dictation › Dictation mode", "Dictation"),
+             Item("Recent screenshots appear as a thumbnail chip on the keyboard strip for one-tap pasting", "Labs › Keyboard › Screenshots in clipboard", "Labs"),
+             Item("Per-screen, per-rotation and per-app keyboard sizes now stick reliably across folding, rotating and switching apps", "Settings › Keyboard › Screen profiles", "Keyboard"),
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/AiByok.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/AiByok.kt
+new file mode 100644
+index 0000000..42f0750
+--- /dev/null
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/AiByok.kt
+@@ -0,0 +1,175 @@
++package ly.anoma.hex.keyboard
++
++import ly.anoma.hex.words.Json
++import ly.anoma.hex.words.StrictJson
++import java.io.ByteArrayOutputStream
++import java.io.InputStream
++import java.net.HttpURLConnection
++import java.net.URL
++
++/** Hex+ › Optional free-tier BYOK presets (Gemini Free, Groq Free, OpenRouter Free, Ollama Local),
++ * 1-tap saved prompt pills (☆), and per-app custom AI/Rambler instructions. */
++internal enum class ByokProvider(
++    val key: String,
++    val label: String,
++    val endpoint: String,
++    val defaultModel: String,
++    val openAiCompat: Boolean,
++    val needsKey: Boolean = true,
++) {
++    Gemini("gemini", "Gemini (Free)", GeminiApiFallback.ENDPOINT, GeminiApiFallback.MODEL, false, true),
++    Groq("groq", "Groq (Free tier)", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", true, true),
++    OpenRouter("openrouter", "OpenRouter (Free)", "https://openrouter.ai/api/v1/chat/completions", "google/gemma-3-27b-it:free", true, true),
++    Ollama("ollama", "Ollama (Local)", "http://127.0.0.1:11434/v1/chat/completions", "gemma3:4b", true, false);
++
++    companion object {
++        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Gemini
++    }
++}
++
++internal object AiByok {
++    data class SavedPrompt(val label: String, val instruction: String)
++
++    val defaultPrompts = listOf(
++        SavedPrompt("Bullet points", "Format this text as concise bullet points, preserving all facts."),
++        SavedPrompt("Action items", "Extract clear action items as a short bulleted list."),
++        SavedPrompt("Polite reply", "Rewrite this as a polite, concise reply."),
++    )
++
++    fun encodePrompts(items: List<SavedPrompt>): String = items
++        .map { it.label.replace('\t', ' ').replace('\n', ' ').trim() to it.instruction.replace('\t', ' ').replace('\n', ' ').trim() }
++        .filter { it.first.isNotEmpty() && it.second.isNotEmpty() }
++        .take(20)
++        .joinToString("\n") { "${it.first}\t${it.second}" }
++
++    fun decodePrompts(raw: String?): List<SavedPrompt> {
++        if (raw == null) return defaultPrompts
++        if (raw.isBlank()) return emptyList()
++        return raw.split('\n').mapNotNull { line ->
++            val tab = line.indexOf('\t')
++            if (tab <= 0) return@mapNotNull null
++            val label = line.substring(0, tab).trim()
++            val inst = line.substring(tab + 1).trim()
++            if (label.isEmpty() || inst.isEmpty()) null else SavedPrompt(label, inst)
++        }
++    }
++
++    fun encodeAppRules(rules: Map<String, String>): String = rules.entries
++        .map { it.key.trim() to it.value.replace('\t', ' ').replace('\n', ' ').trim() }
++        .filter { it.first.isNotEmpty() && it.second.isNotEmpty() }
++        .sortedBy { it.first }
++        .joinToString("\n") { "${it.first}\t${it.second}" }
++
++    fun decodeAppRules(raw: String?): Map<String, String> {
++        if (raw.isNullOrBlank()) return emptyMap()
++        val out = LinkedHashMap<String, String>()
++        for (line in raw.split('\n')) {
++            val tab = line.indexOf('\t')
++            if (tab <= 0) continue
++            val pkg = line.substring(0, tab).trim()
++            val rule = line.substring(tab + 1).trim()
++            if (pkg.isNotEmpty() && rule.isNotEmpty()) out[pkg] = rule
++        }
++        return out
++    }
++
++    fun buildOpenAiBody(model: String, instruction: String, text: String): String = buildString {
++        append("{\"model\":"); appendJson(model)
++        append(",\"temperature\":0.2,\"messages\":[{\"role\":\"system\",\"content\":")
++        appendJson(instruction)
++        append("},{\"role\":\"user\",\"content\":")
++        appendJson(text)
++        append("}]}")
++    }
++
++    fun parseOpenAiResponse(body: String): String? {
++        val root = runCatching { StrictJson.parse(body, maxDepth = 20) }.getOrNull() as? Json.Obj ?: return null
++        val choices = root.members["choices"] as? Json.Arr ?: return null
++        val first = choices.items.firstOrNull() as? Json.Obj ?: return null
++        val msg = first.members["message"] as? Json.Obj ?: return null
++        return (msg.members["content"] as? Json.Str)?.value?.trim()?.takeIf { it.isNotEmpty() }
++    }
++
++    fun runPrompt(
++        provider: ByokProvider,
++        instruction: String,
++        text: String,
++        apiKey: String,
++        customEndpoint: String = "",
++        customModel: String = "",
++        connect: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection },
++    ): AiResult {
++        val trimmedKey = apiKey.trim()
++        if (provider.needsKey && trimmedKey.isEmpty()) return AiResult.Error(GeminiApiFallback.ERROR_AUTH)
++        val endpoint = customEndpoint.trim().ifEmpty { provider.endpoint }
++        val model = customModel.trim().ifEmpty { provider.defaultModel }
++        val payload = if (provider.openAiCompat) {
++            buildOpenAiBody(model, instruction, text).toByteArray(Charsets.UTF_8)
++        } else {
++            buildString {
++                append("{\"systemInstruction\":{\"parts\":[{\"text\":"); appendJson(instruction)
++                append("}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":"); appendJson(text)
++                append("}]}],\"generationConfig\":{\"temperature\":0.2}}")
++            }.toByteArray(Charsets.UTF_8)
++        }
++        var conn: HttpURLConnection? = null
++        return try {
++            conn = connect(endpoint).apply {
++                requestMethod = "POST"
++                connectTimeout = 10_000
++                readTimeout = 20_000
++                doOutput = true
++                useCaches = false
++                instanceFollowRedirects = false
++                setRequestProperty("Content-Type", "application/json; charset=utf-8")
++                if (provider.openAiCompat) {
++                    if (trimmedKey.isNotEmpty()) setRequestProperty("Authorization", "Bearer $trimmedKey")
++                } else {
++                    setRequestProperty("x-goog-api-key", trimmedKey)
++                }
++                setFixedLengthStreamingMode(payload.size)
++            }
++            conn.outputStream.use { it.write(payload) }
++            when (conn.responseCode) {
++                in 200..299 -> {
++                    val body = conn.inputStream?.use(::readBounded).orEmpty()
++                    val out = if (provider.openAiCompat) parseOpenAiResponse(body) else GeminiApiFallback.parseResponse(body)
++                    if (out != null) AiResult.Success(out) else AiResult.Error(GeminiApiFallback.ERROR_REQUEST)
++                }
++                400, 401, 403 -> AiResult.Error(GeminiApiFallback.ERROR_AUTH)
++                429 -> AiResult.Error(GeminiApiFallback.ERROR_RATE_LIMIT)
++                else -> AiResult.Error(GeminiApiFallback.ERROR_REQUEST)
++            }
++        } catch (_: Throwable) {
++            AiResult.Error(GeminiApiFallback.ERROR_REQUEST)
++        } finally {
++            runCatching { conn?.disconnect() }
++        }
++    }
++
++    private fun readBounded(stream: InputStream): String {
++        val out = ByteArrayOutputStream()
++        val buf = ByteArray(4096)
++        var total = 0
++        while (total < 256 * 1024) {
++            val n = stream.read(buf, 0, minOf(buf.size, 256 * 1024 - total))
++            if (n <= 0) break
++            out.write(buf, 0, n)
++            total += n
++        }
++        return out.toByteArray().decodeToString()
++    }
++
++    private fun StringBuilder.appendJson(value: String) {
++        append('"')
++        for (ch in value) when (ch) {
++            '"' -> append("\\\"")
++            '\\' -> append("\\\\")
++            '\n' -> append("\\n")
++            '\r' -> append("\\r")
++            '\t' -> append("\\t")
++            else -> if (ch.code < 0x20) append("\\u%04x".format(ch.code)) else append(ch)
++        }
++        append('"')
++    }
++}
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+index 38273f9..aa46965 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/HexKeyboard.kt
+@@ -1774,13 +1774,14 @@ class HexKeyboard : InputMethodService() {
+     internal val draftChoice get() = gemmaDraft?.label
+     internal val draftCanToggle get() = gemmaDraft?.suggestion != null
+ 
+-    /** Hex+ › Rambler mode: polishes the just-inserted dictation offline with Gemma and swaps it in place while
++    /** Hex+ › Rambler mode: polishes the just-inserted dictation offline with Gemma (or optional BYOK) and swaps it in place while
+      * keeping the raw transcript on Undo and leaving the cursor immediately after the edited span. */
+     private fun polishRamblerInPlace(original: String, spokenIn: Int, options: SpeechOptions) {
+-        val prompt = Rambler.ramblePrompt(original)
++        val appRule = activePackage?.let { feedback.aiAppRules[it] }
++        val prompt = Rambler.ramblePrompt(original, appRule)
+         aiWorker.execute {
+             if (privateSession) return@execute
+-            val out = runCatching { LocalGemma.generate(applicationContext, prompt) }.getOrNull()
++            val out = runBestLocalOrByok(prompt, original)
+             val cleaned = Rambler.sanitize(original, out, options) ?: return@execute
+             main.post {
+                 if (privateSession || !field.takes(spokenIn, currentInputConnection != null, engine.secure)) return@post
+@@ -1793,12 +1794,12 @@ class HexKeyboard : InputMethodService() {
+         }
+     }
+ 
+-    /** Hex+ › Rambler conversational voice edit: rewrites the last inserted dictation in place via offline Gemma. */
++    /** Hex+ › Rambler conversational voice edit: rewrites the last inserted dictation in place via offline Gemma or BYOK. */
+     private fun applyVoiceEditWithGemma(current: String, instruction: String, spokenIn: Int, options: SpeechOptions) {
+         val prompt = Rambler.editPrompt(current, instruction)
+         aiWorker.execute {
+             if (privateSession) return@execute
+-            val out = runCatching { LocalGemma.generate(applicationContext, prompt) }.getOrNull()
++            val out = runBestLocalOrByok(prompt, current, instruction)
+             val updated = Rambler.sanitize(current, out, options) ?: return@execute
+             main.post {
+                 if (privateSession || !field.takes(spokenIn, currentInputConnection != null, engine.secure)) return@post
+@@ -1811,6 +1812,54 @@ class HexKeyboard : InputMethodService() {
+         }
+     }
+ 
++    private fun runBestLocalOrByok(fullPrompt: String, userText: String, systemInst: String? = null): String? {
++        if (LocalGemma.ready(applicationContext)) {
++            runCatching { LocalGemma.generate(applicationContext, fullPrompt) }.getOrNull()?.let { return it }
++        }
++        if (feedback.aiGeminiFallback) {
++            val provider = feedback.aiByokProvider
++            val key = feedback.aiGeminiApiKey
++            if (!provider.needsKey || key.isNotBlank()) {
++                val res = AiByok.runPrompt(
++                    provider,
++                    systemInst ?: fullPrompt.substringBefore("\nTranscript:"),
++                    userText,
++                    key,
++                    feedback.aiByokEndpoint,
++                    feedback.aiByokModel,
++                )
++                if (res is AiResult.Success) return res.text
++            }
++        }
++        return null
++    }
++
++    /** Hex+ › Saved prompt pill (☆): runs a saved custom instruction on the current selection or text before cursor. */
++    internal fun runCustomAiPrompt(instruction: String) {
++        if (!aiEligible()) return
++        val conn = currentInputConnection ?: return
++        val selected = conn.getSelectedText(0)?.toString()?.takeIf { it.isNotBlank() }
++        val target = selected ?: engine.lastDictationText ?: conn.getTextBeforeCursor(500, 0)?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: return
++        val isRecent = selected == null && engine.lastDictationText == target
++        val prompt = Rambler.editPrompt(target, instruction)
++        aiWorker.execute {
++            if (privateSession) return@execute
++            val out = runBestLocalOrByok(prompt, target, instruction)?.trim()?.takeIf { it.isNotBlank() && it != target } ?: return@execute
++            main.post {
++                if (privateSession) return@post
++                if (isRecent && engine.lastDictationText == target) {
++                    engine.replaceLastDictation(out, rawFallback = target)
++                } else if (selected != null) {
++                    currentInputConnection?.commitText(out, 1)
++                } else {
++                    val ic = currentInputConnection ?: return@post
++                    ic.deleteSurroundingText(target.length, 0)
++                    ic.commitText(out, 1)
++                }
++            }
++        }
++    }
++
+     private fun checkDraft(pending: PendingDictation) {
+         gemmaDraft = null
+         if (!GemmaDraft.eligible(pending.text, pending.options)) return
+diff --git a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+index cc61968..95a8eb6 100644
+--- a/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
++++ b/android/app/src/main/java/ly/anoma/hex/keyboard/SpeechMenu.kt
+@@ -266,6 +266,20 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
+                 row(s(R.string.hexplus_ai_shorter), s(R.string.hexplus_ai_rewrite)) { close(); ime.runAi(AiAction.Shorter) }
+                 row(s(R.string.hexplus_ai_formal), s(R.string.hexplus_ai_rewrite)) { close(); ime.runAi(AiAction.Formal) }
+                 row(s(R.string.hexplus_ai_friendly), s(R.string.hexplus_ai_rewrite)) { close(); ime.runAi(AiAction.Friendly) }
++                for (saved in ime.feedback.aiSavedPrompts) {
++                    row("☆ " + saved.label, saved.instruction) { close(); ime.runCustomAiPrompt(saved.instruction) }
++                }
++                ime.activePackage?.let { pkg ->
++                    val cur = ime.feedback.aiAppRules[pkg]
++                    row("App AI rule", cur ?: "Tap to cycle preset") {
++                        val presets = listOf("", "Keep replies short and casual.", "Use a formal, professional tone.", "Preserve code, filenames and technical terms.")
++                        val next = presets[(presets.indexOf(cur.orEmpty()) + 1) % presets.size]
++                        val map = LinkedHashMap(ime.feedback.aiAppRules)
++                        if (next.isEmpty()) map.remove(pkg) else map[pkg] = next
++                        ime.feedback.aiAppRules = map
++                        show(Page.Ai)
++                    }
++                }
+             }
+             Page.Layout -> UnfoldedWidth.menuOrder.forEach { value ->
+                 row(s(value.label), if (ime.activeUnfoldedWidth == value) chosen else "") {
+diff --git a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+index bb97035..2c59ae2 100644
+--- a/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
++++ b/android/app/src/main/java/ly/anoma/hex/typing/TypingPreferences.kt
+@@ -551,6 +551,22 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
+     var aiGeminiFallback: Boolean
+         get() = prefs.getBoolean(AI_GEMINI_FALLBACK, false)
+         set(value) { prefs.edit().putBoolean(AI_GEMINI_FALLBACK, value).apply() }
++    /** Hex+ › Optional BYOK provider preset (Gemini Free, Groq Free, OpenRouter Free, Ollama Local). */
++    var aiByokProvider: ly.anoma.hex.keyboard.ByokProvider
++        get() = ly.anoma.hex.keyboard.ByokProvider.of(prefs.getString("hexPlusByokProvider", null))
++        set(value) { prefs.edit().putString("hexPlusByokProvider", value.key).apply() }
++    var aiByokModel: String
++        get() = prefs.getString("hexPlusByokModel", null).orEmpty()
++        set(value) { prefs.edit().putString("hexPlusByokModel", value.trim()).apply() }
++    var aiByokEndpoint: String
++        get() = prefs.getString("hexPlusByokEndpoint", null).orEmpty()
++        set(value) { prefs.edit().putString("hexPlusByokEndpoint", value.trim()).apply() }
++    var aiSavedPrompts: List<ly.anoma.hex.keyboard.AiByok.SavedPrompt>
++        get() = ly.anoma.hex.keyboard.AiByok.decodePrompts(prefs.getString("hexPlusAiSavedPrompts", null))
++        set(value) { prefs.edit().putString("hexPlusAiSavedPrompts", ly.anoma.hex.keyboard.AiByok.encodePrompts(value)).apply() }
++    var aiAppRules: Map<String, String>
++        get() = ly.anoma.hex.keyboard.AiByok.decodeAppRules(prefs.getString("hexPlusAiAppRules", null))
++        set(value) { prefs.edit().putString("hexPlusAiAppRules", ly.anoma.hex.keyboard.AiByok.encodeAppRules(value)).apply() }
+     /** Hex+ › Gemini API key: stored only in private on-device SharedPreferences (excluded from backup and diagnostics). */
+     var aiGeminiApiKey: String
+         get() = prefs.getString(AI_GEMINI_API_KEY, null).orEmpty()
+diff --git a/android/app/src/test/java/ly/anoma/hex/keyboard/AiByokTest.kt b/android/app/src/test/java/ly/anoma/hex/keyboard/AiByokTest.kt
+new file mode 100644
+index 0000000..c293e78
+--- /dev/null
++++ b/android/app/src/test/java/ly/anoma/hex/keyboard/AiByokTest.kt
+@@ -0,0 +1,30 @@
++package ly.anoma.hex.keyboard
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class AiByokTest {
++    @Test fun promptsAndAppRulesRoundTripCleanly() {
++        val prompts = listOf(
++            AiByok.SavedPrompt("Concise", "Rewrite concisely."),
++            AiByok.SavedPrompt("Slack", "Use short bullets for Slack."),
++        )
++        assertEquals(prompts, AiByok.decodePrompts(AiByok.encodePrompts(prompts)))
++        assertEquals(AiByok.defaultPrompts, AiByok.decodePrompts(null))
++        assertTrue(AiByok.decodePrompts("").isEmpty())
++
++        val rules = mapOf("com.slack" to "Keep it brief", "com.google.android.gm" to "Use a formal greeting")
++        assertEquals(rules, AiByok.decodeAppRules(AiByok.encodeAppRules(rules)))
++    }
++
++    @Test fun parsesOpenAiCompatibleChoice() {
++        val json = """{"choices":[{"message":{"role":"assistant","content":"Cleaned text."}}]}"""
++        assertEquals("Cleaned text.", AiByok.parseOpenAiResponse(json))
++        assertNull(AiByok.parseOpenAiResponse("""{"choices":[]}"""))
++        assertFalse(ByokProvider.Ollama.needsKey)
++        assertTrue(ByokProvider.Groq.openAiCompat)
++    }
++}
