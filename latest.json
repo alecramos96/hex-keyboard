@@ -1,0 +1,17 @@
+{
+  "versionCode": 160,
+  "versionName": "0.2.3-plus.160",
+  "version": "0.2.3",
+  "minSdk": 31,
+  "published": "2026-12-20",
+  "notes": [
+    "Upstream 93f0683ba3"
+  ],
+  "apk": {
+    "url": "https://github.com/alecramos96/hex-keyboard/releases/download/hexplus-160/HexPlus-0.2.3-plus.160.apk",
+    "size": 99883004,
+    "sha256": "b409df08b44ba075ce3e42b05edb67ab2cfb9d91cb8bd9db29355520cca9abb6"
+  },
+  "upstream": "93f0683ba3ab1bc1978743c273f904f5d749e4f3",
+  "overlay": "ec7ae7f1bfb36bde59623456b836339291db0e63"
+}
